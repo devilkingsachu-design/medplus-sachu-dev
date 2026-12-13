@@ -97,8 +97,9 @@ export interface UserProfile {
   role: 'student' | 'admin' | string;
   mbbsYear: MbbsYear;
   totalStudySeconds: number;
-  subscriptionPlan: 'free_trial' | 'monthly' | 'yearly' | string;
-  subscriptionStatus: 'active' | 'expired' | string;
+  subscriptionPlan: 'free_trial' | 'monthly' | 'yearly' | 'free' | string;
+  subscriptionStatus: 'active' | 'expired' | 'revoked' | string;
+  isSubscribed?: boolean;
   trialEndsAtMs: number;
   subscriptionEndsAtMs: number;
   createdAt?: Timestamp | null;
@@ -174,6 +175,14 @@ export function formatDateDDMMYYYY(ms: number): string {
 
 export function hasActiveAccess(profile: UserProfile, nowMs: number = Date.now()): boolean {
   if (profile.role === 'admin') return true;
+  if (
+    profile.subscriptionPlan === 'free' ||
+    profile.subscriptionStatus === 'expired' ||
+    profile.subscriptionStatus === 'revoked' ||
+    profile.isSubscribed === false
+  ) {
+    return false;
+  }
   return profile.subscriptionEndsAtMs > nowMs;
 }
 
@@ -237,7 +246,32 @@ function toMillis(ts: unknown): number {
 function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserProfile {
   const createdMs = toMillis(data.createdAt);
   const trialEndsMs = toMillis(data.trialEndsAt);
-  const subEndsMs = toMillis(data.subscriptionEndsAt);
+  const subEndsMs = toMillis(data.subscriptionEndsAt) || toMillis(data.subscriptionEndDate);
+
+  const rawPlan =
+    typeof data.subscriptionPlan === 'string' && data.subscriptionPlan.trim()
+      ? data.subscriptionPlan
+      : typeof data.plan === 'string' && data.plan.trim()
+        ? data.plan
+        : 'free_trial';
+
+  const rawStatus =
+    typeof data.subscriptionStatus === 'string' && data.subscriptionStatus.trim()
+      ? data.subscriptionStatus
+      : 'active';
+
+  const isExplicitlyFreeOrRevoked =
+    rawPlan === 'free' ||
+    rawStatus === 'expired' ||
+    rawStatus === 'revoked' ||
+    data.isSubscribed === false ||
+    data.subscriptionEndsAt === null;
+
+  const effectiveEndsAtMs = isExplicitlyFreeOrRevoked
+    ? subEndsMs > Date.now() && rawStatus === 'active' && rawPlan !== 'free'
+      ? subEndsMs
+      : 0
+    : subEndsMs || trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0);
 
   return {
     uid,
@@ -250,17 +284,13 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
       typeof data.totalStudySeconds === 'number' && Number.isFinite(data.totalStudySeconds)
         ? Math.max(0, data.totalStudySeconds)
         : 0,
-    subscriptionPlan:
-      typeof data.subscriptionPlan === 'string' && data.subscriptionPlan.trim()
-        ? data.subscriptionPlan
-        : 'free_trial',
-    subscriptionStatus:
-      typeof data.subscriptionStatus === 'string' && data.subscriptionStatus.trim()
-        ? data.subscriptionStatus
-        : 'active',
-    trialEndsAtMs: trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0),
-    subscriptionEndsAtMs:
-      subEndsMs || trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0),
+    subscriptionPlan: rawPlan,
+    subscriptionStatus: rawStatus,
+    isSubscribed: typeof data.isSubscribed === 'boolean' ? data.isSubscribed : undefined,
+    trialEndsAtMs: isExplicitlyFreeOrRevoked
+      ? 0
+      : trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0),
+    subscriptionEndsAtMs: effectiveEndsAtMs,
     createdAt: (data.createdAt as Timestamp | null) ?? null,
     updatedAt: (data.updatedAt as Timestamp | null) ?? null,
   };
@@ -363,8 +393,14 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
 
   const data = snap.data() as Record<string, unknown>;
 
-  // Backfill trial fields cleanly for pre-existing student docs that lack subscriptionEndsAt
-  if (data.subscriptionEndsAt == null && data.role !== 'admin') {
+  // Backfill trial fields cleanly ONLY for legacy student docs that have never had subscription fields set
+  const hasAnySubField =
+    data.subscriptionEndsAt !== undefined ||
+    data.subscriptionPlan !== undefined ||
+    data.plan !== undefined ||
+    data.isSubscribed !== undefined;
+
+  if (!hasAnySubField && data.role !== 'admin') {
     const baseCreatedMs = toMillis(data.createdAt) || Date.now();
     const trialEndsMs = baseCreatedMs + 30 * DAY_MS;
     const trialEndsTs = Timestamp.fromMillis(trialEndsMs);
@@ -606,6 +642,9 @@ export async function approvePaymentRequest(
       const updatedEndsMs = baseMs + daysToAdd * DAY_MS;
 
       tx.update(userRef, {
+        plan: request.plan,
+        isSubscribed: true,
+        subscriptionEndDate: Timestamp.fromMillis(updatedEndsMs),
         subscriptionPlan: request.plan,
         subscriptionStatus: 'active',
         subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
@@ -656,6 +695,9 @@ export async function grantUserSubscriptionDays(
       const updatedEndsMs = baseMs + days * DAY_MS;
 
       tx.update(userRef, {
+        plan: planId,
+        isSubscribed: true,
+        subscriptionEndDate: Timestamp.fromMillis(updatedEndsMs),
         subscriptionPlan: planId,
         subscriptionStatus: 'active',
         subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
@@ -666,6 +708,26 @@ export async function grantUserSubscriptionDays(
     });
 
     return newExpiryMs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function revokeUserSubscription(uid: string): Promise<void> {
+  const userRef = doc(db, 'users', uid);
+  try {
+    await updateDoc(userRef, {
+      plan: 'free',
+      isSubscribed: false,
+      subscriptionEndDate: null,
+      subscriptionPlan: 'free',
+      subscriptionStatus: 'expired',
+      subscriptionEndsAt: null,
+      trialEndsAt: null,
+      activeTier: null,
+      paidTier: null,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }

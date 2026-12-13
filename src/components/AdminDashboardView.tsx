@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
   hasActiveAccess,
   PaymentRequestRecord,
   rejectPaymentRequest,
+  revokeUserSubscription,
   STUDY_SUBJECTS,
   StudySessionRecord,
   UserProfile,
@@ -39,6 +41,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   } | null>(null);
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
   const [busyUserGrantId, setBusyUserGrantId] = useState<string | null>(null);
+  const [confirmRevokeUser, setConfirmRevokeUser] = useState<UserProfile | null>(null);
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
 
   const loadData = useCallback(async () => {
@@ -176,6 +179,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                 ...u,
                 subscriptionPlan: days === 365 ? 'yearly' : 'monthly',
                 subscriptionStatus: 'active',
+                isSubscribed: true,
                 subscriptionEndsAtMs: newExpiryMs,
               }
             : u
@@ -198,12 +202,51 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     }
   };
 
+  const handleConfirmRevoke = async () => {
+    if (!confirmRevokeUser) return;
+    const student = confirmRevokeUser;
+    setBusyUserGrantId(student.uid);
+    setActionNotice(null);
+    try {
+      await revokeUserSubscription(student.uid);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === student.uid
+            ? {
+                ...u,
+                subscriptionPlan: 'free',
+                subscriptionStatus: 'expired',
+                isSubscribed: false,
+                trialEndsAtMs: 0,
+                subscriptionEndsAtMs: 0,
+              }
+            : u
+        )
+      );
+      setConfirmRevokeUser(null);
+      setActionNotice({
+        type: 'success',
+        text: `Revoked active plan for ${student.name} (${student.email || student.uid}). Account reset to Free / Expired.`,
+      });
+    } catch (err) {
+      setActionNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to revoke student subscription.',
+      });
+    } finally {
+      setBusyUserGrantId(null);
+    }
+  };
+
   const formatUserPlanText = (u: UserProfile) => {
     if (u.role === 'admin') {
       return 'Admin · Lifetime';
     }
     if (!hasActiveAccess(u)) {
-      return 'Expired';
+      return u.subscriptionPlan === 'free' ? 'Free (Revoked)' : 'Expired';
     }
     const days = getDaysRemaining(u.subscriptionEndsAtMs);
     const planLabel =
@@ -498,6 +541,14 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                             >
                               +365d Pro
                             </button>
+                            <button
+                              type="button"
+                              disabled={isBusyUser}
+                              onClick={() => setConfirmRevokeUser(u)}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 border border-rose-700 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                            >
+                              Revoke / Remove Plan
+                            </button>
                           </div>
                         )}
                       </td>
@@ -601,6 +652,61 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
           </div>
         )}
       </section>
+
+      {/* Confirmation Modal for Revoking Subscription */}
+      {confirmRevokeUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="revoke-plan-dialog-title"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-rose-50 text-rose-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3
+                  id="revoke-plan-dialog-title"
+                  className="text-base font-bold text-slate-900 font-display"
+                >
+                  Revoke / Remove Subscription Plan?
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  This will immediately reset{' '}
+                  <span className="font-semibold text-slate-900">
+                    {confirmRevokeUser.name}
+                  </span>{' '}
+                  ({confirmRevokeUser.email || confirmRevokeUser.uid}) to{' '}
+                  <span className="font-semibold text-rose-700">Free / Expired</span> and lock paid access until a new plan is granted.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={busyUserGrantId === confirmRevokeUser.uid}
+                onClick={() => setConfirmRevokeUser(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyUserGrantId === confirmRevokeUser.uid}
+                onClick={() => void handleConfirmRevoke()}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors disabled:opacity-60"
+              >
+                {busyUserGrantId === confirmRevokeUser.uid
+                  ? 'Revoking...'
+                  : 'Confirm Revoke'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
