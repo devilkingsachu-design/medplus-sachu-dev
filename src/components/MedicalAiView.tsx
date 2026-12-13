@@ -10,9 +10,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import {
   MEDICAL_AI_REFUSAL,
-  MEDICAL_AI_WELCOME,
   MedicalAiModelMode,
   MedicalChatMessage,
   queryMedicalAiDirect,
@@ -32,13 +32,20 @@ const STARTER_TOPICS = [
   'Nephron Countercurrent Mechanism',
 ];
 
+function buildPersonalizedWelcome(): string {
+  const rawDisplayName = auth.currentUser?.displayName?.trim() || '';
+  const username = rawDisplayName ? rawDisplayName.split(/\s+/)[0] : 'Doctor';
+  return `Hi ${username}, I'm your personal AI assistant Powered by Google Gemini, I use high intelligence to provide clear, evidence-based explanations across all MBBS subjects. Please note that open internet browsing is disabled by administrator—ask me anything related to medical science and clinical concepts.`;
+}
+
 export function MedicalAiView({ onClose }: MedicalAiViewProps) {
-  const [messages, setMessages] = useState<MedicalChatMessage[]>([
+  const [welcomeText] = useState<string>(() => buildPersonalizedWelcome());
+  const [messages, setMessages] = useState<MedicalChatMessage[]>(() => [
     {
       id: 'welcome-msg',
       role: 'assistant',
-      text: MEDICAL_AI_WELCOME,
-      spokenText: MEDICAL_AI_WELCOME,
+      text: welcomeText,
+      spokenText: welcomeText,
       isWelcome: true,
     },
   ]);
@@ -65,11 +72,11 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
 
   // Automatically speak the welcome message on open and stop speech on unmount
   useEffect(() => {
-    triggerSpeech('welcome-msg', MEDICAL_AI_WELCOME);
+    triggerSpeech('welcome-msg', welcomeText);
     return () => {
       stopMedicalSpeech();
     };
-  }, [triggerSpeech]);
+  }, [triggerSpeech, welcomeText]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -348,7 +355,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
                   {!msg.isError && (
                     <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
                       <span className="text-xs text-slate-400">
-                        {msg.isRefusal ? 'Medical-only access policy' : 'MedPlus Sachu Medical AI · Admin'}
+                        {msg.isRefusal ? 'Medical-only access policy' : 'MedPlus AI Assistant'}
                       </span>
                       <button
                         type="button"
