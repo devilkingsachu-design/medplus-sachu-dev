@@ -147,17 +147,18 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
 
       if (!data.isMedical) {
         const refusalText = data.refusalMessage || buildMedicalRefusal();
+        const spokenRoast = data.spokenText || refusalText;
         const refusalMsg: MedicalChatMessage = {
           id: `ai-${Date.now()}`,
           role: 'assistant',
           text: refusalText,
-          spokenText: refusalText,
+          spokenText: spokenRoast,
           isRefusal: true,
           modelUsed: data.modelUsed,
           fallbackUsed: Boolean(data.fallbackUsed),
         };
         setMessages((prev) => [...prev, refusalMsg]);
-        triggerSpeech(refusalMsg.id, refusalText);
+        triggerSpeech(refusalMsg.id, spokenRoast);
         return;
       }
 
