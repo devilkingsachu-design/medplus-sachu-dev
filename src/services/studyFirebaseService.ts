@@ -99,6 +99,7 @@ export interface UserProfile {
   totalStudySeconds: number;
   totalActiveSeconds: number;
   lastVisitedAtMs: number;
+  isOnline: boolean;
   subscriptionPlan: 'free_trial' | 'monthly' | 'yearly' | 'free' | string;
   subscriptionStatus: 'active' | 'expired' | 'revoked' | string;
   isSubscribed?: boolean;
@@ -316,8 +317,8 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
       typeof data.totalActiveSeconds === 'number' && Number.isFinite(data.totalActiveSeconds)
         ? Math.max(0, Math.floor(data.totalActiveSeconds))
         : 0,
-    lastVisitedAtMs:
-      toMillis(data.lastVisitedAt) || toMillis(data.updatedAt) || createdMs,
+    lastVisitedAtMs: toMillis(data.lastVisitedAt) || createdMs,
+    isOnline: data.isOnline === true,
     subscriptionPlan: rawPlan,
     subscriptionStatus: rawStatus,
     isSubscribed: typeof data.isSubscribed === 'boolean' ? data.isSubscribed : undefined,
@@ -398,6 +399,7 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       totalStudySeconds: 0,
       totalActiveSeconds: 0,
       lastVisitedAt: serverTimestamp(),
+      isOnline: true,
       subscriptionPlan: 'free_trial',
       subscriptionStatus: 'active',
       trialEndsAt: trialEndsTs,
@@ -422,6 +424,7 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       totalStudySeconds: 0,
       totalActiveSeconds: 0,
       lastVisitedAtMs: nowMs,
+      isOnline: true,
       subscriptionPlan: 'free_trial',
       subscriptionStatus: 'active',
       trialEndsAtMs: trialEndsMs,
@@ -504,7 +507,8 @@ export async function updateUserMbbsYear(uid: string, mbbsYear: MbbsYear): Promi
 
 export async function flushUserActiveUsage(
   uid: string,
-  elapsedSeconds: number
+  elapsedSeconds: number,
+  isOnline?: boolean
 ): Promise<void> {
   if (!uid) return;
   const cleanSeconds = Math.max(0, Math.floor(elapsedSeconds));
@@ -512,6 +516,9 @@ export async function flushUserActiveUsage(
   const patch: Record<string, unknown> = {
     lastVisitedAt: serverTimestamp(),
   };
+  if (typeof isOnline === 'boolean') {
+    patch.isOnline = isOnline;
+  }
   if (cleanSeconds > 0) {
     patch.totalActiveSeconds = increment(cleanSeconds);
   }
@@ -519,6 +526,33 @@ export async function flushUserActiveUsage(
     await updateDoc(userRef, patch);
   } catch {
     // Ignore transient offline/unload interruptions during background active-time flushes
+  }
+}
+
+export function sendOfflinePresenceKeepalive(uid: string, idToken: string | null): void {
+  if (!uid || !idToken || typeof fetch !== 'function') return;
+  const url = `https://firestore.googleapis.com/v1/projects/medplus-sachu/databases/(default)/documents/users/${encodeURIComponent(
+    uid
+  )}?updateMask.fieldPaths=isOnline&updateMask.fieldPaths=lastVisitedAt`;
+  try {
+    void fetch(url, {
+      method: 'PATCH',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        fields: {
+          isOnline: { booleanValue: false },
+          lastVisitedAt: { timestampValue: new Date().toISOString() },
+        },
+      }),
+    }).catch(() => {
+      // Ignore keepalive network abort on offline device
+    });
+  } catch {
+    // Ignore synchronous unload errors
   }
 }
 
@@ -855,4 +889,98 @@ export async function fetchAdminDashboardData(): Promise<{
   );
 
   return { users, sessions, paymentRequests };
+}
+
+export function subscribeAdminUsers(
+  onData: (users: UserProfile[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const usersQuery = query(
+    collection(db, 'users'),
+    orderBy('totalStudySeconds', 'desc'),
+    limit(200)
+  );
+
+  return onSnapshot(
+    usersQuery,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        mapDocToUserProfile(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'users');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeAdminSessions(
+  onData: (sessions: StudySessionRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const sessionsQuery = query(
+    collection(db, 'study_sessions'),
+    orderBy('createdAt', 'desc'),
+    limit(200)
+  );
+
+  return onSnapshot(
+    sessionsQuery,
+    (snapshot) => {
+      const list: StudySessionRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          userId: typeof data.userId === 'string' ? data.userId : '',
+          userName: typeof data.userName === 'string' ? data.userName : 'Student',
+          subject: typeof data.subject === 'string' ? data.subject : 'Anatomy',
+          durationSeconds:
+            typeof data.durationSeconds === 'number' ? data.durationSeconds : 0,
+          date: typeof data.date === 'string' ? data.date : '',
+          createdAtMs: toMillis(data.createdAt),
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'study_sessions');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeAdminPaymentRequests(
+  onData: (requests: PaymentRequestRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const paymentsQuery = query(
+    collection(db, 'payment_requests'),
+    orderBy('createdAt', 'desc'),
+    limit(200)
+  );
+
+  return onSnapshot(
+    paymentsQuery,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        mapDocToPaymentRequest(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'payment_requests');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
 }

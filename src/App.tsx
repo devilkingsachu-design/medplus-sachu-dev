@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
 import { AlertCircle, CreditCard, ExternalLink, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
@@ -25,6 +25,7 @@ import {
   hasActiveAccess,
   MbbsYear,
   PaymentRequestRecord,
+  sendOfflinePresenceKeepalive,
   signInWithGoogle,
   signOutUser,
   StudySessionRecord,
@@ -249,10 +250,29 @@ export default function App() {
     }
   }, [activeView, userProfile?.role]);
 
-  // Track active app usage while tab/window is visible, flushing every 30s and on hide/unload
+  // Track instant online/offline presence & active app usage with 20s heartbeat and keepalive unload fallback
   const activeTrackingUid = userProfile?.uid ?? null;
   const visibleStartRef = useRef<number | null>(null);
   const accumulatedMsRef = useRef<number>(0);
+  const idTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const unsubToken = onIdTokenChanged(auth, (u) => {
+      if (!u) {
+        idTokenRef.current = null;
+        return;
+      }
+      void u
+        .getIdToken()
+        .then((tok) => {
+          idTokenRef.current = tok;
+        })
+        .catch(() => {
+          // Ignore token refresh errors
+        });
+    });
+    return () => unsubToken();
+  }, []);
 
   useEffect(() => {
     if (!activeTrackingUid) {
@@ -261,57 +281,86 @@ export default function App() {
       return;
     }
 
-    const collectElapsed = () => {
+    let offlineSentForCurrentHide = false;
+
+    if (auth.currentUser) {
+      void auth.currentUser
+        .getIdToken()
+        .then((tok) => {
+          idTokenRef.current = tok;
+        })
+        .catch(() => undefined);
+    }
+
+    const collectElapsedSeconds = (): number => {
       if (visibleStartRef.current !== null) {
         const now = Date.now();
         accumulatedMsRef.current += Math.max(0, now - visibleStartRef.current);
         visibleStartRef.current = document.visibilityState === 'visible' ? now : null;
       }
-    };
-
-    const flushActiveTime = (forceUpdateLastSeen: boolean) => {
-      collectElapsed();
       const wholeSeconds = Math.floor(accumulatedMsRef.current / 1000);
-      if (wholeSeconds <= 0 && !forceUpdateLastSeen) return;
-      accumulatedMsRef.current -= wholeSeconds * 1000;
-      void flushUserActiveUsage(activeTrackingUid, wholeSeconds);
+      if (wholeSeconds > 0) {
+        accumulatedMsRef.current -= wholeSeconds * 1000;
+      }
+      return wholeSeconds;
     };
 
-    visibleStartRef.current =
-      document.visibilityState === 'visible' ? Date.now() : null;
-    accumulatedMsRef.current = 0;
+    const markOnline = (includeElapsed: boolean) => {
+      offlineSentForCurrentHide = false;
+      const wholeSeconds = includeElapsed ? collectElapsedSeconds() : 0;
+      void flushUserActiveUsage(activeTrackingUid, wholeSeconds, true);
+    };
 
-    // Touch lastVisitedAt at session start
-    void flushUserActiveUsage(activeTrackingUid, 0);
+    const markOffline = () => {
+      const wholeSeconds = collectElapsedSeconds();
+      if (offlineSentForCurrentHide && wholeSeconds <= 0) {
+        return;
+      }
+      offlineSentForCurrentHide = true;
+      void flushUserActiveUsage(activeTrackingUid, wholeSeconds, false);
+      sendOfflinePresenceKeepalive(activeTrackingUid, idTokenRef.current);
+    };
 
+    if (document.visibilityState === 'visible') {
+      visibleStartRef.current = Date.now();
+      accumulatedMsRef.current = 0;
+      markOnline(false);
+    } else {
+      visibleStartRef.current = null;
+      accumulatedMsRef.current = 0;
+      markOffline();
+    }
+
+    // 20-second lightweight heartbeat while visible (backup if internet drops abruptly)
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        flushActiveTime(false);
+        markOnline(true);
       }
-    }, 30_000);
+    }, 20_000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        flushActiveTime(true);
+        markOffline();
       } else if (document.visibilityState === 'visible') {
         visibleStartRef.current = Date.now();
+        markOnline(false);
       }
     };
 
-    const handlePageHide = () => {
-      flushActiveTime(true);
+    const handleUnloadOrHide = () => {
+      markOffline();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handlePageHide);
+    window.addEventListener('pagehide', handleUnloadOrHide);
+    window.addEventListener('beforeunload', handleUnloadOrHide);
 
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handlePageHide);
-      flushActiveTime(true);
+      window.removeEventListener('pagehide', handleUnloadOrHide);
+      window.removeEventListener('beforeunload', handleUnloadOrHide);
+      markOffline();
       visibleStartRef.current = null;
       accumulatedMsRef.current = 0;
     };
@@ -332,6 +381,16 @@ export default function App() {
 
   const handleSignOut = async () => {
     setAuthError(null);
+    if (activeTrackingUid) {
+      let extraSeconds = 0;
+      if (visibleStartRef.current !== null) {
+        accumulatedMsRef.current += Math.max(0, Date.now() - visibleStartRef.current);
+        visibleStartRef.current = null;
+      }
+      extraSeconds = Math.floor(accumulatedMsRef.current / 1000);
+      accumulatedMsRef.current = 0;
+      await flushUserActiveUsage(activeTrackingUid, extraSeconds, false);
+    }
     await signOutUser();
     setAuthUser(null);
     setUserProfile(null);

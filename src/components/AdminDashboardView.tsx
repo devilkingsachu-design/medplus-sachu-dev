@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -25,6 +25,9 @@ import {
   revokeUserSubscription,
   STUDY_SUBJECTS,
   StudySessionRecord,
+  subscribeAdminPaymentRequests,
+  subscribeAdminSessions,
+  subscribeAdminUsers,
   UserProfile,
 } from '../services/studyFirebaseService';
 
@@ -47,6 +50,37 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   const [confirmRevokeUser, setConfirmRevokeUser] = useState<UserProfile | null>(null);
   const [userSortMode, setUserSortMode] = useState<'study' | 'active'>('study');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Tracks each user's last server-reported active seconds, isOnline, & lastVisitedAtMs alongside local clock time
+  // so online users smoothly increment +1s per second without drift or backward jumps on 20s Firestore heartbeats.
+  const activeSyncMapRef = useRef<
+    Record<
+      string,
+      { serverSeconds: number; lastVisitedAtMs: number; isOnline: boolean; syncedAtLocalMs: number }
+    >
+  >({});
+
+  const syncUserClockAnchors = useCallback((incomingUsers: UserProfile[]) => {
+    const syncTime = Date.now();
+    const map = activeSyncMapRef.current;
+    for (const u of incomingUsers) {
+      const prev = map[u.uid];
+      if (
+        !prev ||
+        prev.serverSeconds !== u.totalActiveSeconds ||
+        prev.lastVisitedAtMs !== u.lastVisitedAtMs ||
+        prev.isOnline !== u.isOnline
+      ) {
+        map[u.uid] = {
+          serverSeconds: u.totalActiveSeconds,
+          lastVisitedAtMs: u.lastVisitedAtMs,
+          isOnline: u.isOnline,
+          syncedAtLocalMs: syncTime,
+        };
+      }
+    }
+  }, []);
 
   const loadData = useCallback(async () => {
     if (userProfile.role !== 'admin') return;
@@ -54,6 +88,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     setError(null);
     try {
       const data = await fetchAdminDashboardData();
+      syncUserClockAnchors(data.users);
       setUsers(data.users);
       setSessions(data.sessions);
       setPaymentRequests(data.paymentRequests);
@@ -66,11 +101,78 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     } finally {
       setLoading(false);
     }
-  }, [userProfile.role]);
+  }, [userProfile.role, syncUserClockAnchors]);
 
+  // Real-time Firestore onSnapshot listeners for users, study sessions, and payment requests
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (userProfile.role !== 'admin') return;
+    setLoading(true);
+    setError(null);
+
+    let usersLoaded = false;
+    let sessionsLoaded = false;
+    let paymentsLoaded = false;
+    const maybeClearLoading = () => {
+      if (usersLoaded && sessionsLoaded && paymentsLoaded) {
+        setLoading(false);
+      }
+    };
+
+    const unsubUsers = subscribeAdminUsers(
+      (liveUsers) => {
+        syncUserClockAnchors(liveUsers);
+        setUsers(liveUsers);
+        usersLoaded = true;
+        maybeClearLoading();
+      },
+      (err) => {
+        setError(err.message);
+        usersLoaded = true;
+        maybeClearLoading();
+      }
+    );
+
+    const unsubSessions = subscribeAdminSessions(
+      (liveSessions) => {
+        setSessions(liveSessions);
+        sessionsLoaded = true;
+        maybeClearLoading();
+      },
+      (err) => {
+        setError((prev) => prev || err.message);
+        sessionsLoaded = true;
+        maybeClearLoading();
+      }
+    );
+
+    const unsubPayments = subscribeAdminPaymentRequests(
+      (livePayments) => {
+        setPaymentRequests(livePayments);
+        paymentsLoaded = true;
+        maybeClearLoading();
+      },
+      (err) => {
+        setError((prev) => prev || err.message);
+        paymentsLoaded = true;
+        maybeClearLoading();
+      }
+    );
+
+    return () => {
+      unsubUsers();
+      unsubSessions();
+      unsubPayments();
+    };
+  }, [userProfile.role, syncUserClockAnchors]);
+
+  // 1-second UI ticker for live "Online now" badge window and smooth Xh Ym Zs active counter
+  useEffect(() => {
+    if (userProfile.role !== 'admin') return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [userProfile.role]);
 
   const todayKey = getLocalDateKey();
 
@@ -99,6 +201,36 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     if (subjectFilter === 'ALL') return sessions;
     return sessions.filter((s) => s.subject === subjectFilter);
   }, [sessions, subjectFilter]);
+
+  const isUserOnline = useCallback(
+    (u: UserProfile): boolean =>
+      u.isOnline === true &&
+      u.lastVisitedAtMs > 0 &&
+      nowMs - u.lastVisitedAtMs <= 35_000,
+    [nowMs]
+  );
+
+  const onlineUsersCount = useMemo(
+    () =>
+      users.filter(
+        (u) =>
+          u.isOnline === true &&
+          u.lastVisitedAtMs > 0 &&
+          nowMs - u.lastVisitedAtMs <= 35_000
+      ).length,
+    [users, nowMs]
+  );
+
+  const getDisplayedActiveSeconds = (u: UserProfile): number => {
+    if (!isUserOnline(u)) {
+      return u.totalActiveSeconds || 0;
+    }
+    const anchor = activeSyncMapRef.current[u.uid];
+    const baseSeconds = anchor ? anchor.serverSeconds : u.totalActiveSeconds || 0;
+    const syncedAt = anchor ? anchor.syncedAtLocalMs : nowMs;
+    const elapsedSec = Math.max(0, Math.min(35, Math.floor((nowMs - syncedAt) / 1000)));
+    return baseSeconds + elapsedSec;
+  };
 
   const sortedUsers = useMemo(() => {
     const list = [...users];
@@ -508,6 +640,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
               </button>
             </div>
             <span className="text-xs text-slate-500 font-mono tabular-nums">
+              {onlineUsersCount > 0 && (
+                <span className="text-emerald-700 font-semibold mr-2">
+                  {onlineUsersCount} online ·
+                </span>
+              )}
               {sortedUsers.length} account{sortedUsers.length === 1 ? '' : 's'}
             </span>
           </div>
@@ -539,7 +676,9 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
               <tbody className="divide-y divide-slate-100 text-sm">
                 {sortedUsers.map((u, idx) => {
                   const isBusyUser = busyUserGrantId === u.uid;
-                  const active = hasActiveAccess(u);
+                  const active = hasActiveAccess(u, nowMs);
+                  const onlineNow = isUserOnline(u);
+                  const liveActiveSeconds = getDisplayedActiveSeconds(u);
                   return (
                     <tr key={u.uid} className="hover:bg-slate-50">
                       <td className="py-3 pr-4 text-xs font-mono tabular-nums text-slate-500 align-top">
@@ -560,14 +699,27 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap"
                           >
                             <Clock className="w-3 h-3 shrink-0" />
-                            <span>{formatActiveDurationHMS(u.totalActiveSeconds)}</span>
+                            <span>{formatActiveDurationHMS(liveActiveSeconds)}</span>
                           </span>
+                          {onlineNow && (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold whitespace-nowrap">
+                              <span
+                                aria-hidden="true"
+                                className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)] animate-pulse"
+                              />
+                              <span>Online now</span>
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                           <span>{u.email || '—'}</span>
                           <span>·</span>
-                          <span className="tabular-nums text-slate-600">
-                            {formatLastSeenRelative(u.lastVisitedAtMs)}
+                          <span
+                            className={`tabular-nums ${
+                              onlineNow ? 'text-emerald-700 font-medium' : 'text-slate-600'
+                            }`}
+                          >
+                            {onlineNow ? 'Active in app' : formatLastSeenRelative(u.lastVisitedAtMs, nowMs)}
                           </span>
                         </div>
                       </td>
