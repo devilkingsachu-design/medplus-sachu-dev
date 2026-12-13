@@ -97,6 +97,8 @@ export interface UserProfile {
   role: 'student' | 'admin' | string;
   mbbsYear: MbbsYear;
   totalStudySeconds: number;
+  totalActiveSeconds: number;
+  lastVisitedAtMs: number;
   subscriptionPlan: 'free_trial' | 'monthly' | 'yearly' | 'free' | string;
   subscriptionStatus: 'active' | 'expired' | 'revoked' | string;
   isSubscribed?: boolean;
@@ -171,6 +173,32 @@ export function formatDateDDMMYYYY(ms: number): string {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const year = d.getFullYear();
   return `${day}/${month}/${year}`;
+}
+
+export function formatActiveDurationHMS(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return `${hrs}h ${mins}m ${secs}s`;
+}
+
+export function formatLastSeenRelative(
+  lastVisitedAtMs: number,
+  nowMs: number = Date.now()
+): string {
+  if (!lastVisitedAtMs || !Number.isFinite(lastVisitedAtMs) || lastVisitedAtMs <= 0) {
+    return 'Last seen: Never';
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs - lastVisitedAtMs) / 1000));
+  if (diffSec < 60) return 'Last seen: Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Last seen: ${diffMin}m ago`;
+  const diffHrs = Math.floor(diffMin / 60);
+  if (diffHrs < 24) return `Last seen: ${diffHrs}h ago`;
+  const diffDays = Math.floor(diffHrs / 24);
+  if (diffDays < 30) return `Last seen: ${diffDays}d ago`;
+  return `Last seen: ${formatDateDDMMYYYY(lastVisitedAtMs)}`;
 }
 
 export function hasActiveAccess(profile: UserProfile, nowMs: number = Date.now()): boolean {
@@ -284,6 +312,12 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
       typeof data.totalStudySeconds === 'number' && Number.isFinite(data.totalStudySeconds)
         ? Math.max(0, data.totalStudySeconds)
         : 0,
+    totalActiveSeconds:
+      typeof data.totalActiveSeconds === 'number' && Number.isFinite(data.totalActiveSeconds)
+        ? Math.max(0, Math.floor(data.totalActiveSeconds))
+        : 0,
+    lastVisitedAtMs:
+      toMillis(data.lastVisitedAt) || toMillis(data.updatedAt) || createdMs,
     subscriptionPlan: rawPlan,
     subscriptionStatus: rawStatus,
     isSubscribed: typeof data.isSubscribed === 'boolean' ? data.isSubscribed : undefined,
@@ -362,6 +396,8 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       role: 'student',
       mbbsYear: '1st Year' as MbbsYear,
       totalStudySeconds: 0,
+      totalActiveSeconds: 0,
+      lastVisitedAt: serverTimestamp(),
       subscriptionPlan: 'free_trial',
       subscriptionStatus: 'active',
       trialEndsAt: trialEndsTs,
@@ -384,6 +420,8 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       role: initialDoc.role,
       mbbsYear: initialDoc.mbbsYear,
       totalStudySeconds: 0,
+      totalActiveSeconds: 0,
+      lastVisitedAtMs: nowMs,
       subscriptionPlan: 'free_trial',
       subscriptionStatus: 'active',
       trialEndsAtMs: trialEndsMs,
@@ -461,6 +499,26 @@ export async function updateUserMbbsYear(uid: string, mbbsYear: MbbsYear): Promi
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function flushUserActiveUsage(
+  uid: string,
+  elapsedSeconds: number
+): Promise<void> {
+  if (!uid) return;
+  const cleanSeconds = Math.max(0, Math.floor(elapsedSeconds));
+  const userRef = doc(db, 'users', uid);
+  const patch: Record<string, unknown> = {
+    lastVisitedAt: serverTimestamp(),
+  };
+  if (cleanSeconds > 0) {
+    patch.totalActiveSeconds = increment(cleanSeconds);
+  }
+  try {
+    await updateDoc(userRef, patch);
+  } catch {
+    // Ignore transient offline/unload interruptions during background active-time flushes
   }
 }
 

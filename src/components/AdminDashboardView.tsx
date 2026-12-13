@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Clock,
   RefreshCw,
   ShieldCheck,
   X,
@@ -10,8 +11,10 @@ import {
 import {
   approvePaymentRequest,
   fetchAdminDashboardData,
+  formatActiveDurationHMS,
   formatDateDDMMYYYY,
   formatDurationHuman,
+  formatLastSeenRelative,
   formatTotalHours,
   getDaysRemaining,
   getLocalDateKey,
@@ -42,6 +45,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
   const [busyUserGrantId, setBusyUserGrantId] = useState<string | null>(null);
   const [confirmRevokeUser, setConfirmRevokeUser] = useState<UserProfile | null>(null);
+  const [userSortMode, setUserSortMode] = useState<'study' | 'active'>('study');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
 
   const loadData = useCallback(async () => {
@@ -95,6 +99,24 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     if (subjectFilter === 'ALL') return sessions;
     return sessions.filter((s) => s.subject === subjectFilter);
   }, [sessions, subjectFilter]);
+
+  const sortedUsers = useMemo(() => {
+    const list = [...users];
+    if (userSortMode === 'active') {
+      list.sort(
+        (a, b) =>
+          (b.totalActiveSeconds || 0) - (a.totalActiveSeconds || 0) ||
+          (b.lastVisitedAtMs || 0) - (a.lastVisitedAtMs || 0)
+      );
+    } else {
+      list.sort(
+        (a, b) =>
+          (b.totalStudySeconds || 0) - (a.totalStudySeconds || 0) ||
+          (b.totalActiveSeconds || 0) - (a.totalActiveSeconds || 0)
+      );
+    }
+    return list;
+  }, [users, userSortMode]);
 
   // Strict client-side defense-in-depth gate
   if (userProfile.role !== 'admin') {
@@ -445,18 +467,50 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
 
       {/* Student Leaderboard & Subscription Control Table */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900 font-display">
               Student Leaderboard
             </h2>
             <p className="text-xs text-slate-500">
-              Ranked by total logged study hours descending with plan status and quick Pro extensions
+              {userSortMode === 'active'
+                ? 'Ranked by most active app time with live last-seen status and plan controls'
+                : 'Ranked by total logged study hours descending with active app time, plan status, and quick Pro controls'}
             </p>
           </div>
-          <span className="text-xs text-slate-500 font-mono tabular-nums">
-            {users.length} account{users.length === 1 ? '' : 's'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              role="group"
+              aria-label="Sort student leaderboard"
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => setUserSortMode('study')}
+                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                  userSortMode === 'study'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Most Study Hours
+              </button>
+              <button
+                type="button"
+                onClick={() => setUserSortMode('active')}
+                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
+                  userSortMode === 'active'
+                    ? 'bg-teal-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Most Active Time
+              </button>
+            </div>
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              {sortedUsers.length} account{sortedUsers.length === 1 ? '' : 's'}
+            </span>
+          </div>
         </div>
 
         {loading ? (
@@ -465,7 +519,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
               <div key={i} className="h-10 bg-slate-100 rounded-lg animate-pulse" />
             ))}
           </div>
-        ) : users.length === 0 ? (
+        ) : sortedUsers.length === 0 ? (
           <p className="text-sm text-slate-500 py-6">
             No registered student profiles found yet.
           </p>
@@ -475,8 +529,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                   <th className="py-2.5 pr-4 w-12">Rank</th>
-                  <th className="py-2.5 pr-4">Name</th>
-                  <th className="py-2.5 pr-4">Email</th>
+                  <th className="py-2.5 pr-4">Profile &amp; Active Time</th>
                   <th className="py-2.5 pr-4">MBBS Year</th>
                   <th className="py-2.5 pr-4">Plan &amp; Remaining</th>
                   <th className="py-2.5 pr-4 text-right">Total Study Hours</th>
@@ -484,30 +537,45 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {users.map((u, idx) => {
+                {sortedUsers.map((u, idx) => {
                   const isBusyUser = busyUserGrantId === u.uid;
                   const active = hasActiveAccess(u);
                   return (
                     <tr key={u.uid} className="hover:bg-slate-50">
-                      <td className="py-2.5 pr-4 text-xs font-mono tabular-nums text-slate-500">
+                      <td className="py-3 pr-4 text-xs font-mono tabular-nums text-slate-500 align-top">
                         #{idx + 1}
                       </td>
-                      <td className="py-2.5 pr-4 font-semibold text-slate-900">
-                        <span>{u.name}</span>
-                        {u.role === 'admin' && (
-                          <span className="ml-2 text-xs font-medium text-teal-700">
-                            · Admin
+                      <td className="py-3 pr-4 align-top">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {u.name}
                           </span>
-                        )}
+                          {u.role === 'admin' && (
+                            <span className="text-xs font-medium text-teal-700">
+                              · Admin
+                            </span>
+                          )}
+                          <span
+                            title="Total active app usage time"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap"
+                          >
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>{formatActiveDurationHMS(u.totalActiveSeconds)}</span>
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                          <span>{u.email || '—'}</span>
+                          <span>·</span>
+                          <span className="tabular-nums text-slate-600">
+                            {formatLastSeenRelative(u.lastVisitedAtMs)}
+                          </span>
+                        </div>
                       </td>
-                      <td className="py-2.5 pr-4 text-xs text-slate-600">
-                        {u.email || '—'}
-                      </td>
-                      <td className="py-2.5 pr-4 text-xs text-slate-700">
+                      <td className="py-3 pr-4 text-xs text-slate-700 align-top">
                         {u.mbbsYear}
                       </td>
                       <td
-                        className={`py-2.5 pr-4 text-xs font-semibold tabular-nums whitespace-nowrap ${
+                        className={`py-3 pr-4 text-xs font-semibold tabular-nums whitespace-nowrap align-top ${
                           u.role === 'admin'
                             ? 'text-teal-700'
                             : active
@@ -517,10 +585,10 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                       >
                         {formatUserPlanText(u)}
                       </td>
-                      <td className="py-2.5 pr-4 text-right text-xs font-semibold text-slate-900 font-mono tabular-nums">
+                      <td className="py-3 pr-4 text-right text-xs font-semibold text-slate-900 font-mono tabular-nums align-top">
                         {formatTotalHours(u.totalStudySeconds)} hrs
                       </td>
-                      <td className="py-2.5 text-right">
+                      <td className="py-3 text-right align-top">
                         {u.role === 'admin' ? (
                           <span className="text-xs text-slate-400">Unlimited</span>
                         ) : (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { AlertCircle, CreditCard, ExternalLink, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
@@ -20,6 +20,7 @@ import { auth } from './firebase';
 import {
   checkGoogleRedirectResult,
   ensureUserProfile,
+  flushUserActiveUsage,
   getSubscriptionBadgeLabel,
   hasActiveAccess,
   MbbsYear,
@@ -247,6 +248,74 @@ export default function App() {
       setActiveView('curriculum');
     }
   }, [activeView, userProfile?.role]);
+
+  // Track active app usage while tab/window is visible, flushing every 30s and on hide/unload
+  const activeTrackingUid = userProfile?.uid ?? null;
+  const visibleStartRef = useRef<number | null>(null);
+  const accumulatedMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!activeTrackingUid) {
+      visibleStartRef.current = null;
+      accumulatedMsRef.current = 0;
+      return;
+    }
+
+    const collectElapsed = () => {
+      if (visibleStartRef.current !== null) {
+        const now = Date.now();
+        accumulatedMsRef.current += Math.max(0, now - visibleStartRef.current);
+        visibleStartRef.current = document.visibilityState === 'visible' ? now : null;
+      }
+    };
+
+    const flushActiveTime = (forceUpdateLastSeen: boolean) => {
+      collectElapsed();
+      const wholeSeconds = Math.floor(accumulatedMsRef.current / 1000);
+      if (wholeSeconds <= 0 && !forceUpdateLastSeen) return;
+      accumulatedMsRef.current -= wholeSeconds * 1000;
+      void flushUserActiveUsage(activeTrackingUid, wholeSeconds);
+    };
+
+    visibleStartRef.current =
+      document.visibilityState === 'visible' ? Date.now() : null;
+    accumulatedMsRef.current = 0;
+
+    // Touch lastVisitedAt at session start
+    void flushUserActiveUsage(activeTrackingUid, 0);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        flushActiveTime(false);
+      }
+    }, 30_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveTime(true);
+      } else if (document.visibilityState === 'visible') {
+        visibleStartRef.current = Date.now();
+      }
+    };
+
+    const handlePageHide = () => {
+      flushActiveTime(true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      flushActiveTime(true);
+      visibleStartRef.current = null;
+      accumulatedMsRef.current = 0;
+    };
+  }, [activeTrackingUid]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
