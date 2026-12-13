@@ -13,6 +13,7 @@ import {
 import {
   buildMedicalRefusal,
   buildMedicalWelcome,
+  formatMedicalAiUserError,
   MedicalAiModelMode,
   MedicalChatMessage,
   queryMedicalAiDirect,
@@ -178,10 +179,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
         triggerSpeech(answerMsg.id, data.spokenText);
       }
     } catch (err) {
-      const errText =
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach Medical AI right now. Please try again.';
+      const errText = formatMedicalAiUserError(err);
       const errMsg: MedicalChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
@@ -293,7 +291,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Fast / High-Quota</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.5-flash-lite directly in browser for fast, crisp MBBS explanations.
+                  Uses gemini-3.5-flash-lite with automatic retry and seamless fallback to gemini-2.5-flash-lite.
                 </div>
               </button>
 
@@ -311,7 +309,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Deep Reasoning</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.5-flash-lite with gemini-4-hydrogen fallback for differential and multi-system analysis.
+                  Uses gemini-3.5-flash-lite with automatic fallback to gemini-2.5-flash-lite, gemini-3-flash-preview, and gemini-4-hydrogen.
                 </div>
               </button>
             </div>

@@ -575,6 +575,84 @@ function buildFallbackMedicalSvg(title: string): string {
 </svg>`;
 }
 
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function classifyGeminiError(err: unknown): {
+  retryable: boolean;
+  category: 'busy' | 'auth' | 'offline' | 'validation' | 'other';
+} {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { retryable: false, category: 'offline' };
+  }
+
+  const record =
+    err && typeof err === 'object'
+      ? (err as { status?: unknown; code?: unknown; message?: unknown })
+      : {};
+  const statusNum = Number(record.status ?? record.code ?? 0);
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof record.message === 'string'
+        ? record.message
+        : String(err ?? '');
+
+  if (
+    statusNum === 429 ||
+    statusNum === 503 ||
+    statusNum === 502 ||
+    statusNum === 504 ||
+    /503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|quota|rate[- ]?limit|too many requests|temporarily unavailable/i.test(
+      rawMsg
+    )
+  ) {
+    return { retryable: true, category: 'busy' };
+  }
+
+  if (statusNum === 404 || /404|NOT_FOUND|not found for API version/i.test(rawMsg)) {
+    return { retryable: true, category: 'busy' };
+  }
+
+  if (
+    statusNum === 401 ||
+    statusNum === 403 ||
+    /API_KEY_INVALID|PERMISSION_DENIED|API key not valid|unauthorized/i.test(rawMsg)
+  ) {
+    return { retryable: false, category: 'auth' };
+  }
+
+  if (/Failed to fetch|NetworkError|Load failed|ERR_INTERNET_DISCONNECTED|network/i.test(rawMsg)) {
+    return { retryable: true, category: 'offline' };
+  }
+
+  if (/between 1 and 2000 characters|Gemini API key is missing/i.test(rawMsg)) {
+    return { retryable: false, category: 'validation' };
+  }
+
+  return { retryable: false, category: 'other' };
+}
+
+export function formatMedicalAiUserError(err: unknown): string {
+  const { category } = classifyGeminiError(err);
+  if (category === 'offline') {
+    return 'Unable to reach MedPlus AI servers right now—please check your internet connection and tap Ask AI again.';
+  }
+  if (category === 'busy') {
+    return 'MedPlus AI servers are busy right now—please tap Ask AI again in a few seconds.';
+  }
+  if (category === 'auth') {
+    return 'Medical AI could not authenticate with the configured API key. Please check your Gemini API key settings.';
+  }
+
+  const rawMsg = err instanceof Error ? err.message.trim() : String(err ?? '').trim();
+  if (!rawMsg || rawMsg.startsWith('{') || rawMsg.startsWith('[') || rawMsg.includes('"error"')) {
+    return 'MedPlus AI servers are busy right now—please tap Ask AI again in a few seconds.';
+  }
+  return rawMsg;
+}
+
 export async function queryMedicalAiDirect(params: {
   message: string;
   modelMode: MedicalAiModelMode;
@@ -615,8 +693,8 @@ export async function queryMedicalAiDirect(params: {
   const primaryModel = 'gemini-3.5-flash-lite';
   const modelCascade =
     params.modelMode === 'deep'
-      ? [primaryModel, 'gemini-4-hydrogen']
-      : [primaryModel];
+      ? [primaryModel, 'gemini-2.5-flash-lite', 'gemini-3-flash-preview', 'gemini-4-hydrogen']
+      : [primaryModel, 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'];
 
   let responseText = '';
   let modelUsed = primaryModel;
@@ -625,38 +703,47 @@ export async function queryMedicalAiDirect(params: {
 
   for (let i = 0; i < modelCascade.length; i++) {
     const candidateModel = modelCascade[i];
-    try {
-      const response = await ai.models.generateContent({
-        model: candidateModel,
-        contents,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      });
-      responseText = response.text ?? '';
-      modelUsed = candidateModel;
-      fallbackUsed = i > 0;
-      break;
-    } catch (err) {
-      lastError = err;
-      const errMsg = err instanceof Error ? err.message : String(err ?? '');
-      const isRetryable =
-        /429|RESOURCE_EXHAUSTED|quota|503|UNAVAILABLE|high demand|overloaded|404|NOT_FOUND/i.test(
-          errMsg
-        );
-      if (i < modelCascade.length - 1 && isRetryable) {
-        continue;
+    // Retry the primary model once after 1 second on transient 503/429 before falling back
+    const maxAttemptsForModel = i === 0 ? 2 : 1;
+
+    for (let attempt = 0; attempt < maxAttemptsForModel; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: candidateModel,
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        });
+        responseText = response.text ?? '';
+        modelUsed = candidateModel;
+        fallbackUsed = i > 0 || attempt > 0;
+        break;
+      } catch (err) {
+        lastError = err;
+        const { retryable, category } = classifyGeminiError(err);
+        if (!retryable) {
+          throw new Error(formatMedicalAiUserError(err));
+        }
+
+        const hasAnotherAttemptOnSameModel = attempt < maxAttemptsForModel - 1;
+        if (hasAnotherAttemptOnSameModel && category === 'busy') {
+          await delayMs(1000);
+          continue;
+        }
+        break;
       }
-      throw err;
+    }
+
+    if (responseText) {
+      break;
     }
   }
 
   if (!responseText) {
-    throw lastError instanceof Error
-      ? lastError
-      : new Error('Medical AI returned an empty response. Please try again.');
+    throw new Error(formatMedicalAiUserError(lastError));
   }
 
   let parsed: {
