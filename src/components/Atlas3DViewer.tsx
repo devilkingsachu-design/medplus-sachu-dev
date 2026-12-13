@@ -1,0 +1,2489 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  Database,
+  Eye,
+  EyeOff,
+  FolderTree,
+  Heart,
+  Layers,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
+  SlidersHorizontal,
+  Tag,
+  Target,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  CAMERA_VIEW_PRESETS,
+  getOrganPresetRequiredFiles,
+  getRequiredFilesForLayer,
+  getSystemLoadBatches,
+  LEGACY_TARGET_MAP,
+  mapLegacyLayersToDissection,
+  ORGAN_EXPLORATION_PRESETS,
+  resolveRichStructureInfo,
+  SYSTEM_LAYER_GROUPS,
+  SystemBarGroupId,
+} from '../data/anatomyCatalogService';
+import { AnatomyPackManager } from '../three/anatomyLoader';
+import {
+  createProceduralMicroTextures,
+  ProceduralMicroTextures,
+} from '../three/anatomyMaterials';
+import {
+  AnatomicalCatalogEntry,
+  AnatomicalLayerId,
+  AnatomicalSex,
+  CameraViewPreset,
+  CrossSectionPlane,
+  DissectionLayerId,
+  MBBSInspectorField,
+  MobilePerformanceProfile,
+  OrganExplorationId,
+  SavedModelView,
+  Topic3DTarget,
+  VisceralSubSystem,
+} from '../types/medical';
+import { detectMobileDevice, recordQuizResult } from '../utils/mobileCache';
+import { AtlasAssetModal } from './AtlasAssetModal';
+import { AtlasDrawerTab, AtlasStructureDrawer } from './AtlasStructureDrawer';
+
+interface Atlas3DViewerProps {
+  initialTarget?: Topic3DTarget | null;
+  pendingSavedView?: SavedModelView | null;
+  onConsumeSavedView?: () => void;
+  performanceProfile: MobilePerformanceProfile;
+  onChangePerformanceProfile: (p: MobilePerformanceProfile) => void;
+  onSaveView: (view: SavedModelView) => void;
+  onOpenTopic: (topicId: string) => void;
+  onOpenImage: (imageId: string) => void;
+}
+
+// Bones, Muscles, Organs, Blood Vessels, Nerves, and Lymphatics ON; Skin, Fascia & Attachments OFF
+const buildDefaultDissectionVis = (): Record<DissectionLayerId, boolean> => ({
+  skin: false,
+  'superficial-fascia': false,
+  'deep-fascia': false,
+  'superficial-muscles': true,
+  'deep-muscles': true,
+  'muscle-insertions': false,
+  arteries: true,
+  veins: true,
+  nerves: true,
+  'bones-joints': true,
+  viscera: true,
+  lymphoid: true,
+});
+
+const DEFAULT_VISCERAL_FILTERS: Record<VisceralSubSystem, boolean> = {
+  respiratory: true,
+  digestive: true,
+  endocrine: true,
+  urinary: true,
+  reproductive: true,
+};
+
+function doesEntryMatchOrganFocus(
+  entry: AnatomicalCatalogEntry,
+  focus: OrganExplorationId
+): boolean {
+  if (focus === 'none') return true;
+  if (entry.focus === focus) return true;
+  if (focus === 'urinary' && entry.sys === 'urinary') return true;
+  if (focus === 'lymphatic' && entry.sys === 'lymphatic') return true;
+  if (focus === 'endocrine' && entry.sys === 'endocrine') return true;
+  if (
+    focus === 'female-pelvis' &&
+    entry.sys === 'reproductive' &&
+    entry.sub !== 'Mammary Glands & Breast'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const _projVec = new THREE.Vector3();
+const _boxTmp = new THREE.Box3();
+const _centerTmp = new THREE.Vector3();
+const _targetCamPos = new THREE.Vector3();
+const _targetCtrlPos = new THREE.Vector3();
+
+export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
+  initialTarget,
+  pendingSavedView,
+  onConsumeSavedView,
+  performanceProfile,
+  onChangePerformanceProfile,
+  onSaveView,
+  onOpenTopic,
+  onOpenImage,
+}) => {
+  const isMobileDevice = useMemo(() => detectMobileDevice(), []);
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const labelNodesRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  // Sex & Catalog Streaming State
+  const [sex, setSex] = useState<AnatomicalSex>(
+    () => pendingSavedView?.sex ?? initialTarget?.sexPreference ?? 'male'
+  );
+  const [catalog, setCatalog] = useState<AnatomicalCatalogEntry[]>([]);
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogFetchToken, setCatalogFetchToken] = useState(0);
+  const [packReloadToken, setPackReloadToken] = useState(0);
+  const [viewportResetToken, setViewportResetToken] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadedPackCount, setLoadedPackCount] = useState(0);
+  const [loadedFilesSnapshot, setLoadedFilesSnapshot] = useState<Set<string>>(() => new Set());
+  const [customMeshCount, setCustomMeshCount] = useState(0);
+  const [loadingProgress, setLoadingProgress] = useState<{
+    loaded: number;
+    total: number;
+    currentFile: string;
+    systemLabel?: string;
+  } | null>(null);
+  const [liveResolution, setLiveResolution] = useState<string>('');
+  const [aoEnabled, setAoEnabled] = useState<boolean>(!isMobileDevice);
+  const [renderBump, setRenderBump] = useState(0);
+  const [extraRequestedFile, setExtraRequestedFile] = useState<string | null>(null);
+
+  // Dissection, Selection, Isolation & Visibility State (Solid ON/OFF only)
+  const [layerVisibility, setLayerVisibility] = useState<Record<DissectionLayerId, boolean>>(() =>
+    buildDefaultDissectionVis()
+  );
+  const [visceralFilters, setVisceralFilters] =
+    useState<Record<VisceralSubSystem, boolean>>(DEFAULT_VISCERAL_FILTERS);
+  const [organFocus, setOrganFocus] = useState<OrganExplorationId>('none');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isolatedId, setIsolatedId] = useState<string | null>(null);
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
+  const [explodeAmount, setExplodeAmount] = useState<number>(0);
+  const [clipPlane, setClipPlane] = useState<CrossSectionPlane>(
+    initialTarget?.recommendedPlane ?? 'none'
+  );
+  const [clipOffset, setClipOffset] = useState<number>(initialTarget?.sliceNormalized ?? 0);
+  const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [dissectOnClick, setDissectOnClick] = useState<boolean>(false);
+
+  // UI Drawers & Banners
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [activeDrawer, setActiveDrawer] = useState<AtlasDrawerTab>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'none' : 'inspector'
+  );
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Save View Form
+  const [viewName, setViewName] = useState('');
+  const [viewNotes, setViewNotes] = useState('');
+
+  // 3D Quiz State
+  const [quizActive, setQuizActive] = useState(false);
+  const [quizPool, setQuizPool] = useState<AnatomicalCatalogEntry[]>([]);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizFeedback, setQuizFeedback] = useState<{ correct: boolean; message: string } | null>(
+    null
+  );
+
+  // WebGL Engine Ref
+  const engineRef = useRef<{
+    renderer: THREE.WebGLRenderer;
+    composer: EffectComposer | null;
+    gtaoPass: GTAOPass | null;
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    controls: OrbitControls;
+    textures: ProceduralMicroTextures;
+    packManager: AnatomyPackManager | null;
+    clipPlaneObj: THREE.Plane;
+    sliceRing: THREE.Mesh;
+    isSoftwareGl: boolean;
+    requestRender: () => void;
+    cameraAnimating: boolean;
+    explodeCurrent: number;
+  } | null>(null);
+
+  const stateRef = useRef({
+    selectedId,
+    isolatedId,
+    explodeAmount,
+    showLabels,
+    dissectOnClick,
+    quizActive,
+    quizTargetId: '' as string,
+    aoEnabled,
+    clipPlane,
+    performanceProfile,
+  });
+
+  const [enrichedMap, setEnrichedMap] = useState<
+    Record<string, { latinName: string; fields: MBBSInspectorField[]; modelUsed: string }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('medatlas_mbbs_struct_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [enrichingKey, setEnrichingKey] = useState<string | null>(null);
+  const [selectedFallbackEntry, setSelectedFallbackEntry] =
+    useState<AnatomicalCatalogEntry | null>(null);
+
+  const enrichedMapRef = useRef(enrichedMap);
+  enrichedMapRef.current = enrichedMap;
+
+  const selectedEntry = useMemo(() => {
+    if (!selectedId) return null;
+    const fromCat = catalog.find((c) => c.id === selectedId);
+    if (fromCat) return fromCat;
+    const fromPack = engineRef.current?.packManager?.recordsById.get(selectedId)?.entry;
+    if (fromPack) return fromPack;
+    if (selectedFallbackEntry?.id === selectedId) return selectedFallbackEntry;
+    return null;
+  }, [catalog, selectedId, selectedFallbackEntry, renderBump]);
+
+  const richInfo = useMemo(
+    () => (selectedEntry ? resolveRichStructureInfo(selectedEntry, catalog) : null),
+    [selectedEntry, catalog]
+  );
+
+  // Live Gemini 3.8 Flash fallback & cache for rare sub-branches not in local dictionary
+  useEffect(() => {
+    if (!richInfo || !selectedEntry) return;
+    const key = richInfo.normalizedKey;
+    if (
+      richInfo.hasExactDictionaryMatch ||
+      !key ||
+      enrichedMapRef.current[key] ||
+      richInfo.mbbsCategory === 'skin'
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setEnrichingKey(key);
+
+    fetch('/api/structure-info', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: richInfo.name,
+        rawName: selectedEntry.raw,
+        category: richInfo.mbbsCategory || 'organ',
+        region: richInfo.region,
+        subGroup: richInfo.subGroup,
+      }),
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(
+        (data: { latinName?: string; fields?: MBBSInspectorField[]; modelUsed?: string }) => {
+          if (controller.signal.aborted || !Array.isArray(data.fields) || data.fields.length === 0) {
+            return;
+          }
+          const nextItem = {
+            latinName: data.latinName || richInfo.latinName,
+            fields: data.fields,
+            modelUsed: data.modelUsed || 'gemini-3.8-flash',
+          };
+          setEnrichedMap((prev) => {
+            const keys = Object.keys(prev);
+            const trimmed: typeof prev =
+              keys.length >= 120
+                ? Object.fromEntries(keys.slice(keys.length - 119).map((k) => [k, prev[k]]))
+                : { ...prev };
+            trimmed[key] = nextItem;
+            try {
+              localStorage.setItem('medatlas_mbbs_struct_v1', JSON.stringify(trimmed));
+            } catch {
+              // Ignore storage quota issues on mobile
+            }
+            return trimmed;
+          });
+        }
+      )
+      .catch(() => {
+        // Keep instant regional MBBS fallback cleanly on offline/abort
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setEnrichingKey((cur) => (cur === key ? null : cur));
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [richInfo, selectedEntry]);
+
+  const currentQuizTarget = quizActive ? quizPool[quizIndex] ?? null : null;
+
+  useEffect(() => {
+    stateRef.current = {
+      selectedId,
+      isolatedId,
+      explodeAmount,
+      showLabels,
+      dissectOnClick,
+      quizActive,
+      quizTargetId: currentQuizTarget?.id ?? '',
+      aoEnabled,
+      clipPlane,
+      performanceProfile,
+    };
+  }, [
+    selectedId,
+    isolatedId,
+    explodeAmount,
+    showLabels,
+    dissectOnClick,
+    quizActive,
+    currentQuizTarget,
+    aoEnabled,
+    clipPlane,
+    performanceProfile,
+  ]);
+
+  const toastTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setStatusNotice(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setStatusNotice((cur) => (cur === msg ? null : cur));
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const focusCameraOn = useCallback(
+    (pos: [number, number, number], target: [number, number, number]) => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      if (!pos.every(Number.isFinite) || !target.every(Number.isFinite)) return;
+      _targetCamPos.set(pos[0], pos[1], pos[2]);
+      _targetCtrlPos.set(target[0], target[1], target[2]);
+      eng.cameraAnimating = true;
+      eng.requestRender();
+    },
+    []
+  );
+
+  const focusOnCatalogEntry = useCallback(
+    (entry: AnatomicalCatalogEntry) => {
+      const eng = engineRef.current;
+      const rec = eng?.packManager?.recordsById.get(entry.id);
+      let center: [number, number, number] = entry.pos;
+      let camOffset = THREE.MathUtils.clamp((entry.mm / 1000) * 3.0, 0.16, 0.85);
+
+      if (rec) {
+        rec.mesh.updateMatrixWorld(true);
+        _boxTmp.setFromObject(rec.mesh);
+        if (!_boxTmp.isEmpty()) {
+          _boxTmp.getCenter(_centerTmp);
+          const size = new THREE.Vector3();
+          _boxTmp.getSize(size);
+          const diag = size.length();
+          if (Number.isFinite(diag) && Number.isFinite(_centerTmp.x)) {
+            camOffset = THREE.MathUtils.clamp(diag * 2.1, 0.16, 0.95);
+            center = [_centerTmp.x, _centerTmp.y, _centerTmp.z];
+          }
+        }
+      }
+
+      focusCameraOn(
+        [center[0] + camOffset * 0.45, center[1] + camOffset * 0.18, center[2] + camOffset],
+        center
+      );
+    },
+    [focusCameraOn]
+  );
+
+  const handleZoomStep = useCallback((factor: number) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    const offset = eng.camera.position.clone().sub(eng.controls.target);
+    if (offset.lengthSq() < 1e-8) {
+      offset.set(0, 0.15, 1);
+    }
+    const len = THREE.MathUtils.clamp(offset.length() * factor, 0.12, 4.2);
+    offset.setLength(len);
+    const nextPos = eng.controls.target.clone().add(offset);
+    focusCameraOn(
+      [nextPos.x, nextPos.y, nextPos.z],
+      [eng.controls.target.x, eng.controls.target.y, eng.controls.target.z]
+    );
+  }, [focusCameraOn]);
+
+  // Projected 3D labels
+  const labelEntries = useMemo(() => {
+    if (!showLabels || quizActive || catalog.length === 0) return [];
+    const chosen: AnatomicalCatalogEntry[] = [];
+    const seen = new Set<string>();
+
+    const pushEntry = (e: AnatomicalCatalogEntry | undefined) => {
+      if (!e || seen.has(e.id) || hiddenIds.has(e.id)) return;
+      seen.add(e.id);
+      chosen.push(e);
+    };
+
+    if (selectedEntry) pushEntry(selectedEntry);
+
+    if (organFocus !== 'none') {
+      const orgList = catalog.filter(
+        (c) => doesEntryMatchOrganFocus(c, organFocus) && !hiddenIds.has(c.id)
+      );
+      for (const item of orgList.slice(0, 12)) pushEntry(item);
+      return chosen;
+    }
+
+    const landmarkQueries =
+      sex === 'female'
+        ? [
+            'Frontal bone',
+            'Left ventricle',
+            'Aortic arch',
+            'Trachea',
+            'Kidney Capsule (Left)',
+            'Liver',
+            'Stomach',
+            'Spleen',
+            'Body Of Uterus',
+            'Mammary Lobes (Left)',
+            'Humerus (Left)',
+            'Femur (Right)',
+            'Sciatic nerve (Right)',
+          ]
+        : [
+            'Frontal bone',
+            'Left ventricle',
+            'Aortic arch',
+            'Trachea',
+            'Kidney Capsule (Left)',
+            'Liver',
+            'Stomach',
+            'Spleen',
+            'Urinary bladder',
+            'Humerus (Left)',
+            'Femur (Right)',
+            'Sciatic nerve (Right)',
+          ];
+
+    for (const q of landmarkQueries) {
+      const ql = q.toLowerCase();
+      const found =
+        catalog.find((c) => c.name.toLowerCase() === ql && layerVisibility[c.layer]) ??
+        catalog.find((c) => c.name.toLowerCase().includes(ql) && layerVisibility[c.layer]);
+      pushEntry(found);
+    }
+    return chosen;
+  }, [catalog, showLabels, quizActive, selectedEntry, organFocus, hiddenIds, layerVisibility, sex]);
+
+  // Load Male or Female catalog JSON whenever `sex` or Retry token changes
+  useEffect(() => {
+    let active = true;
+    setCatalogReady(false);
+    setLoadError(null);
+    setLoadedPackCount(0);
+    setLoadedFilesSnapshot(new Set());
+
+    const catalogUrl = `/models/anatomy/catalog_${sex}.json`;
+    fetch(catalogUrl)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} fetching ${catalogUrl}`);
+        return r.json();
+      })
+      .then((data: AnatomicalCatalogEntry[]) => {
+        if (!active) return;
+        setCatalog(data);
+
+        const eng = engineRef.current;
+        if (eng?.packManager) {
+          eng.packManager.resetForSexSwitch(sex, data);
+        }
+
+        setCatalogReady(true);
+
+        if (!initialTarget?.structureId) {
+          // Pick a real structure from the lightweight default Skeletal layer so it is mounted immediately
+          const defaultEntry =
+            sex === 'female'
+              ? data.find((c) => /ilium|frontal bone/i.test(c.name) && c.layer === 'bones-joints') ??
+                data.find((c) => c.layer === 'bones-joints') ??
+                data[0]
+              : data.find((c) => c.raw === 'Frontal bone') ??
+                data.find((c) => c.layer === 'bones-joints') ??
+                data[0];
+          if (defaultEntry) setSelectedId(defaultEntry.id);
+        }
+        setPackReloadToken((t) => t + 1);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Failed to load anatomical catalog:', err);
+        setLoadError(
+          `Could not load ${sex} anatomy catalog (${err instanceof Error ? err.message : 'network error'}).`
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [sex, catalogFetchToken, initialTarget?.structureId]);
+
+  const handleSexSwitch = useCallback(
+    (nextSex: AnatomicalSex) => {
+      if (nextSex === sex) return;
+      setIsolatedId(null);
+      setHiddenIds(new Set());
+      if (nextSex === 'male' && (organFocus === 'female-pelvis' || organFocus === 'mammary')) {
+        setOrganFocus('urinary-male');
+      } else if (nextSex === 'female' && organFocus === 'urinary-male') {
+        setOrganFocus('female-pelvis');
+      }
+      setSex(nextSex);
+    },
+    [sex, organFocus]
+  );
+
+  // Quiz Answer Handler
+  const handleQuizPick = useCallback(
+    (pickedId: string) => {
+      if (!quizActive || !currentQuizTarget) return;
+      const isCorrect = pickedId === currentQuizTarget.id;
+      recordQuizResult(isCorrect);
+      if (isCorrect) {
+        setQuizScore((s) => s + 1);
+        setQuizFeedback({
+          correct: true,
+          message: `Correct — ${currentQuizTarget.name}.`,
+        });
+      } else {
+        const picked = catalog.find((c) => c.id === pickedId);
+        setQuizFeedback({
+          correct: false,
+          message: `You tapped ${picked?.name ?? 'another structure'}. Target was ${currentQuizTarget.name}.`,
+        });
+      }
+      setSelectedId(currentQuizTarget.id);
+    },
+    [quizActive, currentQuizTarget, catalog]
+  );
+
+  const handleMeshClickRef = useRef<
+    (id: string, fallbackMeshName?: string, fallbackLayer?: string) => void
+  >(() => {});
+  useEffect(() => {
+    handleMeshClickRef.current = (
+      structureId: string,
+      fallbackMeshName?: string,
+      fallbackLayer?: string
+    ) => {
+      if (stateRef.current.quizActive) {
+        handleQuizPick(structureId);
+        return;
+      }
+      if (stateRef.current.dissectOnClick) {
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          next.add(structureId);
+          return next;
+        });
+        return;
+      }
+
+      const recEntry =
+        engineRef.current?.packManager?.recordsById.get(structureId)?.entry ?? null;
+      if (recEntry) {
+        setSelectedFallbackEntry(recEntry);
+      } else if (fallbackMeshName) {
+        const layer = (fallbackLayer as DissectionLayerId | undefined) ?? 'viscera';
+        const sys: AnatomicalCatalogEntry['sys'] =
+          layer === 'arteries' || layer === 'veins'
+            ? 'cardiovascular'
+            : layer === 'nerves'
+              ? 'nervous'
+              : layer === 'lymphoid'
+                ? 'lymphatic'
+                : layer === 'bones-joints'
+                  ? 'skeletal'
+                  : layer === 'superficial-muscles' || layer === 'deep-muscles'
+                    ? 'muscular'
+                    : layer === 'skin'
+                      ? 'integumentary'
+                      : 'digestive';
+        setSelectedFallbackEntry({
+          id: structureId,
+          raw: fallbackMeshName,
+          name: fallbackMeshName,
+          file: '3d_scene',
+          src: 'Z-Anatomy',
+          layer,
+          sys,
+          sub: 'Anatomical Structure',
+          focus: null,
+          side: 'midline',
+          reg: 'Human Body',
+          pos: [0, 1, 0],
+          mm: 20,
+        });
+      }
+
+      setSelectedId(structureId);
+      setActiveDrawer('inspector');
+    };
+  }, [handleQuizPick]);
+
+  // Initialize Three.js Pure Black 4K/Adaptive WebGL Viewport ONCE
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = (() => {
+      try {
+        const probeCanvas = document.createElement('canvas');
+        const probe = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: isMobileDevice || isSoftwareGl ? 'default' : 'high-performance',
+        preserveDrawingBuffer: false,
+        stencil: false,
+      });
+    } catch {
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          powerPreference: 'default',
+        });
+      } catch {
+        setWebglError('WebGL hardware graphics context is unavailable in this browser.');
+        return;
+      }
+    }
+
+    const initW = Math.max(container.clientWidth, 1);
+    const initH = Math.max(container.clientHeight, 1);
+
+    const initialRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2.0);
+
+    renderer.setPixelRatio(initialRatio);
+    renderer.setSize(initW, initH);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.localClippingEnabled = true;
+    renderer.shadowMap.enabled = false;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    container.appendChild(renderer.domElement);
+
+    setLiveResolution(`${renderer.domElement.width}×${renderer.domElement.height}`);
+    setWebglError(null);
+
+    let isDisposed = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('3D GPU context was paused by the device. Tap Reset to restore.');
+    };
+    const onContextRestored = () => {
+      if (isDisposed) return;
+      setWebglError(null);
+      requestRender();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#000000');
+
+    let envTexture: THREE.Texture | null = null;
+    if (!isMobileDevice) {
+      try {
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        const roomEnv = new RoomEnvironment();
+        envTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+        scene.environment = envTexture;
+        roomEnv.dispose();
+        pmremGenerator.dispose();
+      } catch {
+        envTexture = null;
+      }
+    }
+
+    const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.04, 25);
+    camera.position.set(0.35, 1.15, 2.25);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.94, 0);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = isMobileDevice ? 0.16 : 0.08;
+    controls.minDistance = 0.12;
+    controls.maxDistance = 4.2;
+    controls.maxPolarAngle = Math.PI * 0.96;
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    controls.update();
+
+    const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x18181b, isMobileDevice ? 0.95 : 0.72);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, isMobileDevice ? 1.85 : 2.15);
+    keyLight.position.set(1.8, 2.9, 2.3);
+    keyLight.castShadow = false;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.85);
+    fillLight.position.set(-2.0, 1.4, 1.6);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.1);
+    rimLight.position.set(0, 1.8, -2.4);
+    scene.add(rimLight);
+
+    const floorGeo = new THREE.CircleGeometry(0.9, 64);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x050507,
+      roughness: 0.85,
+      metalness: 0.1,
+    });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.position.y = 0.005;
+    floorMesh.receiveShadow = false;
+    scene.add(floorMesh);
+
+    const ringGeo = new THREE.RingGeometry(0.44, 0.448, 72);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+    });
+    const baseRing = new THREE.Mesh(ringGeo, ringMat);
+    baseRing.position.y = 0.008;
+    scene.add(baseRing);
+
+    const clipPlaneObj = new THREE.Plane(new THREE.Vector3(0, -1, 0), 10);
+    const sliceRingGeo = new THREE.PlaneGeometry(0.82, 0.82);
+    const sliceRingMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.12,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const sliceRing = new THREE.Mesh(sliceRingGeo, sliceRingMat);
+    sliceRing.visible = false;
+    scene.add(sliceRing);
+
+    let composer: EffectComposer | null = null;
+    let renderPass: RenderPass | null = null;
+    let gtaoPass: GTAOPass | null = null;
+    let outputPass: OutputPass | null = null;
+    if (!isSoftwareGl && !isMobileDevice && initW >= 1024) {
+      try {
+        composer = new EffectComposer(renderer);
+        renderPass = new RenderPass(scene, camera);
+        composer.addPass(renderPass);
+
+        gtaoPass = new GTAOPass(scene, camera, initW, initH);
+        gtaoPass.output = GTAOPass.OUTPUT.Default;
+        gtaoPass.updateGtaoMaterial({
+          radius: 0.12,
+          distanceExponent: 1.5,
+          thickness: 0.6,
+          scale: 1.0,
+          samples: 12,
+        });
+        composer.addPass(gtaoPass);
+
+        outputPass = new OutputPass();
+        composer.addPass(outputPass);
+      } catch {
+        gtaoPass?.dispose();
+        outputPass?.dispose();
+        renderPass?.dispose();
+        composer?.dispose();
+        composer = null;
+        renderPass = null;
+        gtaoPass = null;
+        outputPass = null;
+      }
+    }
+
+    const textures = createProceduralMicroTextures(isMobileDevice);
+
+    let rafId = 0;
+    let timerId = 0;
+    let renderBusy = false;
+    let renderDirty = false;
+    let lastTickTime = performance.now();
+
+    function afterDraw(cb: () => void) {
+      if (isDisposed) return;
+      try {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (!gl || gl.isContextLost?.() || typeof gl.fenceSync !== 'function') {
+          timerId = window.setTimeout(cb, 80);
+          return;
+        }
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (isDisposed) {
+            try {
+              if (sync) gl.deleteSync(sync);
+            } catch {
+              // ignore on teardown
+            }
+            return;
+          }
+          try {
+            if (gl.isContextLost?.()) {
+              if (sync) gl.deleteSync(sync);
+              cb();
+              return;
+            }
+            const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+            if (st === gl.UNSIGNALED) {
+              timerId = window.setTimeout(poll, 5);
+            } else {
+              if (sync) gl.deleteSync(sync);
+              timerId = window.setTimeout(cb, 80);
+            }
+          } catch {
+            timerId = window.setTimeout(cb, 80);
+          }
+        };
+        timerId = window.setTimeout(poll, 5);
+      } catch {
+        timerId = window.setTimeout(cb, 80);
+      }
+    }
+
+    const updateProjectedLabels = () => {
+      const st = stateRef.current;
+      const eng = engineRef.current;
+      if (!eng || !st.showLabels || !eng.packManager) return;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (width <= 0 || height <= 0) return;
+
+      labelNodesRef.current.forEach((btn, id) => {
+        const rec = eng.packManager?.recordsById.get(id);
+        if (!rec || !rec.mesh.visible) {
+          btn.style.opacity = '0';
+          btn.style.pointerEvents = 'none';
+          return;
+        }
+        rec.mesh.updateMatrixWorld(true);
+        _boxTmp.setFromObject(rec.mesh);
+        if (_boxTmp.isEmpty()) {
+          _projVec.copy(rec.mesh.position);
+        } else {
+          _boxTmp.getCenter(_projVec);
+        }
+        _projVec.project(camera);
+        if (
+          _projVec.z < -1 ||
+          _projVec.z > 1 ||
+          !Number.isFinite(_projVec.x) ||
+          !Number.isFinite(_projVec.y)
+        ) {
+          btn.style.opacity = '0';
+          btn.style.pointerEvents = 'none';
+          return;
+        }
+        const x = (_projVec.x * 0.5 + 0.5) * width;
+        const y = (-_projVec.y * 0.5 + 0.5) * height;
+        btn.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        btn.style.opacity = '1';
+        btn.style.pointerEvents = 'auto';
+      });
+    };
+
+    const requestRender = () => {
+      if (isDisposed || document.hidden) return;
+      const glCtx = renderer.getContext();
+      if (glCtx?.isContextLost?.()) return;
+      if (renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      rafId = requestAnimationFrame(() => {
+        if (isDisposed || document.hidden || renderer.getContext()?.isContextLost?.()) {
+          renderBusy = false;
+          return;
+        }
+        renderDirty = false;
+        const now = performance.now();
+        const delta = Math.min((now - lastTickTime) / 1000, 0.1);
+        lastTickTime = now;
+
+        const eng = engineRef.current;
+        const st = stateRef.current;
+        let needsAnotherFrame = false;
+
+        if (eng) {
+          if (eng.cameraAnimating) {
+            camera.position.x = THREE.MathUtils.damp(camera.position.x, _targetCamPos.x, 7, delta);
+            camera.position.y = THREE.MathUtils.damp(camera.position.y, _targetCamPos.y, 7, delta);
+            camera.position.z = THREE.MathUtils.damp(camera.position.z, _targetCamPos.z, 7, delta);
+            controls.target.x = THREE.MathUtils.damp(controls.target.x, _targetCtrlPos.x, 7, delta);
+            controls.target.y = THREE.MathUtils.damp(controls.target.y, _targetCtrlPos.y, 7, delta);
+            controls.target.z = THREE.MathUtils.damp(controls.target.z, _targetCtrlPos.z, 7, delta);
+            if (
+              camera.position.distanceTo(_targetCamPos) < 0.006 &&
+              controls.target.distanceTo(_targetCtrlPos) < 0.006
+            ) {
+              camera.position.copy(_targetCamPos);
+              controls.target.copy(_targetCtrlPos);
+              eng.cameraAnimating = false;
+            } else {
+              needsAnotherFrame = true;
+            }
+          }
+
+          if (Math.abs(eng.explodeCurrent - st.explodeAmount) > 0.002) {
+            eng.explodeCurrent = THREE.MathUtils.damp(eng.explodeCurrent, st.explodeAmount, 9, delta);
+            needsAnotherFrame = true;
+          } else {
+            eng.explodeCurrent = st.explodeAmount;
+          }
+
+          eng.packManager?.recordsById.forEach((rec) => {
+            if (!rec.mesh.visible && eng.explodeCurrent === 0) return;
+            const dx = rec.explodeDir.x * eng.explodeCurrent;
+            const dy = rec.explodeDir.y * eng.explodeCurrent;
+            const dz = rec.explodeDir.z * eng.explodeCurrent;
+            rec.mesh.position.set(rec.basePos.x + dx, rec.basePos.y + dy, rec.basePos.z + dz);
+            for (const sub of rec.extraPrimitives) {
+              sub.mesh.position.set(sub.basePos.x + dx, sub.basePos.y + dy, sub.basePos.z + dz);
+            }
+          });
+        }
+
+        const didDamp = controls.update();
+        if (didDamp && controls.enableDamping) {
+          needsAnotherFrame = true;
+        }
+
+        try {
+          const useComposer =
+            Boolean(composer && gtaoPass) &&
+            !isSoftwareGl &&
+            !isMobileDevice &&
+            st.performanceProfile === 'high' &&
+            st.aoEnabled &&
+            st.clipPlane === 'none';
+
+          if (useComposer && composer) {
+            composer.render();
+          } else {
+            renderer.setRenderTarget(null);
+            renderer.render(scene, camera);
+          }
+        } catch {
+          try {
+            renderer.setRenderTarget(null);
+            gtaoPass?.dispose();
+            outputPass?.dispose();
+            renderPass?.dispose();
+            composer?.dispose();
+            composer = null;
+            renderPass = null;
+            gtaoPass = null;
+            outputPass = null;
+            if (engineRef.current) {
+              engineRef.current.composer = null;
+              engineRef.current.gtaoPass = null;
+            }
+            renderer.render(scene, camera);
+          } catch {
+            // Suppress fatal render loop exception if GPU context was lost mid-frame
+          }
+        }
+
+        updateProjectedLabels();
+
+        const done = () => {
+          if (isDisposed) return;
+          renderBusy = false;
+          if (renderDirty || needsAnotherFrame) {
+            requestRender();
+          }
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    };
+
+    engineRef.current = {
+      renderer,
+      composer,
+      gtaoPass,
+      scene,
+      camera,
+      controls,
+      textures,
+      packManager: null,
+      clipPlaneObj,
+      sliceRing,
+      isSoftwareGl,
+      requestRender,
+      cameraAnimating: false,
+      explodeCurrent: 0,
+    };
+
+    controls.addEventListener('start', () => {
+      if (engineRef.current) engineRef.current.cameraAnimating = false;
+    });
+    controls.addEventListener('change', requestRender);
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (dist > 10) return;
+      const eng = engineRef.current;
+      if (!eng?.packManager) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+
+      const visibleClickables = eng.packManager.clickableMeshes.filter((mesh) => {
+        let cur: THREE.Object3D | null = mesh;
+        while (cur) {
+          if (!cur.visible) return false;
+          cur = cur.parent;
+        }
+        return true;
+      });
+
+      const getMeshLayer = (mesh: THREE.Mesh): string | undefined =>
+        (mesh.userData.layer as string | undefined) ??
+        eng.packManager?.recordsById.get(mesh.userData.structureId as string)?.entry.layer;
+
+      const hasVisibleInternalStructures = visibleClickables.some(
+        (m) => getMeshLayer(m) !== 'skin'
+      );
+
+      // Ignore outer Skin unless Skin is isolated (or all non-skin anatomical layers are hidden)
+      const raycastTargets =
+        hasVisibleInternalStructures && stateRef.current.isolatedId === null
+          ? visibleClickables.filter((m) => getMeshLayer(m) !== 'skin')
+          : visibleClickables;
+
+      const hits = raycaster.intersectObjects(raycastTargets, false);
+      if (hits.length > 0) {
+        let hitObj: THREE.Object3D | null = hits[0].object;
+        let hitId = hitObj.userData?.structureId as string | undefined;
+        let hitLayer = hitObj.userData?.layer as string | undefined;
+        while (!hitId && hitObj?.parent) {
+          hitObj = hitObj.parent;
+          hitId = hitObj.userData?.structureId as string | undefined;
+          hitLayer = hitLayer ?? (hitObj.userData?.layer as string | undefined);
+        }
+        const resolvedId = hitId || hits[0].object.name || `mesh_${hits[0].object.id}`;
+        handleMeshClickRef.current(
+          resolvedId,
+          hits[0].object.name || resolvedId,
+          hitLayer
+        );
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    const onResize = () => {
+      if (!container || isDisposed) return;
+      const w = Math.max(container.clientWidth, 1);
+      const h = Math.max(container.clientHeight, 1);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer?.setSize(w, h);
+      setLiveResolution(`${renderer.domElement.width}×${renderer.domElement.height}`);
+      requestRender();
+    };
+    const resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(container);
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(rafId);
+        clearTimeout(timerId);
+        renderBusy = false;
+      } else {
+        requestRender();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    requestRender();
+
+    return () => {
+      isDisposed = true;
+      cancelAnimationFrame(rafId);
+      clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      controls.dispose();
+      engineRef.current?.packManager?.dispose();
+      textures.dispose();
+      floorGeo.dispose();
+      floorMat.dispose();
+      ringGeo.dispose();
+      ringMat.dispose();
+      sliceRingGeo.dispose();
+      sliceRingMat.dispose();
+      envTexture?.dispose();
+      gtaoPass?.dispose();
+      outputPass?.dispose();
+      renderPass?.dispose();
+      composer?.dispose();
+      scene.clear();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      engineRef.current = null;
+    };
+  }, [isMobileDevice, viewportResetToken]);
+
+  // Instantiate PackManager once catalog is ready
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng || !catalogReady || eng.packManager) return;
+
+    const pm = new AnatomyPackManager(
+      sex,
+      catalog,
+      eng.textures,
+      [eng.clipPlaneObj],
+      isMobileDevice
+    );
+    eng.packManager = pm;
+    eng.scene.add(pm.rootGroup);
+    setRenderBump((b) => b + 1);
+  }, [catalogReady, catalog, sex, isMobileDevice, viewportResetToken]);
+
+  // Adaptive pixelRatio up to 2.0 with shadow maps disabled for mobile memory safety
+  useEffect(() => {
+    const eng = engineRef.current;
+    const container = mountRef.current;
+    if (!eng || !container) return;
+
+    if (!eng.isSoftwareGl) {
+      const w = Math.max(container.clientWidth, 1);
+      const h = Math.max(container.clientHeight, 1);
+      let targetRatio = Math.min(window.devicePixelRatio || 1, 2.0);
+      if (performanceProfile === 'battery-saver') {
+        targetRatio = 1;
+      } else if (!isMobileDevice && performanceProfile === 'high') {
+        const dpr = window.devicePixelRatio || 1;
+        const max4kScale = Math.min(3840 / w, 2160 / h);
+        targetRatio = THREE.MathUtils.clamp(Math.max(dpr, Math.min(max4kScale, 2.5)), 1, 3);
+      }
+      eng.renderer.setPixelRatio(targetRatio);
+      eng.renderer.setSize(w, h);
+      eng.composer?.setPixelRatio(targetRatio);
+      eng.composer?.setSize(w, h);
+      eng.renderer.shadowMap.enabled = false;
+      setLiveResolution(`${eng.renderer.domElement.width}×${eng.renderer.domElement.height}`);
+    }
+    eng.requestRender();
+  }, [performanceProfile, aoEnabled, isMobileDevice, viewportResetToken]);
+
+  // Progressive 150ms System Batch Streaming with Mobile-Safe GLBs & Shared PBR Materials
+  useEffect(() => {
+    const eng = engineRef.current;
+    const pm = eng?.packManager;
+    if (!eng || !pm || !catalogReady) return;
+
+    const lightweight = isMobileDevice || performanceProfile === 'battery-saver';
+    let cancelled = false;
+    setLoadError(null);
+
+    if (organFocus !== 'none') {
+      const neededFiles = new Set<string>(getOrganPresetRequiredFiles(organFocus, sex));
+      pm.disposeUnneededFiles(neededFiles);
+      setLoadedPackCount(pm.loadedFiles.size);
+      setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+
+      pm.ensureFilesLoaded(
+        Array.from(neededFiles),
+        (info) => {
+          if (!cancelled) setLoadingProgress(info);
+        },
+        () => cancelled
+      ).then((res) => {
+        if (cancelled) return;
+        setLoadingProgress(null);
+        setLoadedPackCount(pm.loadedFiles.size);
+        setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+        if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
+          setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
+        }
+        setRenderBump((b) => b + 1);
+        eng.requestRender();
+      });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const batches = getSystemLoadBatches(layerVisibility, sex, lightweight, extraRequestedFile);
+    const neededFiles = new Set<string>();
+    for (const b of batches) {
+      for (const f of b.files) neededFiles.add(f);
+    }
+
+    // Explicitly dispose hidden/unused systems so mobile RAM stays flat
+    pm.disposeUnneededFiles(neededFiles);
+    setLoadedPackCount(pm.loadedFiles.size);
+    setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+
+    if (batches.length === 0) {
+      setLoadingProgress(null);
+      setRenderBump((b) => b + 1);
+      eng.requestRender();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    pm.ensureSystemBatchesLoaded(
+      batches,
+      150,
+      (info) => {
+        if (!cancelled) setLoadingProgress(info);
+      },
+      () => {
+        if (cancelled) return;
+        setLoadedPackCount(pm.loadedFiles.size);
+        setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+        setRenderBump((b) => b + 1);
+        eng.requestRender();
+      },
+      () => cancelled
+    ).then((res) => {
+      if (cancelled) return;
+      setLoadingProgress(null);
+      setLoadedPackCount(pm.loadedFiles.size);
+      setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+      if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
+        setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
+      }
+      setRenderBump((b) => b + 1);
+      eng.requestRender();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogReady, sex, layerVisibility, organFocus, performanceProfile, packReloadToken, isMobileDevice, extraRequestedFile, viewportResetToken]);
+
+  // Apply Clipping Plane, Shared Material Pool Opacity, Per-Structure Isolation, Hidden & Selection Highlight
+  useEffect(() => {
+    const eng = engineRef.current;
+    const pm = eng?.packManager;
+    if (!eng || !pm) return;
+
+    if (clipPlane === 'none') {
+      eng.clipPlaneObj.normal.set(0, -1, 0);
+      eng.clipPlaneObj.constant = 10;
+      eng.sliceRing.visible = false;
+    } else if (clipPlane === 'axial') {
+      const yWorld = 1.0 + clipOffset * 0.72;
+      eng.clipPlaneObj.normal.set(0, -1, 0);
+      eng.clipPlaneObj.constant = yWorld;
+      eng.sliceRing.visible = true;
+      eng.sliceRing.rotation.set(-Math.PI / 2, 0, 0);
+      eng.sliceRing.position.set(0, yWorld, 0);
+    } else if (clipPlane === 'sagittal') {
+      const xWorld = clipOffset * 0.28;
+      eng.clipPlaneObj.normal.set(-1, 0, 0);
+      eng.clipPlaneObj.constant = xWorld;
+      eng.sliceRing.visible = true;
+      eng.sliceRing.rotation.set(0, Math.PI / 2, 0);
+      eng.sliceRing.position.set(xWorld, 1.0, 0);
+    } else if (clipPlane === 'coronal') {
+      const zWorld = clipOffset * 0.16;
+      eng.clipPlaneObj.normal.set(0, 0, -1);
+      eng.clipPlaneObj.constant = zWorld;
+      eng.sliceRing.visible = true;
+      eng.sliceRing.rotation.set(0, 0, 0);
+      eng.sliceRing.position.set(0, 1.0, zWorld);
+    }
+
+    pm.recordsById.forEach((rec, id) => {
+      const { entry } = rec;
+      const isHidden = hiddenIds.has(id);
+
+      let vis = false;
+      if (isolatedId !== null) {
+        vis = id === isolatedId && !isHidden;
+      } else if (organFocus !== 'none') {
+        vis = doesEntryMatchOrganFocus(entry, organFocus) && !isHidden;
+      } else {
+        const layerOn = entry.sys === 'custom' ? true : layerVisibility[entry.layer];
+        const visceralOn =
+          entry.layer === 'viscera' && entry.sys !== 'custom'
+            ? visceralFilters[entry.sys as VisceralSubSystem] ?? true
+            : true;
+        vis = layerOn && visceralOn && !isHidden;
+      }
+
+      const isSelected =
+        selectedId === id ||
+        (quizActive && currentQuizTarget?.id === id && quizFeedback !== null);
+
+      const applyPrimitiveState = (prim: {
+        mesh: THREE.Mesh;
+        sharedMaterial: THREE.MeshStandardMaterial;
+        overrideMaterial: THREE.MeshStandardMaterial | null;
+      }) => {
+        prim.mesh.visible = vis;
+        if (isSelected) {
+          if (!prim.overrideMaterial) {
+            prim.overrideMaterial = prim.sharedMaterial.clone();
+          }
+          const ov = prim.overrideMaterial;
+          ov.transparent = false;
+          ov.opacity = 1.0;
+          ov.depthWrite = true;
+          ov.emissive.setHex(0x38bdf8);
+          ov.emissiveIntensity = 0.55;
+          prim.mesh.material = ov;
+        } else {
+          if (prim.overrideMaterial) {
+            prim.mesh.material = prim.sharedMaterial;
+            prim.overrideMaterial.dispose();
+            prim.overrideMaterial = null;
+          } else if (prim.mesh.material !== prim.sharedMaterial) {
+            prim.mesh.material = prim.sharedMaterial;
+          }
+        }
+      };
+
+      applyPrimitiveState(rec);
+      for (const sub of rec.extraPrimitives) {
+        applyPrimitiveState(sub);
+      }
+    });
+
+    eng.requestRender();
+  }, [
+    renderBump,
+    layerVisibility,
+    visceralFilters,
+    organFocus,
+    isolatedId,
+    hiddenIds,
+    selectedId,
+    clipPlane,
+    clipOffset,
+    quizActive,
+    currentQuizTarget,
+    quizFeedback,
+  ]);
+
+  // Apply Curriculum Deep-Link Target when navigated from Curriculum / Library / OSCE
+  useEffect(() => {
+    if (!initialTarget) return;
+    const mapped = LEGACY_TARGET_MAP[initialTarget.structureId];
+    if (mapped?.preferredSex && mapped.preferredSex !== sex) {
+      setSex(mapped.preferredSex);
+      return;
+    }
+    if (!catalogReady || catalog.length === 0) return;
+
+    if (mapped) {
+      setOrganFocus(mapped.organFocus);
+      setIsolatedId(null);
+      setHiddenIds(new Set());
+      const q = mapped.query.toLowerCase();
+      const hit =
+        catalog.find((c) => c.raw.toLowerCase() === q) ??
+        catalog.find((c) => c.name.toLowerCase().includes(q));
+      if (hit) setSelectedId(hit.id);
+
+      const preset = ORGAN_EXPLORATION_PRESETS.find((p) => p.id === mapped.organFocus);
+      if (preset) focusCameraOn(preset.cameraPos, preset.cameraTarget);
+      if (mapped.fallbackNote) showToast(mapped.fallbackNote);
+    } else {
+      setLayerVisibility(mapLegacyLayersToDissection(initialTarget.layerFocus));
+      setOrganFocus('none');
+    }
+
+    if (initialTarget.recommendedPlane) {
+      setClipPlane(initialTarget.recommendedPlane);
+      setClipOffset(initialTarget.sliceNormalized ?? 0);
+    } else {
+      setClipPlane('none');
+    }
+    setActiveDrawer('inspector');
+  }, [initialTarget, catalogReady, catalog, sex, focusCameraOn, showToast]);
+
+  // Apply SavedModelView when loaded from Saved Views Manager
+  useEffect(() => {
+    if (!pendingSavedView) return;
+    if (pendingSavedView.sex && pendingSavedView.sex !== sex) {
+      setSex(pendingSavedView.sex);
+    }
+    if (pendingSavedView.dissectionLayers) {
+      setLayerVisibility(pendingSavedView.dissectionLayers);
+    } else {
+      const activeLegacy = (Object.keys(pendingSavedView.visibleLayers) as AnatomicalLayerId[]).filter(
+        (k) => pendingSavedView.visibleLayers[k]
+      );
+      setLayerVisibility(mapLegacyLayersToDissection(activeLegacy));
+    }
+    if (pendingSavedView.visceralFilters) {
+      setVisceralFilters(pendingSavedView.visceralFilters);
+    }
+    setOrganFocus(pendingSavedView.organFocus ?? 'none');
+    setHiddenIds(new Set(pendingSavedView.hiddenStructureIds));
+    setIsolatedId(pendingSavedView.isolatedStructureId);
+    setExplodeAmount(pendingSavedView.dissectionAmount);
+    setClipPlane(pendingSavedView.clipPlane);
+    setClipOffset(pendingSavedView.clipOffset);
+    setShowLabels(pendingSavedView.showLabels);
+    focusCameraOn(pendingSavedView.cameraPosition, pendingSavedView.cameraTarget);
+    onConsumeSavedView?.();
+  }, [pendingSavedView, sex, focusCameraOn, onConsumeSavedView]);
+
+  // Unified Structure Select & Auto-Load Missing Pack Handler
+  const handleSelectCatalogEntry = useCallback(
+    (entry: AnatomicalCatalogEntry, focusCam?: boolean) => {
+      setSelectedId(entry.id);
+      setIsolatedId(null);
+
+      if (organFocus !== 'none' && !doesEntryMatchOrganFocus(entry, organFocus)) {
+        setOrganFocus('none');
+      }
+
+      const lightweight = isMobileDevice || performanceProfile === 'battery-saver';
+      if (!layerVisibility[entry.layer]) {
+        setLayerVisibility((prev) => ({ ...prev, [entry.layer]: true }));
+      }
+
+      const layerFiles = getRequiredFilesForLayer(entry.layer, sex, lightweight);
+      if (!layerFiles.includes(entry.file)) {
+        setExtraRequestedFile(entry.file);
+      } else {
+        setExtraRequestedFile(null);
+      }
+
+      if (entry.layer === 'viscera' && entry.sys !== 'custom') {
+        const sub = entry.sys as VisceralSubSystem;
+        if (sub in visceralFilters && !visceralFilters[sub]) {
+          setVisceralFilters((p) => ({ ...p, [sub]: true }));
+        }
+      }
+      if (hiddenIds.has(entry.id)) {
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          next.delete(entry.id);
+          return next;
+        });
+      }
+
+      setActiveDrawer('inspector');
+
+      if (focusCam) {
+        focusOnCatalogEntry(entry);
+      }
+    },
+    [organFocus, layerVisibility, visceralFilters, hiddenIds, focusOnCatalogEntry, isMobileDevice, performanceProfile, sex]
+  );
+
+  // Actions
+  const handleSelectOrganFocus = (nextFocus: OrganExplorationId) => {
+    setOrganFocus(nextFocus);
+    setIsolatedId(null);
+    setHiddenIds(new Set());
+    const preset = ORGAN_EXPLORATION_PRESETS.find((p) => p.id === nextFocus);
+    if (preset) {
+      focusCameraOn(preset.cameraPos, preset.cameraTarget);
+      if (preset.defaultSelectedQuery && catalog.length > 0) {
+        const q = preset.defaultSelectedQuery.toLowerCase();
+        const found =
+          catalog.find((c) => c.raw.toLowerCase() === q) ??
+          catalog.find((c) => c.name.toLowerCase().includes(q));
+        if (found) setSelectedId(found.id);
+      }
+    }
+  };
+
+  const handleApplyHeartSubPreset = (mode: 'full' | 'valves-chambers' | 'coronaries') => {
+    setOrganFocus('heart');
+    setIsolatedId(null);
+    const heartItems = catalog.filter((c) => c.focus === 'heart');
+    if (mode === 'full') {
+      setHiddenIds(new Set());
+      focusCameraOn([0.18, 1.24, 0.34], [0.02, 1.21, 0.04]);
+    } else if (mode === 'valves-chambers') {
+      const nextHidden = new Set<string>();
+      heartItems.forEach((h) => {
+        if (/^(right|left)\s+(ventricle|atrium)|aortic arch|ascending aorta/i.test(h.raw)) {
+          nextHidden.add(h.id);
+        }
+      });
+      setHiddenIds(nextHidden);
+      focusCameraOn([0.14, 1.24, 0.24], [0.02, 1.21, 0.04]);
+      const valve = heartItems.find((h) => /leaflet|papillary/i.test(h.raw));
+      if (valve) setSelectedId(valve.id);
+    } else if (mode === 'coronaries') {
+      const nextHidden = new Set<string>();
+      heartItems.forEach((h) => {
+        if (!/coronary|interventricular artery|circumflex artery|aorta/i.test(h.raw)) {
+          nextHidden.add(h.id);
+        }
+      });
+      setHiddenIds(nextHidden);
+      focusCameraOn([0.17, 1.24, 0.3], [0.02, 1.21, 0.04]);
+      const lad = heartItems.find((h) => /anterior interventricular/i.test(h.raw));
+      if (lad) setSelectedId(lad.id);
+    }
+  };
+
+  // Independent multi-layer toggle (never turns off any other system)
+  const handleToggleLayer = useCallback((id: DissectionLayerId) => {
+    setIsolatedId(null);
+    setOrganFocus('none');
+    setLayerVisibility((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const systemVisibility = useMemo(() => {
+    const out = {} as Record<SystemBarGroupId, boolean>;
+    for (const grp of SYSTEM_LAYER_GROUPS) {
+      out[grp.id] = grp.layerIds.some((lid) => layerVisibility[lid]);
+    }
+    return out;
+  }, [layerVisibility]);
+
+  const isolatedSystemGroup = useMemo<SystemBarGroupId | null>(() => {
+    if (isolatedId !== null || organFocus !== 'none') return null;
+    const active = SYSTEM_LAYER_GROUPS.filter((g) => systemVisibility[g.id]);
+    return active.length === 1 ? active[0].id : null;
+  }, [isolatedId, organFocus, systemVisibility]);
+
+  const allSystemsVisible = useMemo(
+    () =>
+      isolatedId === null &&
+      organFocus === 'none' &&
+      SYSTEM_LAYER_GROUPS.every((g) => systemVisibility[g.id]),
+    [isolatedId, organFocus, systemVisibility]
+  );
+
+  const handleToggleSystemBar = useCallback((groupId: SystemBarGroupId) => {
+    const grp = SYSTEM_LAYER_GROUPS.find((g) => g.id === groupId);
+    if (!grp) return;
+    setIsolatedId(null);
+    setOrganFocus('none');
+    setLayerVisibility((prev) => {
+      const currentlyOn = grp.layerIds.some((lid) => prev[lid]);
+      const nextVal = !currentlyOn;
+      const next = { ...prev };
+      for (const lid of grp.layerIds) {
+        next[lid] = nextVal;
+      }
+      if (!nextVal && grp.alsoHideOnDisable) {
+        for (const lid of grp.alsoHideOnDisable) {
+          next[lid] = false;
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleIsolateSystemBar = useCallback(
+    (groupId: SystemBarGroupId) => {
+      const grp = SYSTEM_LAYER_GROUPS.find((g) => g.id === groupId);
+      if (!grp) return;
+      setIsolatedId(null);
+      setOrganFocus('none');
+      setExtraRequestedFile(null);
+      if (isolatedSystemGroup === groupId) {
+        setLayerVisibility(buildDefaultDissectionVis());
+        return;
+      }
+      setLayerVisibility(() => {
+        const next: Record<DissectionLayerId, boolean> = {
+          skin: false,
+          'superficial-fascia': false,
+          'deep-fascia': false,
+          'superficial-muscles': false,
+          'deep-muscles': false,
+          'muscle-insertions': false,
+          arteries: false,
+          veins: false,
+          nerves: false,
+          'bones-joints': false,
+          viscera: false,
+          lymphoid: false,
+        };
+        for (const lid of grp.layerIds) {
+          next[lid] = true;
+        }
+        return next;
+      });
+    },
+    [isolatedSystemGroup]
+  );
+
+  const handleShowAllSystems = useCallback(() => {
+    setLayerVisibility(buildDefaultDissectionVis());
+    setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
+    setOrganFocus('none');
+    setIsolatedId(null);
+    setHiddenIds(new Set());
+    setExtraRequestedFile(null);
+  }, []);
+
+  const handleResetView = () => {
+    setLayerVisibility(buildDefaultDissectionVis());
+    setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
+    setOrganFocus('none');
+    setExtraRequestedFile(null);
+    setHiddenIds(new Set());
+    setIsolatedId(null);
+    setExplodeAmount(0);
+    setClipPlane('none');
+    setClipOffset(0);
+    setDissectOnClick(false);
+    focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
+  };
+
+  const handleRestoreWebGL = () => {
+    setWebglError(null);
+    handleResetView();
+    setViewportResetToken((t) => t + 1);
+    setPackReloadToken((t) => t + 1);
+  };
+
+  const handlePeelLayer = () => {
+    const peelOrder: DissectionLayerId[] = [
+      'skin',
+      'superficial-fascia',
+      'deep-fascia',
+      'superficial-muscles',
+      'deep-muscles',
+      'viscera',
+    ];
+    for (const id of peelOrder) {
+      if (layerVisibility[id]) {
+        setLayerVisibility((p) => ({ ...p, [id]: false }));
+        return;
+      }
+    }
+    setLayerVisibility(buildDefaultDissectionVis());
+  };
+
+  const handleApplyCameraPreset = (preset: CameraViewPreset) => {
+    const cfg = CAMERA_VIEW_PRESETS[preset];
+    focusCameraOn(cfg.pos, cfg.target);
+  };
+
+  const handleRetryLoading = () => {
+    setLoadError(null);
+    if (!catalogReady) {
+      setCatalogFetchToken((t) => t + 1);
+    } else {
+      setPackReloadToken((t) => t + 1);
+    }
+  };
+
+  const start3DQuiz = () => {
+    const visibleItems = catalog.filter(
+      (c) =>
+        layerVisibility[c.layer] &&
+        !hiddenIds.has(c.id) &&
+        doesEntryMatchOrganFocus(c, organFocus) &&
+        engineRef.current?.packManager?.recordsById.has(c.id)
+    );
+    const pool = [...visibleItems].sort(() => Math.random() - 0.5).slice(0, 6);
+    if (pool.length === 0) {
+      showToast('Wait for anatomical structures to finish loading before starting 3D Quiz.');
+      return;
+    }
+    setQuizPool(pool);
+    setQuizIndex(0);
+    setQuizScore(0);
+    setQuizFeedback(null);
+    setQuizActive(true);
+    setIsolatedId(null);
+    setShowLabels(false);
+    setActiveDrawer('none');
+  };
+
+  const handleImportCustomGlb = async (file: File) => {
+    const pm = engineRef.current?.packManager;
+    if (!pm) return;
+    const added = await pm.importCustomGlb(file);
+    if (added.length > 0) {
+      setCatalog((prev) => [...added, ...prev]);
+      setCustomMeshCount((c) => c + added.length);
+      setSelectedId(added[0].id);
+      setRenderBump((b) => b + 1);
+      engineRef.current?.requestRender();
+      focusOnCatalogEntry(added[0]);
+    }
+  };
+
+  const handleSaveCurrentView = (e: React.FormEvent) => {
+    e.preventDefault();
+    const eng = engineRef.current;
+    const camPos: [number, number, number] = eng
+      ? [eng.camera.position.x, eng.camera.position.y, eng.camera.position.z]
+      : [0.35, 1.15, 2.25];
+    const ctrlTgt: [number, number, number] = eng
+      ? [eng.controls.target.x, eng.controls.target.y, eng.controls.target.z]
+      : [0, 0.94, 0];
+
+    const newView: SavedModelView = {
+      id: `view-${Date.now()}`,
+      name: viewName.trim() || `${selectedEntry?.name ?? 'Custom 3D'} (${sex})`,
+      notes: viewNotes.trim() || 'Saved 3D anatomical configuration',
+      createdAt: new Date().toISOString(),
+      sex,
+      visibleLayers: {
+        surface: layerVisibility.skin,
+        skeletal: layerVisibility['bones-joints'],
+        nervous: layerVisibility.nerves,
+        respiratory: layerVisibility.viscera && visceralFilters.respiratory,
+        cardiovascular: layerVisibility.arteries || layerVisibility.veins,
+        digestive: layerVisibility.viscera && visceralFilters.digestive,
+        urogenital:
+          layerVisibility.viscera && (visceralFilters.urinary || visceralFilters.reproductive),
+      },
+      layerOpacity: {
+        surface: 1,
+        skeletal: 1,
+        nervous: 1,
+        respiratory: 1,
+        cardiovascular: 1,
+        digestive: 1,
+        urogenital: 1,
+      },
+      hiddenStructureIds: Array.from(hiddenIds),
+      isolatedStructureId: isolatedId,
+      dissectionAmount: explodeAmount,
+      clipPlane,
+      clipOffset,
+      showLabels,
+      cameraPosition: camPos,
+      cameraTarget: ctrlTgt,
+      dissectionLayers: { ...layerVisibility },
+      organFocus,
+      visceralFilters: { ...visceralFilters },
+    };
+
+    onSaveView(newView);
+    setViewName('');
+    setViewNotes('');
+    showToast('Custom 3D view saved.');
+    setActiveDrawer('inspector');
+  };
+
+  const showCenteredLoading =
+    !loadError &&
+    !webglError &&
+    (!catalogReady || (loadingProgress !== null && loadedPackCount === 0));
+
+  return (
+    <div className="relative w-full h-[calc(100vh-4rem)] h-[calc(100dvh-4rem)] min-h-[480px] sm:min-h-[620px] bg-black overflow-hidden select-none">
+      {/* Pure #000000 WebGL Canvas Mount */}
+      <div ref={mountRef} className="w-full h-full touch-none cursor-grab active:cursor-grabbing bg-black" />
+
+      {/* Centered Loading Progress Overlay (Never Blank Black Screen) */}
+      {showCenteredLoading && (
+        <div className="pointer-events-none absolute inset-0 z-25 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm bg-zinc-950 border border-zinc-800 rounded-xl p-5 text-zinc-100 space-y-3 shadow-2xl">
+            <div className="flex items-center gap-2.5">
+              <Loader2 className="w-4 h-4 text-sky-400 animate-spin shrink-0" />
+              <p className="text-xs font-semibold text-white">
+                {!catalogReady
+                  ? `Loading ${sex === 'female' ? 'Adult Female' : 'Adult Male'} Anatomical Catalog...`
+                  : `Streaming ${sex === 'female' ? 'Adult Female' : 'Adult Male'} 3D Meshes`}
+              </p>
+            </div>
+            {loadingProgress && (
+              <>
+                <div className="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-sky-500 transition-all duration-200"
+                    style={{
+                      width: `${Math.max(
+                        8,
+                        Math.round((loadingProgress.loaded / Math.max(loadingProgress.total, 1)) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+                  <span className="truncate">
+                    {loadingProgress.systemLabel ??
+                      loadingProgress.currentFile.replace(/^(female|male)\/|^\d+_|\.glb$/g, '')}
+                  </span>
+                  <span className="tabular-nums shrink-0">
+                    {loadingProgress.loaded}/{loadingProgress.total}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Explicit Load Failure Banner with Retry Button */}
+      {loadError && !webglError && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/90 p-6">
+          <div className="max-w-md bg-zinc-950 border border-rose-800/70 rounded-xl p-6 text-zinc-100 space-y-4">
+            <div className="flex items-center gap-2.5 text-rose-400">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-sm font-semibold text-white">3D Asset Load Failed</h3>
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">{loadError}</p>
+            <button
+              onClick={handleRetryLoading}
+              className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-zinc-950 text-xs font-semibold rounded-lg inline-flex items-center gap-2"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry Loading
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Projected Interactive Callout Labels */}
+      {showLabels && !quizActive && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
+          {labelEntries.map((entry) => {
+            const isSel = selectedId === entry.id;
+            return (
+              <button
+                key={entry.id}
+                ref={(el) => {
+                  if (el) labelNodesRef.current.set(entry.id, el);
+                  else labelNodesRef.current.delete(entry.id);
+                }}
+                onClick={() => handleSelectCatalogEntry(entry, true)}
+                style={{ opacity: 0 }}
+                className={`absolute top-0 left-0 px-2 py-0.5 rounded text-[11px] font-medium transition-colors whitespace-nowrap border ${
+                  isSel
+                    ? 'bg-sky-500 text-zinc-950 border-sky-300 font-semibold z-20'
+                    : 'bg-zinc-950/90 text-zinc-100 border-zinc-700 hover:border-sky-400'
+                }`}
+              >
+                {entry.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* WebGL Context Lost / Error Banner */}
+      {webglError && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/95 p-6">
+          <div className="max-w-md bg-zinc-950 border border-zinc-800 rounded-xl p-6 text-zinc-100 space-y-4">
+            <h3 className="text-lg font-semibold">3D Atlas Graphics Interrupted</h3>
+            <p className="text-sm text-zinc-400">{webglError}</p>
+            <button
+              onClick={handleRestoreWebGL}
+              className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-zinc-950 text-sm font-semibold rounded-lg"
+            >
+              Reset 3D Viewport
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Left Studio Bar: Male / Female Selector, Resolution, Quality Mode & Assets */}
+      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
+        {/* Adult Male / Adult Female Segmented Toggle */}
+        <div
+          className="bg-zinc-950 border border-zinc-700 rounded-lg p-0.5 flex items-center gap-0.5"
+          role="group"
+          aria-label="Anatomical sex model selector"
+        >
+          {(['male', 'female'] as AnatomicalSex[]).map((s) => (
+            <button
+              key={s}
+              onClick={() => handleSexSwitch(s)}
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                sex === s
+                  ? s === 'female'
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-sky-500 text-zinc-950'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {s === 'male' ? 'Male' : 'Female'}
+            </button>
+          ))}
+        </div>
+
+        <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-100 flex items-center gap-2.5">
+          <span className="text-xs font-semibold tracking-tight whitespace-nowrap">
+            {sex === 'female' ? 'Female 3D Atlas' : 'Male 3D Atlas'}
+          </span>
+          {liveResolution && (
+            <>
+              <span className="text-zinc-700" aria-hidden="true">·</span>
+              <span className="text-[11px] font-mono text-sky-400 whitespace-nowrap tabular-nums">
+                {liveResolution}
+              </span>
+            </>
+          )}
+          {loadingProgress && loadedPackCount > 0 && (
+            <>
+              <span className="text-zinc-700" aria-hidden="true">·</span>
+              <span className="text-[11px] font-mono text-amber-300 whitespace-nowrap flex items-center gap-1">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                {loadingProgress.systemLabel ? `${loadingProgress.systemLabel} ` : ''}
+                {loadingProgress.loaded}/{loadingProgress.total}
+              </span>
+            </>
+          )}
+          {hiddenIds.size > 0 && (
+            <>
+              <span className="text-zinc-700" aria-hidden="true">·</span>
+              <button
+                onClick={() => setHiddenIds(new Set())}
+                className="text-[11px] font-mono text-amber-400 hover:underline whitespace-nowrap"
+              >
+                Show {hiddenIds.size} hidden
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Quality / Mobile Performance Selector + AO */}
+        <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 flex items-center gap-0.5">
+          {(isMobileDevice
+            ? (['auto', 'battery-saver'] as MobilePerformanceProfile[])
+            : (['auto', 'high', 'battery-saver'] as MobilePerformanceProfile[])
+          ).map((mode) => (
+            <button
+              key={mode}
+              onClick={() => onChangePerformanceProfile(mode)}
+              className={`px-2 py-1 text-[11px] font-mono rounded transition-colors whitespace-nowrap ${
+                performanceProfile === mode
+                  ? 'bg-sky-500 text-zinc-950 font-semibold'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+              title="Adaptive rendering resolution & memory profile"
+            >
+              {mode === 'auto'
+                ? 'Auto'
+                : mode === 'high'
+                  ? '4K UHD'
+                  : 'Battery'}
+            </button>
+          ))}
+          {performanceProfile === 'high' && !isMobileDevice && (
+            <button
+              onClick={() => setAoEnabled((v) => !v)}
+              className={`px-2 py-1 text-[11px] font-mono rounded transition-colors whitespace-nowrap ${
+                aoEnabled ? 'text-emerald-400 bg-zinc-900' : 'text-zinc-500'
+              }`}
+              title="Toggle Hardware Ground-Truth Ambient Occlusion (GTAO)"
+            >
+              AO {aoEnabled ? 'ON' : 'OFF'}
+            </button>
+          )}
+        </div>
+
+        <button
+          onClick={() => setAssetModalOpen(true)}
+          className="bg-zinc-950 border border-zinc-800 hover:border-zinc-600 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-300 flex items-center gap-1.5 whitespace-nowrap"
+          title="Dataset coverage, open licensing & custom .glb import"
+        >
+          <Database className="w-3.5 h-3.5 text-sky-400" />
+          Assets / +GLB
+        </button>
+
+        {statusNotice && (
+          <div className="bg-zinc-900 border border-sky-700/60 text-sky-200 px-3 py-1.5 rounded-lg text-xs max-w-md">
+            {statusNotice}
+          </div>
+        )}
+      </div>
+
+      {/* Top-Left 3D Structure Identification Quiz HUD */}
+      {quizActive && currentQuizTarget && (
+        <div className="absolute top-16 left-3 z-20 w-[min(400px,calc(100vw-24px))] bg-zinc-950 border border-sky-500/60 rounded-xl p-4 text-zinc-100 space-y-3 shadow-2xl">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-mono text-sky-400">
+              3D Identification Quiz · {quizIndex + 1}/{quizPool.length} · Score {quizScore}
+            </span>
+            <button
+              onClick={() => {
+                setQuizActive(false);
+                setShowLabels(true);
+              }}
+              className="p-1 text-zinc-400 hover:text-white rounded"
+              aria-label="Close 3D quiz"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-sm font-medium text-white">
+            Locate and tap: <strong className="text-sky-300">{currentQuizTarget.name}</strong>
+          </p>
+          <p className="text-xs text-zinc-400">
+            Region: {currentQuizTarget.reg} · System: {currentQuizTarget.sys}
+          </p>
+          {quizFeedback && (
+            <div
+              className={`p-2.5 rounded-lg text-xs border ${
+                quizFeedback.correct
+                  ? 'bg-emerald-950/90 border-emerald-700 text-emerald-200'
+                  : 'bg-rose-950/90 border-rose-700 text-rose-200'
+              }`}
+            >
+              {quizFeedback.message}
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              onClick={() => focusOnCatalogEntry(currentQuizTarget)}
+              className="px-3 py-1.5 text-xs bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg"
+            >
+              Hint: Focus Region
+            </button>
+            {quizFeedback && (
+              <button
+                onClick={() => {
+                  if (quizIndex + 1 < quizPool.length) {
+                    setQuizIndex((i) => i + 1);
+                    setQuizFeedback(null);
+                  } else {
+                    setQuizActive(false);
+                    setShowLabels(true);
+                  }
+                }}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-sky-500 text-zinc-950 rounded-lg"
+              >
+                {quizIndex + 1 < quizPool.length ? 'Next Structure' : 'Finish Quiz'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modular Right Structure, 12 Systems, Layers & Deep Organ Drawer */}
+      <AtlasStructureDrawer
+        activeDrawer={activeDrawer}
+        onClose={() => setActiveDrawer('none')}
+        onChangeDrawer={setActiveDrawer}
+        sex={sex}
+        catalog={catalog}
+        loadedFiles={loadedFilesSnapshot}
+        selectedEntry={selectedEntry}
+        richInfo={richInfo}
+        aiEnrichedInfo={
+          richInfo?.normalizedKey ? enrichedMap[richInfo.normalizedKey] ?? null : null
+        }
+        aiEnriching={Boolean(richInfo?.normalizedKey && enrichingKey === richInfo.normalizedKey)}
+        onSelectEntry={handleSelectCatalogEntry}
+        isolatedStructureId={isolatedId}
+        onToggleIsolate={(id) => {
+          setIsolatedId((cur) => (cur === id ? null : id));
+          const target = catalog.find((c) => c.id === id);
+          if (target && isolatedId !== id) {
+            handleSelectCatalogEntry(target, true);
+          }
+        }}
+        onFocusStructure={(entry) => focusOnCatalogEntry(entry)}
+        hiddenIds={hiddenIds}
+        onToggleHideStructure={(id) =>
+          setHiddenIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          })
+        }
+        onRestoreAllHidden={() => setHiddenIds(new Set())}
+        showLabels={showLabels}
+        onToggleLabels={() => setShowLabels((v) => !v)}
+        layerVisibility={layerVisibility}
+        onToggleLayer={handleToggleLayer}
+        visceralFilters={visceralFilters}
+        onToggleVisceralFilter={(sub) => setVisceralFilters((p) => ({ ...p, [sub]: !p[sub] }))}
+        organFocus={organFocus}
+        onSelectOrganFocus={handleSelectOrganFocus}
+        onApplyHeartSubPreset={handleApplyHeartSubPreset}
+        clipPlane={clipPlane}
+        clipOffset={clipOffset}
+        onOpenTopic={onOpenTopic}
+        onOpenImage={onOpenImage}
+        viewName={viewName}
+        viewNotes={viewNotes}
+        onChangeViewName={setViewName}
+        onChangeViewNotes={setViewNotes}
+        onSubmitSaveView={handleSaveCurrentView}
+      />
+
+      {/* Persistent System Layer Bar + Collapsible Bottom Control Dock */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(1080px,96vw)] flex flex-col gap-1.5">
+        {/* Persistent System Layer Bar: Independent Show/Hide, Isolate, & Show All */}
+        <div
+          className="bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto shadow-2xl"
+          role="toolbar"
+          aria-label="Anatomical system layer controls"
+        >
+          <button
+            onClick={handleShowAllSystems}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+              allSystemsVisible && hiddenIds.size === 0
+                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                : 'bg-sky-500 border-sky-400 text-zinc-950 hover:bg-sky-400'
+            }`}
+            title="Show all 7 anatomical systems simultaneously"
+          >
+            Show All
+          </button>
+
+          {SYSTEM_LAYER_GROUPS.map((grp) => {
+            const isVis = systemVisibility[grp.id];
+            const isIso = isolatedSystemGroup === grp.id;
+            return (
+              <div
+                key={grp.id}
+                className={`flex items-center rounded-lg border shrink-0 overflow-hidden ${
+                  isIso
+                    ? 'border-sky-400 bg-sky-500/15'
+                    : isVis
+                      ? 'border-zinc-700 bg-zinc-900'
+                      : 'border-zinc-800 bg-zinc-950 opacity-75'
+                }`}
+              >
+                <button
+                  onClick={() => handleToggleSystemBar(grp.id)}
+                  className={`px-2 py-1 text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    isVis ? 'text-zinc-100 hover:bg-zinc-800' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  title={`${isVis ? 'Hide' : 'Show'} ${grp.label}`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: grp.color }}
+                    aria-hidden="true"
+                  />
+                  <span>{grp.label}</span>
+                  {isVis ? (
+                    <Eye className="w-3 h-3 text-sky-400 shrink-0" />
+                  ) : (
+                    <EyeOff className="w-3 h-3 text-zinc-500 shrink-0" />
+                  )}
+                </button>
+                <button
+                  onClick={() => handleIsolateSystemBar(grp.id)}
+                  className={`px-1.5 py-1 text-[10px] font-mono border-l whitespace-nowrap transition-colors ${
+                    isIso
+                      ? 'bg-sky-500 text-zinc-950 border-sky-400 font-bold'
+                      : 'text-zinc-400 hover:text-white hover:bg-zinc-800 border-zinc-800'
+                  }`}
+                  title={isIso ? `Restore all systems` : `Isolate ${grp.label}`}
+                >
+                  Iso
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Camera, Explode & Tools Dock */}
+        <div>
+          <div className="flex justify-center">
+            <button
+              onClick={() => setDockCollapsed((c) => !c)}
+              className="px-3.5 py-1 bg-zinc-950 border border-b-0 border-zinc-800 rounded-t-lg text-[11px] font-medium text-zinc-300 hover:text-white flex items-center gap-1.5"
+            >
+              {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              {dockCollapsed ? 'Show Atlas Controls' : 'Hide Controls'}
+            </button>
+          </div>
+
+          {!dockCollapsed && (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-zinc-100 space-y-2 shadow-2xl">
+          {/* Primary Row: Camera Presets + Zoom In/Out, Explode & Section Plane */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5">
+                {(['front', 'back', 'left', 'right', 'superior'] as CameraViewPreset[]).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => handleApplyCameraPreset(p)}
+                    className="px-2 py-1 text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-zinc-800 rounded capitalize whitespace-nowrap"
+                  >
+                    {p === 'superior' ? 'Top' : p}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5">
+                <button
+                  onClick={() => handleZoomStep(0.78)}
+                  className="p-1 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded"
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => handleZoomStep(1.28)}
+                  className="p-1 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded"
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 min-w-[155px] flex-1 max-w-[230px]">
+              <span className="text-[11px] font-mono text-zinc-300 whitespace-nowrap">
+                Explode {Math.round(explodeAmount * 100)}%
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={explodeAmount}
+                onChange={(e) => setExplodeAmount(parseFloat(e.target.value))}
+                className="w-full accent-sky-500 h-1.5"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5">
+                {(['none', 'axial', 'sagittal', 'coronal'] as CrossSectionPlane[]).map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => {
+                      setClipPlane(p);
+                      if (p !== 'none' && activeDrawer === 'none') {
+                        setActiveDrawer('radiology');
+                      }
+                    }}
+                    className={`px-2 py-1 text-[11px] font-medium rounded capitalize whitespace-nowrap ${
+                      clipPlane === p
+                        ? 'bg-cyan-500 text-zinc-950 font-semibold'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {p === 'none' ? 'Solid' : p}
+                  </button>
+                ))}
+              </div>
+              {clipPlane !== 'none' && (
+                <input
+                  type="range"
+                  min={-1}
+                  max={1}
+                  step={0.02}
+                  value={clipOffset}
+                  onChange={(e) => setClipOffset(parseFloat(e.target.value))}
+                  className="w-20 accent-cyan-400 h-1.5"
+                  aria-label="Cross-section depth"
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Secondary Action Buttons Row */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-zinc-800 pt-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                onClick={() => setActiveDrawer((d) => (d === 'systems' ? 'none' : 'systems'))}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  activeDrawer === 'systems'
+                    ? 'bg-sky-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                }`}
+              >
+                <FolderTree className="w-3.5 h-3.5" />
+                12 Systems
+              </button>
+              <button
+                onClick={() => setActiveDrawer((d) => (d === 'layers' ? 'none' : 'layers'))}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  activeDrawer === 'layers'
+                    ? 'bg-sky-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                Layers
+              </button>
+              <button
+                onClick={() => setActiveDrawer((d) => (d === 'organs' ? 'none' : 'organs'))}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  activeDrawer === 'organs' || organFocus !== 'none'
+                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                }`}
+              >
+                <Heart className="w-3.5 h-3.5" />
+                Organs
+              </button>
+              <button
+                onClick={handlePeelLayer}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-zinc-200 flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Peel Layer
+              </button>
+              <button
+                onClick={() => setDissectOnClick((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  dissectOnClick
+                    ? 'bg-amber-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                }`}
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                {dissectOnClick ? 'Tap Mesh to Hide' : 'Click-Hide'}
+              </button>
+              <button
+                onClick={() => setShowLabels((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  showLabels
+                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-300'
+                }`}
+              >
+                <Tag className="w-3.5 h-3.5" />
+                Labels
+              </button>
+              <button
+                onClick={() => setActiveDrawer((d) => (d === 'radiology' ? 'none' : 'radiology'))}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  activeDrawer === 'radiology'
+                    ? 'bg-cyan-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                }`}
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                Radiology Sync
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                onClick={start3DQuiz}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Target className="w-3.5 h-3.5" />
+                3D Quiz
+              </button>
+              <button
+                onClick={() => setActiveDrawer((d) => (d === 'save' ? 'none' : 'save'))}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                  activeDrawer === 'save'
+                    ? 'bg-sky-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                }`}
+              >
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                Save View
+              </button>
+              <button
+                onClick={handleResetView}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-zinc-300 flex items-center gap-1 whitespace-nowrap"
+                title="Reset camera & all dissection layers"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+            </div>
+          </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Asset Coverage, Licensing & Custom GLB Importer Modal */}
+      {assetModalOpen && (
+        <AtlasAssetModal
+          loadedPackCount={loadedPackCount}
+          customMeshCount={customMeshCount}
+          onImportCustomGlb={handleImportCustomGlb}
+          onClose={() => setAssetModalOpen(false)}
+        />
+      )}
+    </div>
+  );
+};

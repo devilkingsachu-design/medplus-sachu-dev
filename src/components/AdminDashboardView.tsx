@@ -1,0 +1,606 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  approvePaymentRequest,
+  fetchAdminDashboardData,
+  formatDateDDMMYYYY,
+  formatDurationHuman,
+  formatTotalHours,
+  getDaysRemaining,
+  getLocalDateKey,
+  grantUserSubscriptionDays,
+  hasActiveAccess,
+  PaymentRequestRecord,
+  rejectPaymentRequest,
+  STUDY_SUBJECTS,
+  StudySessionRecord,
+  UserProfile,
+} from '../services/studyFirebaseService';
+
+interface AdminDashboardViewProps {
+  userProfile: UserProfile;
+}
+
+export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [sessions, setSessions] = useState<StudySessionRecord[]>([]);
+  const [paymentRequests, setPaymentRequests] = useState<PaymentRequestRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
+  const [busyUserGrantId, setBusyUserGrantId] = useState<string | null>(null);
+  const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
+
+  const loadData = useCallback(async () => {
+    if (userProfile.role !== 'admin') return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchAdminDashboardData();
+      setUsers(data.users);
+      setSessions(data.sessions);
+      setPaymentRequests(data.paymentRequests);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to load admin analytics from Firestore.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [userProfile.role]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const todayKey = getLocalDateKey();
+
+  const stats = useMemo(() => {
+    const totalStudents = users.length;
+    const totalCombinedSeconds = users.reduce(
+      (sum, u) => sum + (u.totalStudySeconds || 0),
+      0
+    );
+    const todaySessions = sessions.filter((s) => s.date === todayKey);
+    const activeStudentsToday = new Set(todaySessions.map((s) => s.userId)).size;
+    return {
+      totalStudents,
+      totalCombinedSeconds,
+      activeSessionsToday: todaySessions.length,
+      activeStudentsToday,
+    };
+  }, [users, sessions, todayKey]);
+
+  const pendingPayments = useMemo(
+    () => paymentRequests.filter((r) => r.status === 'pending'),
+    [paymentRequests]
+  );
+
+  const filteredSessions = useMemo(() => {
+    if (subjectFilter === 'ALL') return sessions;
+    return sessions.filter((s) => s.subject === subjectFilter);
+  }, [sessions, subjectFilter]);
+
+  // Strict client-side defense-in-depth gate
+  if (userProfile.role !== 'admin') {
+    return null;
+  }
+
+  const handleApprovePayment = async (req: PaymentRequestRecord) => {
+    setBusyPaymentId(req.id);
+    setActionNotice(null);
+    try {
+      const newExpiryMs = await approvePaymentRequest(req);
+      setPaymentRequests((prev) =>
+        prev.map((item) =>
+          item.id === req.id ? { ...item, status: 'approved' } : item
+        )
+      );
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === req.userId
+            ? {
+                ...u,
+                subscriptionPlan: req.plan,
+                subscriptionStatus: 'active',
+                subscriptionEndsAtMs: newExpiryMs,
+              }
+            : u
+        )
+      );
+      setActionNotice({
+        type: 'success',
+        text: `Approved ${req.plan === 'yearly' ? '₹199 Yearly' : '₹29 Monthly'} for ${req.userName} (active until ${formatDateDDMMYYYY(newExpiryMs)}).`,
+      });
+    } catch (err) {
+      setActionNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to approve payment request.',
+      });
+    } finally {
+      setBusyPaymentId(null);
+    }
+  };
+
+  const handleRejectPayment = async (req: PaymentRequestRecord) => {
+    setBusyPaymentId(req.id);
+    setActionNotice(null);
+    try {
+      await rejectPaymentRequest(req.id);
+      setPaymentRequests((prev) =>
+        prev.map((item) =>
+          item.id === req.id ? { ...item, status: 'rejected' } : item
+        )
+      );
+      setActionNotice({
+        type: 'success',
+        text: `Marked payment request (UTR ${req.utrNumber}) from ${req.userName} as rejected.`,
+      });
+    } catch (err) {
+      setActionNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to reject payment request.',
+      });
+    } finally {
+      setBusyPaymentId(null);
+    }
+  };
+
+  const handleManualGrant = async (student: UserProfile, days: 30 | 365) => {
+    setBusyUserGrantId(student.uid);
+    setActionNotice(null);
+    try {
+      const newExpiryMs = await grantUserSubscriptionDays(student.uid, days);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === student.uid
+            ? {
+                ...u,
+                subscriptionPlan: days === 365 ? 'yearly' : 'monthly',
+                subscriptionStatus: 'active',
+                subscriptionEndsAtMs: newExpiryMs,
+              }
+            : u
+        )
+      );
+      setActionNotice({
+        type: 'success',
+        text: `Extended ${student.name}'s Pro access by +${days} days (until ${formatDateDDMMYYYY(newExpiryMs)}).`,
+      });
+    } catch (err) {
+      setActionNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to extend student subscription.',
+      });
+    } finally {
+      setBusyUserGrantId(null);
+    }
+  };
+
+  const formatUserPlanText = (u: UserProfile) => {
+    if (u.role === 'admin') {
+      return 'Admin · Lifetime';
+    }
+    if (!hasActiveAccess(u)) {
+      return 'Expired';
+    }
+    const days = getDaysRemaining(u.subscriptionEndsAtMs);
+    const planLabel =
+      u.subscriptionPlan === 'yearly'
+        ? 'Yearly Pro'
+        : u.subscriptionPlan === 'monthly'
+          ? 'Monthly Pro'
+          : 'Free Trial';
+    return `${planLabel} · ${days}d left`;
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {/* Admin Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700">
+            <ShieldCheck className="w-4 h-4" />
+            <span>Administrator Console</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-display tracking-tight">
+            Admin Dashboard
+          </h1>
+          <p className="text-sm text-slate-600">
+            Live student study activity, cumulative hours leaderboard, and UPI subscription approvals across MedPlus Sachu.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadData()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>{loading ? 'Refreshing...' : 'Refresh Data'}</span>
+        </button>
+      </div>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 break-words">
+          {error}
+        </div>
+      )}
+
+      {actionNotice && (
+        <div
+          role="status"
+          className={`flex items-center gap-2 p-4 rounded-xl text-xs font-medium border ${
+            actionNotice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          {actionNotice.type === 'success' && (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{actionNotice.text}</span>
+        </div>
+      )}
+
+      {/* 3 Summary Stat Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1.5">
+          <div className="text-xs font-medium text-slate-500">
+            Total Registered Students
+          </div>
+          <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+            {loading ? '—' : stats.totalStudents}
+          </div>
+          <div className="text-xs text-slate-500">
+            Verified Google accounts in MedPlus Sachu
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1.5">
+          <div className="text-xs font-medium text-slate-500">
+            Total Combined Study Hours
+          </div>
+          <div className="text-3xl font-bold text-teal-700 font-mono tabular-nums">
+            {loading ? '—' : `${formatTotalHours(stats.totalCombinedSeconds)} hrs`}
+          </div>
+          <div className="text-xs text-slate-500 tabular-nums">
+            {loading ? 'Calculating...' : `${formatDurationHuman(stats.totalCombinedSeconds)} total across all cohorts`}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1.5">
+          <div className="text-xs font-medium text-slate-500">
+            Active Sessions Today
+          </div>
+          <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+            {loading ? '—' : stats.activeSessionsToday}
+          </div>
+          <div className="text-xs text-slate-500 tabular-nums">
+            {loading
+              ? 'Loading...'
+              : `${stats.activeStudentsToday} student${stats.activeStudentsToday === 1 ? '' : 's'} active on ${todayKey}`}
+          </div>
+        </div>
+      </div>
+
+      {/* Subscriptions & Payment Approvals */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 font-display">
+              Subscriptions &amp; Payment Approvals
+            </h2>
+            <p className="text-xs text-slate-500">
+              Verify student UPI UTR submissions and grant Monthly (₹29 / 30d) or Yearly (₹199 / 365d) Pro access
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-amber-800 font-mono tabular-nums">
+            {pendingPayments.length} pending approval{pendingPayments.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="space-y-2.5">
+            {[1, 2].map((i) => (
+              <div key={i} className="h-12 bg-slate-100 rounded-lg animate-pulse" />
+            ))}
+          </div>
+        ) : pendingPayments.length === 0 ? (
+          <p className="text-sm text-slate-500 py-5">
+            No pending UPI payment verification requests right now.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <th className="py-2.5 pr-4">Student</th>
+                  <th className="py-2.5 pr-4">Email</th>
+                  <th className="py-2.5 pr-4">Selected Plan</th>
+                  <th className="py-2.5 pr-4">UTR Number</th>
+                  <th className="py-2.5 pr-4">Date</th>
+                  <th className="py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {pendingPayments.map((req) => {
+                  const isBusy = busyPaymentId === req.id;
+                  return (
+                    <tr key={req.id} className="hover:bg-slate-50">
+                      <td className="py-3 pr-4 font-semibold text-slate-900">
+                        {req.userName}
+                      </td>
+                      <td className="py-3 pr-4 text-xs text-slate-600">
+                        {req.userEmail || '—'}
+                      </td>
+                      <td className="py-3 pr-4 text-xs font-semibold text-slate-900 tabular-nums">
+                        {req.plan === 'yearly'
+                          ? 'Yearly · ₹199 (365d)'
+                          : 'Monthly · ₹29 (30d)'}
+                      </td>
+                      <td className="py-3 pr-4 text-xs font-mono tabular-nums text-slate-800">
+                        {req.utrNumber}
+                      </td>
+                      <td className="py-3 pr-4 text-xs font-mono tabular-nums text-slate-500">
+                        {req.createdAtMs > 0
+                          ? formatDateDDMMYYYY(req.createdAtMs)
+                          : 'Just now'}
+                      </td>
+                      <td className="py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleApprovePayment(req)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{isBusy ? 'Saving...' : 'Approve'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleRejectPayment(req)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Student Leaderboard & Subscription Control Table */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 font-display">
+              Student Leaderboard
+            </h2>
+            <p className="text-xs text-slate-500">
+              Ranked by total logged study hours descending with plan status and quick Pro extensions
+            </p>
+          </div>
+          <span className="text-xs text-slate-500 font-mono tabular-nums">
+            {users.length} account{users.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="space-y-2.5">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-10 bg-slate-100 rounded-lg animate-pulse" />
+            ))}
+          </div>
+        ) : users.length === 0 ? (
+          <p className="text-sm text-slate-500 py-6">
+            No registered student profiles found yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <th className="py-2.5 pr-4 w-12">Rank</th>
+                  <th className="py-2.5 pr-4">Name</th>
+                  <th className="py-2.5 pr-4">Email</th>
+                  <th className="py-2.5 pr-4">MBBS Year</th>
+                  <th className="py-2.5 pr-4">Plan &amp; Remaining</th>
+                  <th className="py-2.5 pr-4 text-right">Total Study Hours</th>
+                  <th className="py-2.5 text-right">Grant Access</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {users.map((u, idx) => {
+                  const isBusyUser = busyUserGrantId === u.uid;
+                  const active = hasActiveAccess(u);
+                  return (
+                    <tr key={u.uid} className="hover:bg-slate-50">
+                      <td className="py-2.5 pr-4 text-xs font-mono tabular-nums text-slate-500">
+                        #{idx + 1}
+                      </td>
+                      <td className="py-2.5 pr-4 font-semibold text-slate-900">
+                        <span>{u.name}</span>
+                        {u.role === 'admin' && (
+                          <span className="ml-2 text-xs font-medium text-teal-700">
+                            · Admin
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-slate-600">
+                        {u.email || '—'}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-slate-700">
+                        {u.mbbsYear}
+                      </td>
+                      <td
+                        className={`py-2.5 pr-4 text-xs font-semibold tabular-nums whitespace-nowrap ${
+                          u.role === 'admin'
+                            ? 'text-teal-700'
+                            : active
+                              ? 'text-slate-800'
+                              : 'text-rose-700'
+                        }`}
+                      >
+                        {formatUserPlanText(u)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right text-xs font-semibold text-slate-900 font-mono tabular-nums">
+                        {formatTotalHours(u.totalStudySeconds)} hrs
+                      </td>
+                      <td className="py-2.5 text-right">
+                        {u.role === 'admin' ? (
+                          <span className="text-xs text-slate-400">Unlimited</span>
+                        ) : (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusyUser}
+                              onClick={() => void handleManualGrant(u, 30)}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                            >
+                              +30d Pro
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusyUser}
+                              onClick={() => void handleManualGrant(u, 365)}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                            >
+                              +365d Pro
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Recent Study Sessions Table with Subject Filter */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 font-display">
+              Recent Study Sessions
+            </h2>
+            <p className="text-xs text-slate-500">
+              Latest logged study blocks across all MBBS subjects
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="admin-subject-filter"
+              className="text-xs font-medium text-slate-600 whitespace-nowrap"
+            >
+              Filter Subject
+            </label>
+            <select
+              id="admin-subject-filter"
+              value={subjectFilter}
+              onChange={(e) => setSubjectFilter(e.target.value)}
+              className="px-3 py-1.5 text-xs font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+            >
+              <option value="ALL">All Subjects</option>
+              {STUDY_SUBJECTS.map((subj) => (
+                <option key={subj} value={subj}>
+                  {subj}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="space-y-2.5">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-10 bg-slate-100 rounded-lg animate-pulse" />
+            ))}
+          </div>
+        ) : filteredSessions.length === 0 ? (
+          <p className="text-sm text-slate-500 py-6">
+            {subjectFilter === 'ALL'
+              ? 'No study sessions have been logged yet.'
+              : `No study sessions logged for ${subjectFilter} yet.`}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <th className="py-2.5 pr-4">Student</th>
+                  <th className="py-2.5 pr-4">Subject</th>
+                  <th className="py-2.5 pr-4">Date</th>
+                  <th className="py-2.5 pr-4">Logged At</th>
+                  <th className="py-2.5 text-right">Duration</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredSessions.map((session) => (
+                  <tr key={session.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 pr-4 font-medium text-slate-900">
+                      {session.userName}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-slate-700">
+                      {session.subject}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-slate-600 font-mono tabular-nums">
+                      {session.date || '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-slate-500 font-mono tabular-nums">
+                      {session.createdAtMs > 0
+                        ? new Date(session.createdAtMs).toLocaleString([], {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 text-right text-xs font-semibold text-slate-900 font-mono tabular-nums">
+                      {formatDurationHuman(session.durationSeconds)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

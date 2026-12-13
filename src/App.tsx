@@ -1,0 +1,702 @@
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { AlertCircle, CreditCard, ExternalLink, Loader2, LogOut, Menu, X } from 'lucide-react';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { Atlas3DViewer } from './components/Atlas3DViewer';
+import { CurriculumExplorer } from './components/CurriculumExplorer';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FloatingMedicalAiButton } from './components/FloatingMedicalAiButton';
+import { GlobalQuizModal } from './components/GlobalQuizModal';
+import { GoogleLoginGate } from './components/GoogleLoginGate';
+import { MedicalAiView } from './components/MedicalAiView';
+import { MedicalImageLibrary } from './components/MedicalImageLibrary';
+import { OsceVivaHub } from './components/OsceVivaHub';
+import { SavedViewsManager } from './components/SavedViewsManager';
+import { StudentProfileMenu } from './components/StudentProfileMenu';
+import { StudyTimerView } from './components/StudyTimerView';
+import { SubscriptionUpgradeView } from './components/SubscriptionUpgradeView';
+import { auth } from './firebase';
+import {
+  checkGoogleRedirectResult,
+  ensureUserProfile,
+  getSubscriptionBadgeLabel,
+  hasActiveAccess,
+  MbbsYear,
+  PaymentRequestRecord,
+  signInWithGoogle,
+  signOutUser,
+  StudySessionRecord,
+  subscribeUserPaymentRequests,
+  subscribeUserProfile,
+  subscribeUserStudySessions,
+  updateUserMbbsYear,
+  UserProfile,
+} from './services/studyFirebaseService';
+import {
+  MobilePerformanceProfile,
+  SavedModelView,
+  Topic3DTarget,
+  TopicProgressRecord,
+} from './types/medical';
+import {
+  deleteSavedView,
+  getCachedAssetCount,
+  loadPerformanceProfile,
+  loadQuizStats,
+  loadSavedViews,
+  loadTopicProgress,
+  QuizStats,
+  saveModelView,
+  savePerformanceProfile,
+  saveTopicProgress,
+} from './utils/mobileCache';
+
+type AppView =
+  | 'curriculum'
+  | 'atlas3d'
+  | 'library'
+  | 'osce'
+  | 'saved'
+  | 'study'
+  | 'subjects19'
+  | 'admin';
+
+export default function App() {
+  const [activeView, setActiveView] = useState<AppView>('curriculum');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [quizModalOpen, setQuizModalOpen] = useState(false);
+  const [medicalAiOpen, setMedicalAiOpen] = useState(false);
+  const [upgradeViewOpen, setUpgradeViewOpen] = useState(false);
+
+  // Strict Firebase Google Auth & Firestore student state
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [studySessions, setStudySessions] = useState<StudySessionRecord[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [paymentRequests, setPaymentRequests] = useState<PaymentRequestRecord[]>([]);
+
+  // Cross-module navigation targets
+  const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
+  const [active3DTarget, setActive3DTarget] = useState<Topic3DTarget | null>(null);
+  const [activeImageId, setActiveImageId] = useState<string | null>(null);
+  const [pendingSavedView, setPendingSavedView] = useState<SavedModelView | null>(null);
+
+  // Persistent local state
+  const [savedViews, setSavedViews] = useState<SavedModelView[]>(() => loadSavedViews());
+  const [progressMap, setProgressMap] = useState<Record<string, TopicProgressRecord>>(() =>
+    loadTopicProgress()
+  );
+  const [performanceProfile, setPerformanceProfile] = useState<MobilePerformanceProfile>(() =>
+    loadPerformanceProfile()
+  );
+  const [cachedAssetCount, setCachedAssetCount] = useState<number>(0);
+  const [quizStats, setQuizStats] = useState<QuizStats>(() => loadQuizStats());
+
+  const refreshCacheCount = useCallback(() => {
+    getCachedAssetCount()
+      .then(setCachedAssetCount)
+      .catch(() => setCachedAssetCount(0));
+  }, []);
+
+  useEffect(() => {
+    refreshCacheCount();
+  }, [refreshCacheCount]);
+
+  // Refresh quiz stats whenever returning to saved views or closing quiz modal
+  useEffect(() => {
+    setQuizStats(loadQuizStats());
+  }, [activeView, quizModalOpen]);
+
+  // Check Google redirect result on page load & subscribe to onAuthStateChanged
+  useEffect(() => {
+    let mounted = true;
+    let profileUnsub: (() => void) | null = null;
+    let sessionsUnsub: (() => void) | null = null;
+    let paymentsUnsub: (() => void) | null = null;
+    let redirectSettled = false;
+    let pendingInitialNull = false;
+
+    void checkGoogleRedirectResult().then(({ user, error }) => {
+      redirectSettled = true;
+      if (!mounted) return;
+      if (error) {
+        setAuthError(error);
+      }
+      if (!user && pendingInitialNull) {
+        setAuthLoading(false);
+      }
+    });
+
+    const authUnsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (profileUnsub) {
+        profileUnsub();
+        profileUnsub = null;
+      }
+      if (sessionsUnsub) {
+        sessionsUnsub();
+        sessionsUnsub = null;
+      }
+      if (paymentsUnsub) {
+        paymentsUnsub();
+        paymentsUnsub = null;
+      }
+
+      if (!mounted) return;
+
+      if (!firebaseUser) {
+        setAuthUser(null);
+        setUserProfile(null);
+        setProfileLoading(false);
+        setStudySessions([]);
+        setPaymentRequests([]);
+        setSessionsLoading(false);
+        setSessionsError(null);
+        setQuizModalOpen(false);
+        setMedicalAiOpen(false);
+        setUpgradeViewOpen(false);
+        setMobileMenuOpen(false);
+        if (redirectSettled) {
+          setAuthLoading(false);
+        } else {
+          pendingInitialNull = true;
+        }
+        return;
+      }
+
+      setAuthUser(firebaseUser);
+      setAuthError(null);
+      setProfileLoading(true);
+      setSessionsLoading(true);
+      setSessionsError(null);
+      setAuthLoading(false);
+
+      try {
+        const initialProfile = await ensureUserProfile(firebaseUser);
+        if (!mounted) return;
+        setUserProfile(initialProfile);
+      } catch (err) {
+        if (!mounted) return;
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load student profile from Firestore.'
+        );
+      } finally {
+        if (mounted) {
+          setProfileLoading(false);
+        }
+      }
+
+      profileUnsub = subscribeUserProfile(
+        firebaseUser.uid,
+        (liveProfile) => {
+          if (mounted && liveProfile) {
+            setUserProfile(liveProfile);
+          }
+        },
+        (err) => {
+          if (mounted) {
+            setAuthError(err.message);
+          }
+        }
+      );
+
+      sessionsUnsub = subscribeUserStudySessions(
+        firebaseUser.uid,
+        (records) => {
+          if (mounted) {
+            setStudySessions(records);
+            setSessionsLoading(false);
+          }
+        },
+        (err) => {
+          if (mounted) {
+            setSessionsError(err.message);
+            setSessionsLoading(false);
+          }
+        }
+      );
+
+      paymentsUnsub = subscribeUserPaymentRequests(
+        firebaseUser.uid,
+        (requests) => {
+          if (mounted) {
+            setPaymentRequests(requests);
+          }
+        }
+      );
+    });
+
+    return () => {
+      mounted = false;
+      authUnsub();
+      if (profileUnsub) profileUnsub();
+      if (sessionsUnsub) sessionsUnsub();
+      if (paymentsUnsub) paymentsUnsub();
+    };
+  }, []);
+
+  // Strictly prevent access to Admin Dashboard if user is not admin
+  useEffect(() => {
+    if (activeView === 'admin' && userProfile?.role !== 'admin') {
+      setActiveView('curriculum');
+    }
+  }, [activeView, userProfile?.role]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : String(err || 'Google sign-in could not be completed.');
+      setAuthError(message);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthError(null);
+    await signOutUser();
+    setAuthUser(null);
+    setUserProfile(null);
+    setStudySessions([]);
+    setPaymentRequests([]);
+    setQuizModalOpen(false);
+    setMedicalAiOpen(false);
+    setUpgradeViewOpen(false);
+    setMobileMenuOpen(false);
+    setActiveView('curriculum');
+  };
+
+  const handleUpdateMbbsYear = async (year: MbbsYear) => {
+    if (!userProfile) return;
+    await updateUserMbbsYear(userProfile.uid, year);
+    setUserProfile((prev) => (prev ? { ...prev, mbbsYear: year } : prev));
+  };
+
+  const handleOpenTopic = (topicId: string) => {
+    setSelectedTopicId(topicId);
+    setActiveView('curriculum');
+    setMobileMenuOpen(false);
+  };
+
+  const handleLaunch3DTarget = (target: Topic3DTarget) => {
+    setActive3DTarget({ ...target });
+    setActiveView('atlas3d');
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpen3DStructure = (structureId: string) => {
+    setActive3DTarget({
+      structureId,
+      layerFocus: ['cardiovascular', 'respiratory', 'nervous', 'digestive', 'urogenital', 'skeletal'],
+      caption: 'Cross-referenced structure inspection',
+    });
+    setActiveView('atlas3d');
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpenImage = (imageId: string) => {
+    setActiveImageId(imageId);
+    setActiveView('library');
+    setMobileMenuOpen(false);
+  };
+
+  const handleUpdateProgress = (topicId: string, patch: Partial<TopicProgressRecord>) => {
+    setProgressMap(saveTopicProgress(topicId, patch));
+  };
+
+  const handleChangePerformanceProfile = (p: MobilePerformanceProfile) => {
+    setPerformanceProfile(p);
+    savePerformanceProfile(p);
+  };
+
+  const handleSaveView = (view: SavedModelView) => {
+    setSavedViews(saveModelView(view));
+  };
+
+  const handleDeleteView = (id: string) => {
+    setSavedViews(deleteSavedView(id));
+  };
+
+  const handleLoadSavedView = (view: SavedModelView) => {
+    setPendingSavedView(view);
+    setActiveView('atlas3d');
+    setMobileMenuOpen(false);
+  };
+
+  // Strict Google-Only Authentication Gate: block all app content until signed in
+  if (authLoading || !authUser) {
+    return (
+      <GoogleLoginGate
+        loading={authLoading}
+        errorMessage={authError}
+        onContinueWithGoogle={handleGoogleSignIn}
+      />
+    );
+  }
+
+  // Wait for users/{uid} Firestore profile provisioning before evaluating subscription/unlocking app
+  if (!userProfile) {
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 shadow-sm text-center">
+          {profileLoading ? (
+            <div className="flex flex-col items-center gap-3">
+              <Loader2 className="w-7 h-7 text-teal-700 animate-spin" />
+              <h1 className="text-lg font-bold text-slate-900 font-display">
+                MedPlus Sachu
+              </h1>
+              <p className="text-sm text-slate-600">
+                Preparing your student profile...
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4 text-left">
+              <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs leading-relaxed">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold text-rose-900">
+                    Unable to Load Student Profile
+                  </div>
+                  <div className="font-mono text-[11px] break-all">
+                    {authError || 'Firestore profile could not be initialized.'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const isAdmin = userProfile.role === 'admin';
+  const activeAccess = hasActiveAccess(userProfile);
+
+  // Paywall Gate: lock all app content if trial/subscription expired (admins never see paywall)
+  if (!activeAccess) {
+    return (
+      <SubscriptionUpgradeView
+        userProfile={userProfile}
+        paymentRequests={paymentRequests}
+        isExpiredGate={true}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // Early Upgrade / Plans view triggered from header/profile while access is still active
+  if (upgradeViewOpen) {
+    return (
+      <SubscriptionUpgradeView
+        userProfile={userProfile}
+        paymentRequests={paymentRequests}
+        isExpiredGate={false}
+        onBackToApp={() => setUpgradeViewOpen(false)}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const subscriptionBadgeLabel = getSubscriptionBadgeLabel(userProfile);
+
+  const navItems: { id: AppView; label: string }[] = [
+    { id: 'curriculum', label: 'Curriculum' },
+    { id: 'atlas3d', label: '3D Atlas' },
+    { id: 'library', label: 'Image Library' },
+    { id: 'osce', label: 'OSCE & Viva' },
+    { id: 'saved', label: 'Saved Views' },
+    { id: 'study', label: 'Study Timer' },
+    { id: 'subjects19', label: '19 Subjects & PYQs' },
+    ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin Dashboard' }] : []),
+  ];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-40 h-16 bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between gap-3 lg:gap-5">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <button
+          onClick={() => setActiveView('curriculum')}
+          className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-teal-700 rounded"
+        >
+          MedPlus Sachu
+        </button>
+
+        {/* Zone 2: Single-Line Text Navigation Links */}
+        <nav className="hidden md:flex items-center gap-3 lg:gap-4 text-xs lg:text-[13px] font-medium overflow-x-auto min-w-0">
+          {navItems.map((item) => {
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveView(item.id)}
+                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                  isActive
+                    ? 'text-slate-900 border-teal-700 font-semibold'
+                    : 'text-slate-600 border-transparent hover:text-slate-900 hover:border-slate-300'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Subscription Status + Profile + Sign Out + Launch Quiz + Mobile Menu */}
+        <div className="flex items-center gap-2 shrink-0">
+          <StudentProfileMenu
+            authLoading={authLoading}
+            userProfile={userProfile}
+            authError={authError}
+            onSignIn={handleGoogleSignIn}
+            onSignOut={handleSignOut}
+            onUpdateMbbsYear={handleUpdateMbbsYear}
+            onOpenStudyTimer={() => {
+              setActiveView('study');
+              setMobileMenuOpen(false);
+            }}
+            onOpenUpgradePlans={() => {
+              setUpgradeViewOpen(true);
+              setMobileMenuOpen(false);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            title="Sign Out"
+            aria-label="Sign Out"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden 2xl:inline">Sign Out</span>
+          </button>
+          <button
+            onClick={() => setQuizModalOpen(true)}
+            className="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            Launch Quiz
+          </button>
+          <button
+            onClick={() => setMobileMenuOpen((o) => !o)}
+            className="md:hidden p-2 text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg"
+            aria-label="Toggle navigation menu"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="md:hidden bg-white border-b border-slate-200 px-4 py-3 space-y-1.5 z-30">
+          <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-semibold text-slate-800 tabular-nums">
+              {subscriptionBadgeLabel}
+            </span>
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setUpgradeViewOpen(true);
+                }}
+                className="text-xs font-semibold text-teal-700"
+              >
+                Upgrade / Plans
+              </button>
+            )}
+          </div>
+
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => {
+                setActiveView(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium ${
+                activeView === item.id
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setUpgradeViewOpen(true);
+              }}
+              className="sm:hidden w-full inline-flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100"
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>Upgrade / Plans</span>
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setQuizModalOpen(true);
+            }}
+            className="sm:hidden w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200"
+          >
+            Launch Quiz
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="w-full inline-flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-rose-700 hover:bg-rose-50"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      )}
+
+      {/* Main Content Workspace */}
+      <main className="flex-1">
+        {activeView === 'curriculum' && (
+          <CurriculumExplorer
+            selectedTopicId={selectedTopicId}
+            progressMap={progressMap}
+            onUpdateProgress={handleUpdateProgress}
+            onLaunch3DTarget={handleLaunch3DTarget}
+            onOpenImage={handleOpenImage}
+          />
+        )}
+
+        {activeView === 'atlas3d' && (
+          <ErrorBoundary
+            fallbackTitle="3D Atlas viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <Atlas3DViewer
+              initialTarget={active3DTarget}
+              pendingSavedView={pendingSavedView}
+              onConsumeSavedView={() => setPendingSavedView(null)}
+              performanceProfile={performanceProfile}
+              onChangePerformanceProfile={handleChangePerformanceProfile}
+              onSaveView={handleSaveView}
+              onOpenTopic={handleOpenTopic}
+              onOpenImage={handleOpenImage}
+            />
+          </ErrorBoundary>
+        )}
+
+        {activeView === 'library' && (
+          <MedicalImageLibrary
+            initialImageId={activeImageId}
+            onOpen3DStructure={handleOpen3DStructure}
+            onOpenTopic={handleOpenTopic}
+            cachedAssetCount={cachedAssetCount}
+            onRefreshCacheCount={refreshCacheCount}
+          />
+        )}
+
+        {activeView === 'osce' && (
+          <OsceVivaHub
+            onOpen3DStructure={handleOpen3DStructure}
+            onOpenImage={handleOpenImage}
+          />
+        )}
+
+        {activeView === 'saved' && (
+          <SavedViewsManager
+            savedViews={savedViews}
+            onLoadView={handleLoadSavedView}
+            onDeleteView={handleDeleteView}
+            performanceProfile={performanceProfile}
+            onChangePerformanceProfile={handleChangePerformanceProfile}
+            cachedAssetCount={cachedAssetCount}
+            onRefreshCacheCount={refreshCacheCount}
+            quizStats={quizStats}
+            onOpenAtlas={() => setActiveView('atlas3d')}
+          />
+        )}
+
+        {activeView === 'study' && (
+          <StudyTimerView
+            userProfile={userProfile}
+            authLoading={authLoading}
+            authError={authError}
+            sessions={studySessions}
+            sessionsLoading={sessionsLoading}
+            sessionsError={sessionsError}
+            onSignIn={handleGoogleSignIn}
+            onUpdateMbbsYear={handleUpdateMbbsYear}
+          />
+        )}
+
+        {activeView === 'subjects19' && (
+          <section
+            aria-label="19 Subjects & PYQs"
+            className="relative w-full h-[calc(100vh-4rem)] bg-white"
+          >
+            <a
+              href="https://marvelous-babka-2f91c9.netlify.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-semibold border border-slate-700 shadow-sm transition-colors whitespace-nowrap"
+            >
+              <span>Open in New Tab</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            <iframe
+              src="https://marvelous-babka-2f91c9.netlify.app"
+              title="MedPlus Sachu 19 MBBS Subjects & PYQ Bank"
+              className="w-full h-full border-0 block bg-white"
+              allow="fullscreen"
+            />
+          </section>
+        )}
+
+        {activeView === 'admin' && isAdmin && (
+          <AdminDashboardView userProfile={userProfile} />
+        )}
+      </main>
+
+      {quizModalOpen && (
+        <GlobalQuizModal
+          onClose={() => setQuizModalOpen(false)}
+          onOpenTopic={handleOpenTopic}
+        />
+      )}
+
+      {!medicalAiOpen && (
+        <FloatingMedicalAiButton onOpen={() => setMedicalAiOpen(true)} />
+      )}
+
+      {medicalAiOpen && (
+        <MedicalAiView onClose={() => setMedicalAiOpen(false)} />
+      )}
+    </div>
+  );
+}

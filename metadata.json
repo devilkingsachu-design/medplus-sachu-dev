@@ -1,0 +1,8 @@
+{
+  "name": "MedAtlas MBBS",
+  "description": "Full Indian MBBS CBME curriculum platform with an interactive 3D WebGL anatomical atlas, high-resolution medical image library, radiology correlation, OSCE stations, and integrated assessment.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
