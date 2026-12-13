@@ -1,4 +1,4 @@
-const CACHE_NAME = 'medplus-ai-v1';
+const CACHE_NAME = 'medplus-ai-v2';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',

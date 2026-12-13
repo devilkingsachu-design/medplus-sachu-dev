@@ -1,12 +1,12 @@
 {
   "id": "/",
-  "name": "MedPlus AI",
+  "name": "MedPlus Sachu",
   "short_name": "MedPlus AI",
   "description": "MBBS curriculum platform with an interactive 3D anatomical atlas, medical image library, OSCE stations, and study tracker.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0f172a",
+  "background_color": "#000000",
   "theme_color": "#0f172a",
   "orientation": "portrait-primary",
   "icons": [
