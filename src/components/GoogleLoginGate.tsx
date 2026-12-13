@@ -9,6 +9,7 @@ import {
   Loader2,
   Timer,
 } from 'lucide-react';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface GoogleLoginGateProps {
   loading: boolean;
@@ -226,11 +227,15 @@ export function GoogleLoginGate({
             )}
           </button>
 
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Popups blocked on mobile browsers automatically switch to Google redirect sign-in.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Popups blocked on mobile browsers automatically switch to Google redirect sign-in.
+            </p>
+            <PWAInstallButton compact />
+          </div>
         </div>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }

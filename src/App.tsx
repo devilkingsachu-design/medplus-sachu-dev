@@ -11,6 +11,7 @@ import { GoogleLoginGate } from './components/GoogleLoginGate';
 import { MedicalAiView } from './components/MedicalAiView';
 import { MedicalImageLibrary } from './components/MedicalImageLibrary';
 import { OsceVivaHub } from './components/OsceVivaHub';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SavedViewsManager } from './components/SavedViewsManager';
 import { StudentProfileMenu } from './components/StudentProfileMenu';
 import { StudyTimerView } from './components/StudyTimerView';
@@ -495,6 +496,7 @@ export default function App() {
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden 2xl:inline">Sign Out</span>
           </button>
+          <PWAInstallButton compact className="hidden sm:inline-flex" />
           <button
             onClick={() => setQuizModalOpen(true)}
             className="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
@@ -570,6 +572,9 @@ export default function App() {
           >
             Launch Quiz
           </button>
+          <div className="sm:hidden pt-1">
+            <PWAInstallButton className="w-full justify-center py-2.5" />
+          </div>
           <button
             type="button"
             onClick={() => void handleSignOut()}
@@ -697,6 +702,8 @@ export default function App() {
       {medicalAiOpen && (
         <MedicalAiView onClose={() => setMedicalAiOpen(false)} />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
