@@ -291,7 +291,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Fast / High-Quota</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-2.5-flash directly in browser for fast, crisp MBBS explanations.
+                  Uses gemini-3.5-flash-lite directly in browser for fast, crisp MBBS explanations.
                 </div>
               </button>
 
@@ -309,7 +309,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Deep Reasoning</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-2.5-flash with gemini-4-hydrogen fallback for differential and multi-system analysis.
+                  Uses gemini-3.5-flash-lite with gemini-4-hydrogen fallback for differential and multi-system analysis.
                 </div>
               </button>
             </div>
@@ -447,7 +447,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
 
                 <div className="pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-slate-400">
-                    <span>{msg.modelUsed || 'gemini-2.5-flash'}</span>
+                    <span>{msg.modelUsed || 'gemini-3.5-flash-lite'}</span>
                     {msg.fallbackUsed && (
                       <>
                         <span className="mx-1.5">·</span>

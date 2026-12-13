@@ -3,7 +3,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 declare const process: { env: { GEMINI_API_KEY?: string } };
 
 export const MEDICAL_AI_WELCOME =
-  'Welcome to MedPlus Sachu Medical AI, developed by Admin. Powered by Google Gemini 2.5 Flash, I provide clear, evidence-based explanations across all MBBS subjects. Please note that open internet browsing is disabled—ask me anything related to medical science and clinical concepts.';
+  'Welcome to MedPlus Sachu Medical AI, developed by Admin. Powered by Google Gemini, I provide clear, evidence-based explanations across all MBBS subjects. Please note that open internet browsing is disabled—ask me anything related to medical science and clinical concepts.';
 
 export const MEDICAL_AI_REFUSAL =
   'Access restricted: I am configured exclusively for medical education and clinical science. Please ask a question related to MBBS subjects or healthcare.';
@@ -581,7 +581,7 @@ export async function queryMedicalAiDirect(params: {
     },
   ];
 
-  const primaryModel = 'gemini-2.5-flash';
+  const primaryModel = 'gemini-3.5-flash-lite';
   const modelCascade =
     params.modelMode === 'deep'
       ? [primaryModel, 'gemini-4-hydrogen']

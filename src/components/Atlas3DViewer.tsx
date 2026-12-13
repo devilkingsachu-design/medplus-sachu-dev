@@ -305,7 +305,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
           const nextItem = {
             latinName: data.latinName || richInfo.latinName,
             fields: data.fields,
-            modelUsed: data.modelUsed || 'gemini-3.8-flash',
+            modelUsed: data.modelUsed || 'gemini-3.5-flash-lite',
           };
           setEnrichedMap((prev) => {
             const keys = Object.keys(prev);

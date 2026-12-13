@@ -240,8 +240,8 @@ async function createServer() {
 
       const modelCascade =
         modelMode === 'deep'
-          ? ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']
-          : ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+          ? ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']
+          : ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
 
       let responseText = '';
       let modelUsed = modelCascade[0];
@@ -488,7 +488,7 @@ Return JSON with:
 ${requiredFieldList.map((l, idx) => `${idx + 1}. "${l}"`).join('\n')}
 Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, including root values or named parent vessels/landmarks).`;
 
-      const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+      const models = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
       let responseText = '';
       let modelUsed = models[0];
 
@@ -662,7 +662,7 @@ ${existingKeyPoints.length > 0 ? `- Reference Syllabus Key Points to cover thoro
 
 Format the answer so an MBBS student can memorize and reproduce it cleanly in university theory exams and viva.`;
 
-      const models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+      const models = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
       let responseText = '';
       let modelUsed = models[0];
 
