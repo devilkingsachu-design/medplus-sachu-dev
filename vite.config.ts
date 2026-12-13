@@ -3,9 +3,16 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const env = loadEnv(process.env.NODE_ENV || 'production', rootDir, '');
+const geminiApiKey =
+  process.env.VITE_GEMINI_API_KEY ||
+  env.VITE_GEMINI_API_KEY ||
+  process.env.GEMINI_API_KEY ||
+  env.GEMINI_API_KEY ||
+  '';
 
 export default defineConfig({
   plugins: [
@@ -24,6 +31,10 @@ export default defineConfig({
       },
     },
   ],
+  define: {
+    'import.meta.env.VITE_GEMINI_API_KEY': JSON.stringify(geminiApiKey),
+    'process.env.GEMINI_API_KEY': JSON.stringify(geminiApiKey),
+  },
   resolve: {
     alias: {
       '@': rootDir,
