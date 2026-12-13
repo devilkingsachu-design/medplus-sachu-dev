@@ -10,9 +10,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { auth } from '../firebase';
 import {
-  MEDICAL_AI_REFUSAL,
+  buildMedicalRefusal,
+  buildMedicalWelcome,
   MedicalAiModelMode,
   MedicalChatMessage,
   queryMedicalAiDirect,
@@ -32,14 +32,8 @@ const STARTER_TOPICS = [
   'Nephron Countercurrent Mechanism',
 ];
 
-function buildPersonalizedWelcome(): string {
-  const rawDisplayName = auth.currentUser?.displayName?.trim() || '';
-  const username = rawDisplayName ? rawDisplayName.split(/\s+/)[0] : 'Doctor';
-  return `Hi ${username}, I'm your personal AI assistant Powered by Google Gemini, I use high intelligence to provide clear, evidence-based explanations across all MBBS subjects. Please note that open internet browsing is disabled by administrator—ask me anything related to medical science and clinical concepts.`;
-}
-
 export function MedicalAiView({ onClose }: MedicalAiViewProps) {
-  const [welcomeText] = useState<string>(() => buildPersonalizedWelcome());
+  const [welcomeText] = useState<string>(() => buildMedicalWelcome());
   const [messages, setMessages] = useState<MedicalChatMessage[]>(() => [
     {
       id: 'welcome-msg',
@@ -152,7 +146,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
       });
 
       if (!data.isMedical) {
-        const refusalText = data.refusalMessage || MEDICAL_AI_REFUSAL;
+        const refusalText = data.refusalMessage || buildMedicalRefusal();
         const refusalMsg: MedicalChatMessage = {
           id: `ai-${Date.now()}`,
           role: 'assistant',
