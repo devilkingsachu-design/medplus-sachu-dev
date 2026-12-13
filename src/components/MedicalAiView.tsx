@@ -55,15 +55,19 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
 
-  const triggerSpeech = useCallback((messageId: string, textToSpeak: string) => {
-    if (mutedRef.current) return;
-    speakMedicalText(textToSpeak, {
-      muted: mutedRef.current,
-      onStart: () => setSpeakingMessageId(messageId),
-      onEnd: () =>
-        setSpeakingMessageId((curr) => (curr === messageId ? null : curr)),
-    });
-  }, []);
+  const triggerSpeech = useCallback(
+    (messageId: string, textToSpeak: string, isRoast = false) => {
+      if (mutedRef.current) return;
+      speakMedicalText(textToSpeak, {
+        muted: mutedRef.current,
+        isRoast,
+        onStart: () => setSpeakingMessageId(messageId),
+        onEnd: () =>
+          setSpeakingMessageId((curr) => (curr === messageId ? null : curr)),
+      });
+    },
+    []
+  );
 
   // Automatically speak the welcome message on open and stop speech on unmount
   useEffect(() => {
@@ -104,6 +108,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
     if (!text) return;
     speakMedicalText(text, {
       muted: false,
+      isRoast: Boolean(msg.isRoast || msg.isRefusal),
       onStart: () => setSpeakingMessageId(msg.id),
       onEnd: () =>
         setSpeakingMessageId((curr) => (curr === msg.id ? null : curr)),
@@ -147,7 +152,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
       });
 
       if (!data.isMedical) {
-        const refusalText = data.refusalMessage || buildMedicalRefusal();
+        const refusalText = data.refusalMessage || buildMedicalRefusal(undefined, trimmed);
         const spokenRoast = data.spokenText || refusalText;
         const refusalMsg: MedicalChatMessage = {
           id: `ai-${Date.now()}`,
@@ -155,11 +160,12 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
           text: refusalText,
           spokenText: spokenRoast,
           isRefusal: true,
+          isRoast: data.isRoast ?? true,
           modelUsed: data.modelUsed,
           fallbackUsed: Boolean(data.fallbackUsed),
         };
         setMessages((prev) => [...prev, refusalMsg]);
-        triggerSpeech(refusalMsg.id, spokenRoast);
+        triggerSpeech(refusalMsg.id, spokenRoast, true);
         return;
       }
 
