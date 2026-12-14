@@ -23,6 +23,10 @@ export interface LoadedMeshPrimitive {
   overrideMaterial: THREE.MeshStandardMaterial | null;
   baseColor: THREE.Color;
   basePos: THREE.Vector3;
+  originalPos: THREE.Vector3;
+  originalRotation: THREE.Euler;
+  originalScale: THREE.Vector3;
+  gridTargetPos: THREE.Vector3;
 }
 
 export interface LoadedMeshRecord {
@@ -32,9 +36,38 @@ export interface LoadedMeshRecord {
   overrideMaterial: THREE.MeshStandardMaterial | null;
   baseColor: THREE.Color;
   basePos: THREE.Vector3;
+  originalPos: THREE.Vector3;
+  originalRotation: THREE.Euler;
+  originalScale: THREE.Vector3;
   explodeDir: THREE.Vector3;
+  restWorldCenter: THREE.Vector3;
+  restWorldSize: THREE.Vector3;
+  boundingVolume: number;
+  boundingDiagonal: number;
+  boundingRadius: number;
+  gridTargetPos: THREE.Vector3;
+  hasGridTarget: boolean;
   entry: AnatomicalCatalogEntry;
   extraPrimitives: LoadedMeshPrimitive[];
+}
+
+const _shiftMat4 = new THREE.Matrix4();
+const _shiftVecTmp = new THREE.Vector3();
+
+export function computeWorldShiftToLocalPos(
+  mesh: THREE.Mesh,
+  originalPos: THREE.Vector3,
+  worldShift: THREE.Vector3,
+  outLocalPos: THREE.Vector3
+): THREE.Vector3 {
+  const parent = mesh.parent;
+  if (!parent) {
+    return outLocalPos.copy(originalPos).add(worldShift);
+  }
+  parent.updateWorldMatrix(true, false);
+  _shiftVecTmp.copy(originalPos).applyMatrix4(parent.matrixWorld).add(worldShift);
+  _shiftMat4.copy(parent.matrixWorld).invert();
+  return outLocalPos.copy(_shiftVecTmp).applyMatrix4(_shiftMat4);
 }
 
 const MALE_ONLY_MESH_RE =
@@ -376,6 +409,18 @@ export class AnatomyPackManager {
       mm: 85,
     };
 
+    bunMesh.updateMatrixWorld(true);
+    const bunBox = new THREE.Box3().setFromObject(bunMesh);
+    const bunCenter = new THREE.Vector3();
+    const bunSize = new THREE.Vector3(0.08, 0.08, 0.08);
+    if (!bunBox.isEmpty()) {
+      bunBox.getCenter(bunCenter);
+      bunBox.getSize(bunSize);
+    } else {
+      bunCenter.set(0, 1.505, -0.106);
+    }
+    const bunDiag = Math.max(0.02, bunSize.length());
+
     const rec: LoadedMeshRecord = {
       id: contourId,
       mesh: bunMesh,
@@ -383,7 +428,17 @@ export class AnatomyPackManager {
       overrideMaterial: null,
       baseColor: baseColor.clone(),
       basePos: bunMesh.position.clone(),
+      originalPos: bunMesh.position.clone(),
+      originalRotation: bunMesh.rotation.clone(),
+      originalScale: bunMesh.scale.clone(),
       explodeDir: new THREE.Vector3(0, 0.08, -0.4),
+      restWorldCenter: bunCenter,
+      restWorldSize: bunSize,
+      boundingVolume: Math.max(1e-7, bunSize.x * bunSize.y * bunSize.z),
+      boundingDiagonal: bunDiag,
+      boundingRadius: Math.max(0.015, bunDiag * 0.5),
+      gridTargetPos: bunMesh.position.clone(),
+      hasGridTarget: false,
       entry: catEntry,
       extraPrimitives: [],
     };
@@ -452,6 +507,18 @@ export class AnatomyPackManager {
       mm: 88,
     };
 
+    patchMesh.updateMatrixWorld(true);
+    const patchBox = new THREE.Box3().setFromObject(patchMesh);
+    const patchCenter = new THREE.Vector3();
+    const patchSize = new THREE.Vector3(0.08, 0.08, 0.05);
+    if (!patchBox.isEmpty()) {
+      patchBox.getCenter(patchCenter);
+      patchBox.getSize(patchSize);
+    } else {
+      patchCenter.set(0, 0.77, 0.03);
+    }
+    const patchDiag = Math.max(0.02, patchSize.length());
+
     const rec: LoadedMeshRecord = {
       id: patchId,
       mesh: patchMesh,
@@ -459,7 +526,17 @@ export class AnatomyPackManager {
       overrideMaterial: null,
       baseColor: baseColor.clone(),
       basePos: patchMesh.position.clone(),
+      originalPos: patchMesh.position.clone(),
+      originalRotation: patchMesh.rotation.clone(),
+      originalScale: patchMesh.scale.clone(),
       explodeDir: new THREE.Vector3(0, -0.04, 0.4),
+      restWorldCenter: patchCenter,
+      restWorldSize: patchSize,
+      boundingVolume: Math.max(1e-7, patchSize.x * patchSize.y * patchSize.z),
+      boundingDiagonal: patchDiag,
+      boundingRadius: Math.max(0.015, patchDiag * 0.5),
+      gridTargetPos: patchMesh.position.clone(),
+      hasGridTarget: false,
       entry: catEntry,
       extraPrimitives: [],
     };
@@ -764,7 +841,30 @@ export class AnatomyPackManager {
           overrideMaterial: null,
           baseColor: baseColor.clone(),
           basePos: child.position.clone(),
+          originalPos: child.position.clone(),
+          originalRotation: child.rotation.clone(),
+          originalScale: child.scale.clone(),
+          gridTargetPos: child.position.clone(),
         });
+        child.updateMatrixWorld(true);
+        worldBox.setFromObject(child);
+        if (!worldBox.isEmpty()) {
+          const prevBox = new THREE.Box3().setFromCenterAndSize(
+            existingRec.restWorldCenter,
+            existingRec.restWorldSize
+          );
+          prevBox.union(worldBox);
+          prevBox.getCenter(existingRec.restWorldCenter);
+          prevBox.getSize(existingRec.restWorldSize);
+          existingRec.boundingVolume = Math.max(
+            1e-7,
+            existingRec.restWorldSize.x *
+              existingRec.restWorldSize.y *
+              existingRec.restWorldSize.z
+          );
+          existingRec.boundingDiagonal = Math.max(0.015, existingRec.restWorldSize.length());
+          existingRec.boundingRadius = Math.max(0.012, existingRec.boundingDiagonal * 0.5);
+        }
         this.clickableMeshes.push(child);
         mountedCount += 1;
         continue;
@@ -772,11 +872,14 @@ export class AnatomyPackManager {
 
       child.updateMatrixWorld(true);
       worldBox.setFromObject(child);
+      const meshSize = new THREE.Vector3(0.03, 0.03, 0.03);
       if (!worldBox.isEmpty()) {
         worldBox.getCenter(meshCenter);
+        worldBox.getSize(meshSize);
       } else {
         meshCenter.copy(child.position);
       }
+      const meshDiag = Math.max(0.015, meshSize.length());
 
       const axisAtY = new THREE.Vector3(
         0,
@@ -821,7 +924,17 @@ export class AnatomyPackManager {
         overrideMaterial: null,
         baseColor: baseColor.clone(),
         basePos: child.position.clone(),
+        originalPos: child.position.clone(),
+        originalRotation: child.rotation.clone(),
+        originalScale: child.scale.clone(),
         explodeDir: explodeVec,
+        restWorldCenter: meshCenter.clone(),
+        restWorldSize: meshSize.clone(),
+        boundingVolume: Math.max(1e-7, meshSize.x * meshSize.y * meshSize.z),
+        boundingDiagonal: meshDiag,
+        boundingRadius: Math.max(0.012, meshDiag * 0.5),
+        gridTargetPos: child.position.clone(),
+        hasGridTarget: false,
         entry: catEntry,
         extraPrimitives: [],
       };
@@ -1035,6 +1148,7 @@ export class AnatomyPackManager {
           mm: Math.round(meshSize.length() * 10000) / 10,
         };
 
+        const customDiag = Math.max(0.015, meshSize.length());
         const rec: LoadedMeshRecord = {
           id,
           mesh: child,
@@ -1042,7 +1156,17 @@ export class AnatomyPackManager {
           overrideMaterial: null,
           baseColor: baseColor.clone(),
           basePos: child.position.clone(),
+          originalPos: child.position.clone(),
+          originalRotation: child.rotation.clone(),
+          originalScale: child.scale.clone(),
           explodeDir: new THREE.Vector3(0, 0.08, 0.25),
+          restWorldCenter: center.clone(),
+          restWorldSize: meshSize.clone(),
+          boundingVolume: Math.max(1e-7, meshSize.x * meshSize.y * meshSize.z),
+          boundingDiagonal: customDiag,
+          boundingRadius: Math.max(0.012, customDiag * 0.5),
+          gridTargetPos: child.position.clone(),
+          hasGridTarget: false,
           entry,
           extraPrimitives: [],
         };

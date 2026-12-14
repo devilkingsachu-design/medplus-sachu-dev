@@ -41,7 +41,11 @@ import {
   SYSTEM_LAYER_GROUPS,
   SystemBarGroupId,
 } from '../data/anatomyCatalogService';
-import { AnatomyPackManager } from '../three/anatomyLoader';
+import {
+  AnatomyPackManager,
+  computeWorldShiftToLocalPos,
+  LoadedMeshRecord,
+} from '../three/anatomyLoader';
 import {
   GeminiSchemaType,
   generateGeminiJson,
@@ -128,6 +132,12 @@ const _boxTmp = new THREE.Box3();
 const _centerTmp = new THREE.Vector3();
 const _targetCamPos = new THREE.Vector3();
 const _targetCtrlPos = new THREE.Vector3();
+const _radialPosTmp = new THREE.Vector3();
+const _targetPosTmp = new THREE.Vector3();
+const _gridPreCamPos = new THREE.Vector3(0.35, 1.15, 2.25);
+const _gridPreCtrlPos = new THREE.Vector3(0, 0.94, 0);
+const _gridWorldShiftTmp = new THREE.Vector3();
+const _gridDesiredCenterTmp = new THREE.Vector3();
 
 export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   initialTarget,
@@ -223,6 +233,9 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     requestRender: () => void;
     cameraAnimating: boolean;
     explodeCurrent: number;
+    gridBounds: { center: THREE.Vector3; fitDist: number; count: number } | null;
+    wasGridAutoFramed: boolean;
+    hasSavedPreGridCam: boolean;
   } | null>(null);
 
   const stateRef = useRef({
@@ -517,7 +530,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     if (offset.lengthSq() < 1e-8) {
       offset.set(0, 0.15, 1);
     }
-    const len = THREE.MathUtils.clamp(offset.length() * factor, 0.12, 4.2);
+    const maxDist = Math.max(4.2, eng.controls.maxDistance || 4.2);
+    const len = THREE.MathUtils.clamp(offset.length() * factor, 0.12, maxDist);
     offset.setLength(len);
     const nextPos = eng.controls.target.clone().add(offset);
     focusCameraOn(
@@ -836,7 +850,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
     }
 
-    const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.04, 25);
+    const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.04, 60);
     camera.position.set(0.35, 1.15, 2.25);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -1076,21 +1090,108 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             }
           }
 
-          if (Math.abs(eng.explodeCurrent - st.explodeAmount) > 0.002) {
+          const prevExplode = eng.explodeCurrent;
+          if (Math.abs(eng.explodeCurrent - st.explodeAmount) > 0.0015) {
             eng.explodeCurrent = THREE.MathUtils.damp(eng.explodeCurrent, st.explodeAmount, 9, delta);
             needsAnotherFrame = true;
           } else {
             eng.explodeCurrent = st.explodeAmount;
           }
 
+          const radialT = eng.explodeCurrent;
+          const gridBlend =
+            radialT > 0.85 ? THREE.MathUtils.smoothstep(radialT, 0.85, 1.0) : 0;
+          const posDampLambda = eng.isSoftwareGl ? 32 : 12;
+
           eng.packManager?.recordsById.forEach((rec) => {
-            if (!rec.mesh.visible && eng.explodeCurrent === 0) return;
-            const dx = rec.explodeDir.x * eng.explodeCurrent;
-            const dy = rec.explodeDir.y * eng.explodeCurrent;
-            const dz = rec.explodeDir.z * eng.explodeCurrent;
-            rec.mesh.position.set(rec.basePos.x + dx, rec.basePos.y + dy, rec.basePos.z + dz);
+            if (
+              !rec.mesh.visible &&
+              radialT === 0 &&
+              prevExplode === 0 &&
+              rec.mesh.position.distanceToSquared(rec.originalPos) < 1e-8
+            ) {
+              return;
+            }
+
+            _radialPosTmp.set(
+              rec.originalPos.x + rec.explodeDir.x * radialT,
+              rec.originalPos.y + rec.explodeDir.y * radialT,
+              rec.originalPos.z + rec.explodeDir.z * radialT
+            );
+
+            if (gridBlend > 0 && rec.hasGridTarget) {
+              _targetPosTmp.copy(_radialPosTmp).lerp(rec.gridTargetPos, gridBlend);
+            } else {
+              _targetPosTmp.copy(_radialPosTmp);
+            }
+
+            if (rec.mesh.position.distanceToSquared(_targetPosTmp) > 1e-7) {
+              rec.mesh.position.x = THREE.MathUtils.damp(
+                rec.mesh.position.x,
+                _targetPosTmp.x,
+                posDampLambda,
+                delta
+              );
+              rec.mesh.position.y = THREE.MathUtils.damp(
+                rec.mesh.position.y,
+                _targetPosTmp.y,
+                posDampLambda,
+                delta
+              );
+              rec.mesh.position.z = THREE.MathUtils.damp(
+                rec.mesh.position.z,
+                _targetPosTmp.z,
+                posDampLambda,
+                delta
+              );
+              if (rec.mesh.position.distanceToSquared(_targetPosTmp) > 2e-7) {
+                needsAnotherFrame = true;
+              } else {
+                rec.mesh.position.copy(_targetPosTmp);
+              }
+            } else {
+              rec.mesh.position.copy(_targetPosTmp);
+            }
+
             for (const sub of rec.extraPrimitives) {
-              sub.mesh.position.set(sub.basePos.x + dx, sub.basePos.y + dy, sub.basePos.z + dz);
+              _radialPosTmp.set(
+                sub.originalPos.x + rec.explodeDir.x * radialT,
+                sub.originalPos.y + rec.explodeDir.y * radialT,
+                sub.originalPos.z + rec.explodeDir.z * radialT
+              );
+              if (gridBlend > 0 && rec.hasGridTarget) {
+                _targetPosTmp.copy(_radialPosTmp).lerp(sub.gridTargetPos, gridBlend);
+              } else {
+                _targetPosTmp.copy(_radialPosTmp);
+              }
+
+              if (sub.mesh.position.distanceToSquared(_targetPosTmp) > 1e-7) {
+                sub.mesh.position.x = THREE.MathUtils.damp(
+                  sub.mesh.position.x,
+                  _targetPosTmp.x,
+                  posDampLambda,
+                  delta
+                );
+                sub.mesh.position.y = THREE.MathUtils.damp(
+                  sub.mesh.position.y,
+                  _targetPosTmp.y,
+                  posDampLambda,
+                  delta
+                );
+                sub.mesh.position.z = THREE.MathUtils.damp(
+                  sub.mesh.position.z,
+                  _targetPosTmp.z,
+                  posDampLambda,
+                  delta
+                );
+                if (sub.mesh.position.distanceToSquared(_targetPosTmp) > 2e-7) {
+                  needsAnotherFrame = true;
+                } else {
+                  sub.mesh.position.copy(_targetPosTmp);
+                }
+              } else {
+                sub.mesh.position.copy(_targetPosTmp);
+              }
             }
           });
         }
@@ -1165,6 +1266,9 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       requestRender,
       cameraAnimating: false,
       explodeCurrent: 0,
+      gridBounds: null,
+      wasGridAutoFramed: false,
+      hasSavedPreGridCam: false,
     };
 
     controls.addEventListener('start', () => {
@@ -1521,6 +1625,105 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
     });
 
+    // Precompute ascending-size showcase grid coordinates for visible parts (never in slider onChange)
+    const visibleRecords: LoadedMeshRecord[] = [];
+    pm.recordsById.forEach((rec) => {
+      if (rec.mesh.visible) {
+        visibleRecords.push(rec);
+      } else {
+        rec.hasGridTarget = false;
+      }
+    });
+
+    if (visibleRecords.length > 0) {
+      visibleRecords.sort((a, b) => {
+        const diagDiff = a.boundingDiagonal - b.boundingDiagonal;
+        if (Math.abs(diagDiff) > 1e-5) return diagDiff;
+        return a.boundingVolume - b.boundingVolume;
+      });
+
+      const cols = Math.max(1, Math.ceil(Math.sqrt(visibleRecords.length)));
+      const rows = Math.ceil(visibleRecords.length / cols);
+      const colWidths = new Float32Array(cols);
+      const rowHeights = new Float32Array(rows);
+      let maxHalfDepth = 0.08;
+
+      for (let i = 0; i < visibleRecords.length; i++) {
+        const rec = visibleRecords[i];
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        const pad = Math.max(0.032, rec.boundingRadius * 0.36);
+        const cellW = Math.max(rec.restWorldSize.x, rec.boundingRadius * 1.35) + pad * 2;
+        const cellH = Math.max(rec.restWorldSize.y, rec.boundingRadius * 1.35) + pad * 2;
+        if (cellW > colWidths[c]) colWidths[c] = cellW;
+        if (cellH > rowHeights[r]) rowHeights[r] = cellH;
+        maxHalfDepth = Math.max(maxHalfDepth, rec.restWorldSize.z * 0.5);
+      }
+
+      let totalW = 0;
+      for (let c = 0; c < cols; c++) totalW += colWidths[c];
+      let totalH = 0;
+      for (let r = 0; r < rows; r++) totalH += rowHeights[r];
+
+      const colCenters = new Float32Array(cols);
+      let curX = -totalW * 0.5;
+      for (let c = 0; c < cols; c++) {
+        colCenters[c] = curX + colWidths[c] * 0.5;
+        curX += colWidths[c];
+      }
+
+      const gridCenterY = 1.0;
+      const rowCenters = new Float32Array(rows);
+      let curY = gridCenterY + totalH * 0.5;
+      for (let r = 0; r < rows; r++) {
+        rowCenters[r] = curY - rowHeights[r] * 0.5;
+        curY -= rowHeights[r];
+      }
+
+      for (let i = 0; i < visibleRecords.length; i++) {
+        const rec = visibleRecords[i];
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        _gridDesiredCenterTmp.set(colCenters[c], rowCenters[r], 0);
+        _gridWorldShiftTmp.copy(_gridDesiredCenterTmp).sub(rec.restWorldCenter);
+
+        computeWorldShiftToLocalPos(
+          rec.mesh,
+          rec.originalPos,
+          _gridWorldShiftTmp,
+          rec.gridTargetPos
+        );
+        for (const sub of rec.extraPrimitives) {
+          computeWorldShiftToLocalPos(
+            sub.mesh,
+            sub.originalPos,
+            _gridWorldShiftTmp,
+            sub.gridTargetPos
+          );
+        }
+        rec.hasGridTarget = true;
+      }
+
+      const vFovRad = THREE.MathUtils.degToRad(eng.camera.fov);
+      const halfFovTan = Math.max(0.1, Math.tan(vFovRad * 0.5));
+      const aspect = Math.max(eng.camera.aspect || 1, 0.4);
+      const distV = (totalH * 0.5 + 0.08) / halfFovTan;
+      const distH = (totalW * 0.5 + 0.08) / (halfFovTan * aspect);
+      const fitDist = THREE.MathUtils.clamp(
+        Math.max(distV, distH) * 1.15 + maxHalfDepth,
+        0.55,
+        28
+      );
+
+      eng.gridBounds = {
+        center: new THREE.Vector3(0, gridCenterY, 0),
+        fitDist,
+        count: visibleRecords.length,
+      };
+    } else {
+      eng.gridBounds = null;
+    }
+
     eng.requestRender();
   }, [
     renderBump,
@@ -1536,6 +1739,35 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     currentQuizTarget,
     quizFeedback,
   ]);
+
+  // Trigger smooth damped animation & auto-frame camera when entering/exiting 100% Explode grid
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+
+    if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
+      if (!eng.wasGridAutoFramed) {
+        _gridPreCamPos.copy(eng.camera.position);
+        _gridPreCtrlPos.copy(eng.controls.target);
+        eng.hasSavedPreGridCam = true;
+        eng.wasGridAutoFramed = true;
+      }
+      eng.controls.maxDistance = Math.max(4.5, eng.gridBounds.fitDist * 1.75);
+      const c = eng.gridBounds.center;
+      focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
+    } else if (explodeAmount < 0.85 && eng.wasGridAutoFramed) {
+      eng.controls.maxDistance = 4.2;
+      eng.wasGridAutoFramed = false;
+      if (eng.hasSavedPreGridCam) {
+        focusCameraOn(
+          [_gridPreCamPos.x, _gridPreCamPos.y, _gridPreCamPos.z],
+          [_gridPreCtrlPos.x, _gridPreCtrlPos.y, _gridPreCtrlPos.z]
+        );
+      }
+    }
+
+    eng.requestRender();
+  }, [explodeAmount, renderBump, focusCameraOn]);
 
   // Apply Curriculum Deep-Link Target when navigated from Curriculum / Library / OSCE
   useEffect(() => {
@@ -1802,6 +2034,12 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     setClipPlane('none');
     setClipOffset(0);
     setDissectOnClick(false);
+    const eng = engineRef.current;
+    if (eng) {
+      eng.wasGridAutoFramed = false;
+      eng.hasSavedPreGridCam = false;
+      eng.controls.maxDistance = 4.2;
+    }
     focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
   };
 
@@ -2402,7 +2640,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
                 type="range"
                 min={0}
                 max={1}
-                step={0.02}
+                step={0.01}
                 value={explodeAmount}
                 onChange={(e) => setExplodeAmount(parseFloat(e.target.value))}
                 className="w-full accent-sky-500 h-1.5"
