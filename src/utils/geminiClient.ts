@@ -10,9 +10,8 @@ declare const process: {
 export { Type as GeminiSchemaType };
 
 export const GEMINI_MODEL_CASCADE = [
-  'gemini-3-flash-preview',
+  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-pro',
 ] as const;
 
 export type GeminiModelName = (typeof GEMINI_MODEL_CASCADE)[number];

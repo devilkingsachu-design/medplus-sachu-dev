@@ -776,10 +776,7 @@ export async function queryMedicalAiDirect(params: {
   const systemInstruction = buildMedicalSystemInstruction(username);
   const responseSchema = buildMedicalResponseSchema(username);
 
-  const models =
-    params.modelMode === 'deep'
-      ? ['gemini-2.5-pro', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite']
-      : [...GEMINI_MODEL_CASCADE];
+  const models = [...GEMINI_MODEL_CASCADE];
 
   const { data: parsed, modelUsed, fallbackUsed } = await generateGeminiJson<{
     isMedical?: boolean;
