@@ -153,8 +153,9 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
 }) => {
   const isMobileDevice = useMemo(() => detectMobileDevice(), []);
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const bottomDockRef = useRef<HTMLDivElement | null>(null);
+  const topBarRef = useRef<HTMLDivElement | null>(null);
   const dialRef = useRef<HTMLDivElement | null>(null);
+  const dialTouchDotRef = useRef<HTMLSpanElement | null>(null);
   const dialGestureRef = useRef<{
     pointerId: number | null;
     cx: number;
@@ -170,7 +171,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     pointerId: null,
     cx: 0,
     cy: 0,
-    radius: 57.5,
+    radius: 72.5,
     startX: 0,
     startY: 0,
     lastAngle: 0,
@@ -224,9 +225,11 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
 
   // UI Drawers & Banners
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
-  const [bottomDockHeight, setBottomDockHeight] = useState<number>(148);
+  const [topBarHeight, setTopBarHeight] = useState<number>(38);
   const [dialActive, setDialActive] = useState<boolean>(false);
   const [dialResetFlash, setDialResetFlash] = useState<boolean>(false);
+  const [dialRotateDir, setDialRotateDir] = useState<'cw' | 'ccw' | null>(null);
+  const [dialZoomDir, setDialZoomDir] = useState<'in' | 'out' | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<AtlasDrawerTab>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'none' : 'inspector'
   );
@@ -2142,26 +2145,45 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   };
 
   useEffect(() => {
-    const dockEl = bottomDockRef.current;
-    if (!dockEl) return;
-    const syncDockHeight = () => {
-      const h = Math.round(dockEl.getBoundingClientRect().height);
-      if (h > 0) setBottomDockHeight(h);
+    const barEl = topBarRef.current;
+    if (!barEl) return;
+    const syncTopBarHeight = () => {
+      const h = Math.round(barEl.getBoundingClientRect().height);
+      if (h > 0) setTopBarHeight(h);
     };
-    syncDockHeight();
+    syncTopBarHeight();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(syncDockHeight);
-    observer.observe(dockEl);
+    const observer = new ResizeObserver(syncTopBarHeight);
+    observer.observe(barEl);
     return () => observer.disconnect();
-  }, [dockCollapsed, clipPlane]);
+  }, [loadedPackCount, hiddenIds.size, statusNotice, performanceProfile]);
 
   const dialFlashTimerRef = useRef<number | null>(null);
+  const dialRotateTimerRef = useRef<number | null>(null);
+  const dialZoomTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
       if (dialFlashTimerRef.current !== null) {
         window.clearTimeout(dialFlashTimerRef.current);
       }
+      if (dialRotateTimerRef.current !== null) {
+        window.clearTimeout(dialRotateTimerRef.current);
+      }
+      if (dialZoomTimerRef.current !== null) {
+        window.clearTimeout(dialZoomTimerRef.current);
+      }
     };
+  }, []);
+
+  const updateDialTouchDot = useCallback((dx: number, dy: number, radius: number) => {
+    const dotEl = dialTouchDotRef.current;
+    if (!dotEl) return;
+    const maxOffset = Math.max(radius - 10, 1);
+    const dist = Math.hypot(dx, dy);
+    const scale = dist > maxOffset ? maxOffset / dist : 1;
+    const clampedX = dx * scale;
+    const clampedY = dy * scale;
+    dotEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0)`;
   }, []);
 
   const handleResetCameraOnly = useCallback(() => {
@@ -2187,92 +2209,143 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     }
   }, [explodeAmount, focusCameraOn]);
 
-  const handleDialPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const dialEl = dialRef.current;
-    if (!dialEl) return;
-    const rect = dialEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+  const handleDialPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const dialEl = dialRef.current;
+      if (!dialEl) return;
+      const rect = dialEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
 
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore if pointer capture is unsupported
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = e.clientX - cx;
+      const dy = e.clientY - cy;
+      const radius = Math.max(rect.width / 2, 1);
+
+      dialGestureRef.current = {
+        ...dialGestureRef.current,
+        pointerId: e.pointerId,
+        cx,
+        cy,
+        radius,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastAngle: Math.atan2(dy, dx),
+        lastDist: Math.hypot(dx, dy),
+        moved: false,
+      };
+
+      updateDialTouchDot(dx, dy, radius);
+      setDialRotateDir(null);
+      setDialZoomDir(null);
+
+      const eng = engineRef.current;
+      if (eng) {
+        eng.cameraAnimating = false;
+      }
+      setDialActive(true);
+    },
+    [updateDialTouchDot]
+  );
+
+  const handleDialPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const g = dialGestureRef.current;
+      if (g.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const eng = engineRef.current;
+      if (!eng) return;
+
+      const dx = e.clientX - g.cx;
+      const dy = e.clientY - g.cy;
+      const dist = Math.hypot(dx, dy);
+      const angle = Math.atan2(dy, dx);
+
+      updateDialTouchDot(dx, dy, g.radius);
+
+      if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 5) {
+        g.moved = true;
+      }
+
+      // 1-finger circular rotation around dial center via Math.atan2
+      if (dist >= 10 && g.lastDist >= 10) {
+        let dAngle = angle - g.lastAngle;
+        if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+        if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+        dAngle = THREE.MathUtils.clamp(dAngle, -0.6, 0.6);
+        eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
+          eng.dialImpulse.azimuth - dAngle * 1.15,
+          -1.6,
+          1.6
+        );
+
+        if (Math.abs(dAngle) > 0.008) {
+          const nextRotDir = dAngle > 0 ? 'cw' : 'ccw';
+          setDialRotateDir((cur) => (cur === nextRotDir ? cur : nextRotDir));
+          if (dialRotateTimerRef.current !== null) {
+            window.clearTimeout(dialRotateTimerRef.current);
+          }
+          dialRotateTimerRef.current = window.setTimeout(() => {
+            setDialRotateDir(null);
+            dialRotateTimerRef.current = null;
+          }, 180);
+        }
+      }
+
+      // Radial inward (zoom in) / outward (zoom out)
+      const maxR = g.radius * 1.2;
+      const clampedDist = Math.min(dist, maxR);
+      const clampedLastDist = Math.min(g.lastDist, maxR);
+      const deltaDist = clampedDist - clampedLastDist;
+      if (Math.abs(deltaDist) > 0.05) {
+        eng.dialImpulse.zoomLog = THREE.MathUtils.clamp(
+          eng.dialImpulse.zoomLog + (deltaDist / g.radius) * 1.65,
+          -0.9,
+          0.9
+        );
+
+        if (Math.abs(deltaDist) > 0.45) {
+          const nextZoomDir = deltaDist < 0 ? 'in' : 'out';
+          setDialZoomDir((cur) => (cur === nextZoomDir ? cur : nextZoomDir));
+          if (dialZoomTimerRef.current !== null) {
+            window.clearTimeout(dialZoomTimerRef.current);
+          }
+          dialZoomTimerRef.current = window.setTimeout(() => {
+            setDialZoomDir(null);
+            dialZoomTimerRef.current = null;
+          }, 180);
+        }
+      }
+
+      g.lastAngle = angle;
+      g.lastDist = dist;
+      eng.requestRender();
+    },
+    [updateDialTouchDot]
+  );
+
+  const clearDialFeedback = useCallback(() => {
+    if (dialRotateTimerRef.current !== null) {
+      window.clearTimeout(dialRotateTimerRef.current);
+      dialRotateTimerRef.current = null;
     }
-
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const dx = e.clientX - cx;
-    const dy = e.clientY - cy;
-
-    dialGestureRef.current = {
-      ...dialGestureRef.current,
-      pointerId: e.pointerId,
-      cx,
-      cy,
-      radius: Math.max(rect.width / 2, 1),
-      startX: e.clientX,
-      startY: e.clientY,
-      lastAngle: Math.atan2(dy, dx),
-      lastDist: Math.hypot(dx, dy),
-      moved: false,
-    };
-
-    const eng = engineRef.current;
-    if (eng) {
-      eng.cameraAnimating = false;
+    if (dialZoomTimerRef.current !== null) {
+      window.clearTimeout(dialZoomTimerRef.current);
+      dialZoomTimerRef.current = null;
     }
-    setDialActive(true);
-  }, []);
-
-  const handleDialPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const g = dialGestureRef.current;
-    if (g.pointerId !== e.pointerId) return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    const eng = engineRef.current;
-    if (!eng) return;
-
-    const dx = e.clientX - g.cx;
-    const dy = e.clientY - g.cy;
-    const dist = Math.hypot(dx, dy);
-    const angle = Math.atan2(dy, dx);
-
-    if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 5) {
-      g.moved = true;
-    }
-
-    // 1-finger circular rotation around dial center via Math.atan2
-    if (dist >= 10 && g.lastDist >= 10) {
-      let dAngle = angle - g.lastAngle;
-      if (dAngle > Math.PI) dAngle -= Math.PI * 2;
-      if (dAngle < -Math.PI) dAngle += Math.PI * 2;
-      dAngle = THREE.MathUtils.clamp(dAngle, -0.6, 0.6);
-      eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
-        eng.dialImpulse.azimuth - dAngle * 1.15,
-        -1.6,
-        1.6
-      );
-    }
-
-    // Radial inward (zoom in) / outward (zoom out)
-    const maxR = g.radius * 1.2;
-    const clampedDist = Math.min(dist, maxR);
-    const clampedLastDist = Math.min(g.lastDist, maxR);
-    const deltaDist = clampedDist - clampedLastDist;
-    if (Math.abs(deltaDist) > 0.05) {
-      eng.dialImpulse.zoomLog = THREE.MathUtils.clamp(
-        eng.dialImpulse.zoomLog + (deltaDist / g.radius) * 1.65,
-        -0.9,
-        0.9
-      );
-    }
-
-    g.lastAngle = angle;
-    g.lastDist = dist;
-    eng.requestRender();
+    setDialActive(false);
+    setDialRotateDir(null);
+    setDialZoomDir(null);
   }, []);
 
   const handleDialPointerUp = useCallback(
@@ -2293,7 +2366,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       const distFromCenter = Math.hypot(e.clientX - g.cx, e.clientY - g.cy);
       const centerThreshold = g.radius * 0.52;
       g.pointerId = null;
-      setDialActive(false);
+      clearDialFeedback();
 
       if (wasTap && distFromCenter <= centerThreshold) {
         const now = performance.now();
@@ -2305,16 +2378,19 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         }
       }
     },
-    [handleResetCameraOnly]
+    [clearDialFeedback, handleResetCameraOnly]
   );
 
-  const handleDialPointerCancel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const g = dialGestureRef.current;
-    if (g.pointerId === e.pointerId) {
-      g.pointerId = null;
-      setDialActive(false);
-    }
-  }, []);
+  const handleDialPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const g = dialGestureRef.current;
+      if (g.pointerId === e.pointerId) {
+        g.pointerId = null;
+        clearDialFeedback();
+      }
+    },
+    [clearDialFeedback]
+  );
 
   const handleRetryLoading = () => {
     setLoadError(null);
@@ -2531,7 +2607,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       )}
 
       {/* Top-Left Studio Bar: Male / Female Selector, Resolution, Quality Mode & Assets */}
-      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
+      <div
+        ref={topBarRef}
+        className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]"
+      >
         {/* Adult Male / Adult Female Segmented Toggle */}
         <div
           className="bg-zinc-950 border border-zinc-700 rounded-lg p-0.5 flex items-center gap-0.5"
@@ -2758,7 +2837,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onSubmitSaveView={handleSaveCurrentView}
       />
 
-      {/* Minimal Bottom-Right Circular Touch Dial (~115px) */}
+      {/* Minimal Top-Right Circular Touch Dial (~145px) with Live Touch Feedback */}
       <div
         ref={dialRef}
         role="application"
@@ -2769,34 +2848,79 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onPointerUp={handleDialPointerUp}
         onPointerCancel={handleDialPointerCancel}
         onLostPointerCapture={handleDialPointerCancel}
-        style={{ bottom: `${bottomDockHeight + 20}px` }}
-        className={`absolute z-20 w-[115px] h-[115px] rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center transition-[right,border-color,background-color] duration-150 ${
+        style={{ top: `${Math.max(58, topBarHeight + 20)}px` }}
+        className={`absolute z-20 w-[145px] h-[145px] rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center transition-[right,border-color,background-color,box-shadow] duration-200 ${
           activeDrawer !== 'none'
             ? 'right-3 sm:right-[calc(min(410px,calc(100vw-24px))+1.25rem)]'
             : 'right-3 sm:right-5'
         } ${
           dialActive
-            ? 'bg-zinc-950/65 border border-sky-400/55 shadow-[0_4px_24px_rgba(0,0,0,0.55),inset_0_0_16px_rgba(56,189,248,0.1)]'
+            ? 'bg-zinc-950/60 border border-teal-400/75 shadow-[0_0_26px_rgba(45,212,191,0.28),inset_0_0_20px_rgba(34,211,238,0.14)]'
             : 'bg-zinc-950/45 border border-white/20 shadow-[0_4px_20px_rgba(0,0,0,0.45),inset_0_0_14px_rgba(255,255,255,0.04)] hover:border-white/30'
         }`}
       >
+        {/* Minimal Center Dot (Always Present) */}
         <span
           aria-hidden="true"
           className={`pointer-events-none rounded-full transition-all duration-150 ${
             dialResetFlash
-              ? 'w-3.5 h-3.5 bg-sky-300 shadow-[0_0_12px_rgba(125,211,252,0.9)]'
+              ? 'w-3.5 h-3.5 bg-teal-300 shadow-[0_0_14px_rgba(94,234,212,0.95)]'
               : dialActive
-                ? 'w-2.5 h-2.5 bg-sky-400/90'
+                ? 'w-2.5 h-2.5 bg-teal-300/90 shadow-[0_0_8px_rgba(45,212,191,0.7)]'
                 : 'w-2 h-2 bg-white/65'
           }`}
         />
+
+        {/* Active Feedback Layer (Fades In On Touch, Fades Out Smoothly On Release) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 rounded-full transition-opacity duration-200 ${
+            dialActive ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          {/* Glowing Touch-Point Indicator Following Finger Position */}
+          <span
+            ref={dialTouchDotRef}
+            className="absolute top-1/2 left-1/2 -ml-2 -mt-2 w-4 h-4 rounded-full bg-teal-300/90 shadow-[0_0_14px_rgba(45,212,191,0.95)] ring-2 ring-cyan-200/50"
+          />
+
+          {/* Circular Rotation Arrow Indicator (↻ / ↺) */}
+          <span
+            className={`absolute top-2.5 left-1/2 -translate-x-1/2 text-sm font-semibold leading-none transition-all duration-150 ${
+              dialRotateDir
+                ? 'text-teal-300 opacity-100 scale-125 drop-shadow-[0_0_8px_rgba(45,212,191,0.85)]'
+                : 'text-teal-200/40 opacity-60 scale-100'
+            }`}
+          >
+            {dialRotateDir === 'ccw' ? '↺' : '↻'}
+          </span>
+
+          {/* + Zoom In Badge Near Center */}
+          <span
+            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[27px] px-1.5 py-0.5 rounded-full border text-[11px] font-mono font-bold leading-none transition-all duration-150 ${
+              dialZoomDir === 'in'
+                ? 'opacity-100 scale-110 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_10px_rgba(45,212,191,0.65)]'
+                : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
+            }`}
+          >
+            +
+          </span>
+
+          {/* - Zoom Out Badge Near Outer Rim */}
+          <span
+            className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full border text-[11px] font-mono font-bold leading-none transition-all duration-150 ${
+              dialZoomDir === 'out'
+                ? 'opacity-100 scale-110 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_10px_rgba(45,212,191,0.65)]'
+                : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
+            }`}
+          >
+            -
+          </span>
+        </div>
       </div>
 
       {/* Persistent System Layer Bar + Collapsible Bottom Control Dock */}
-      <div
-        ref={bottomDockRef}
-        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(1080px,96vw)] flex flex-col gap-1.5"
-      >
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(1080px,96vw)] flex flex-col gap-1.5">
         {/* Persistent System Layer Bar: Independent Show/Hide, Isolate, & Show All */}
         <div
           className="bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto shadow-2xl"
