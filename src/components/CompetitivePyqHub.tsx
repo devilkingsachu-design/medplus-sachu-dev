@@ -36,7 +36,7 @@ import {
 
 type CompetitiveExamFilter = CompetitiveBatchExamScope;
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 10;
 
 const SOURCE_BADGE_STYLES: Record<PyqExamCategory, string> = {
   University: 'bg-amber-50 text-amber-900 border-amber-200',
@@ -348,7 +348,7 @@ export function CompetitivePyqHub() {
     generateNextBatch,
   ]);
 
-  // Endless Scroll Observer: append next 20 saved Qs, or auto-generate 20 fresh Qs at the bottom
+  // Endless Scroll Observer: append next 10 saved Qs, or auto-generate 10 fresh Qs at the bottom
   useEffect(() => {
     const node = sentinelRef.current;
     if (!node) return;
@@ -831,7 +831,7 @@ export function CompetitivePyqHub() {
                 <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-teal-800">
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   <span>
-                    Generating 20 fresh clinical vignette PYQs and saving to bank...
+                    Generating 10 fresh clinical vignette PYQs and saving to bank...
                   </span>
                 </div>
               ) : batchError ? (
@@ -840,7 +840,7 @@ export function CompetitivePyqHub() {
                 </div>
               ) : visibleCount < filteredCompetitivePyqs.length ? (
                 <div className="text-xs sm:text-sm text-slate-600 font-mono tabular-nums">
-                  Scroll down to load next 20 saved PYQs (
+                  Scroll down to load next 10 saved PYQs (
                   {(filteredCompetitivePyqs.length - visibleCount).toLocaleString()} more
                   ready)
                 </div>
@@ -848,7 +848,7 @@ export function CompetitivePyqHub() {
                 <div className="text-xs sm:text-sm text-slate-600">
                   {hubSearch.trim()
                     ? 'Clear search to continue generating endless PYQs.'
-                    : 'Scroll down or tap to append 20 fresh PYQs to the endless bank.'}
+                    : 'Scroll down or tap to append 10 fresh PYQs to the endless bank.'}
                 </div>
               )}
 
@@ -870,17 +870,17 @@ export function CompetitivePyqHub() {
                   {isGeneratingBatch ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Loading 20...</span>
+                      <span>Loading 10...</span>
                     </>
                   ) : visibleCount < filteredCompetitivePyqs.length ? (
                     <>
                       <PlusCircle className="w-3.5 h-3.5" />
-                      <span>Show Next 20 PYQs</span>
+                      <span>Show Next 10 PYQs</span>
                     </>
                   ) : (
                     <>
                       <PlusCircle className="w-3.5 h-3.5" />
-                      <span>Load 20 More PYQs</span>
+                      <span>Load 10 More PYQs</span>
                     </>
                   )}
                 </button>

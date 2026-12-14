@@ -757,16 +757,20 @@ export async function queryMedicalAiDirect(params: {
     throw new Error('Please enter a medical question between 1 and 2000 characters.');
   }
 
-  const contents = [
-    ...params.history.slice(-8).map((turn) => ({
-      role: turn.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: turn.text.trim().slice(0, 800) }],
-    })),
-    {
-      role: 'user',
-      parts: [{ text: trimmedMessage }],
-    },
-  ];
+  const recentHistory = params.history
+    .slice(-6)
+    .map((turn) => ({
+      role: turn.role,
+      text: (turn.text || '').trim().slice(0, 600),
+    }))
+    .filter((turn) => turn.text.length > 0);
+
+  const promptString =
+    recentHistory.length > 0
+      ? `Previous conversation:\n${recentHistory
+          .map((turn) => `${turn.role === 'assistant' ? 'Assistant' : 'Student'}: ${turn.text}`)
+          .join('\n')}\n\nCurrent medical question: ${trimmedMessage}`
+      : trimmedMessage;
 
   const username = getMedicalAiUsername();
   const systemInstruction = buildMedicalSystemInstruction(username);
@@ -784,11 +788,10 @@ export async function queryMedicalAiDirect(params: {
     spokenText?: string;
     svgDiagram?: string;
   }>({
-    contents,
+    contents: promptString,
     systemInstruction,
     responseSchema,
     models,
-    retryPrimaryDelayMs: 900,
   });
 
   if (!parsed.isMedical) {

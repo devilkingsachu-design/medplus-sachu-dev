@@ -284,7 +284,7 @@ async function generateStructuredJson<T>(
   systemInstruction: string
 ): Promise<T> {
   const { data } = await generateGeminiJson<T>({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    contents: prompt,
     systemInstruction,
     responseSchema,
   });

@@ -32,6 +32,7 @@ const expansionInFlight: Record<string, Promise<UnifiedPyqItem[]> | undefined> =
 const expansionAttemptedSession = new Set<string>();
 
 let competitiveMemoryCache: UnifiedPyqItem[] = [];
+let competitiveFirestoreHydrated = false;
 const competitiveBatchInFlight: Record<string, Promise<UnifiedPyqItem[]> | undefined> = {};
 
 function readLocalCache(): Record<string, UnifiedPyqItem[]> {
@@ -316,11 +317,10 @@ Each item must have:
           highYieldTag?: string;
         }>;
       }>({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        contents: prompt,
         systemInstruction:
           'You are a senior MBBS & NEET PG / INI-CET / USMLE medical exam question author. Output accurate, unambiguous, peer-reviewed clinical vignette MCQs in strict JSON.',
         responseSchema,
-        retryPrimaryDelayMs: 600,
       });
 
       const generatedItems: UnifiedPyqItem[] = [];
@@ -468,6 +468,7 @@ export async function fetchAllCompetitiveYearPyqs(): Promise<UnifiedPyqItem[]> {
 
   const mergedComp = mergePyqLists(competitiveRemote, localComp);
   competitiveMemoryCache = mergedComp;
+  competitiveFirestoreHydrated = true;
   if (mergedComp.length > 0) {
     writeCompetitiveLocalCache(mergedComp);
   }
@@ -483,7 +484,7 @@ export interface CompetitiveBatchRequest {
   topicId?: string; // 'ALL' or specific topic ID
   yearFilter: number | null; // null or specific year 1992-2025
   existingQuestions: UnifiedPyqItem[];
-  batchSize?: number; // defaults to 20
+  batchSize?: number; // defaults to 10
 }
 
 export interface CompetitiveBatchResult {
@@ -561,7 +562,7 @@ function resolveAllowedExamsForScope(
 export async function generateCompetitivePyqBatch(
   req: CompetitiveBatchRequest
 ): Promise<CompetitiveBatchResult> {
-  const targetCount = Math.min(25, Math.max(10, req.batchSize ?? 20));
+  const targetCount = Math.min(15, Math.max(5, req.batchSize ?? 10));
   const scopeKey = `${req.examFilter}|${req.subjectId}|${req.topicId ?? 'ALL'}|${req.yearFilter ?? 'ALL'}`;
 
   if (competitiveBatchInFlight[scopeKey]) {
@@ -570,6 +571,26 @@ export async function generateCompetitivePyqBatch(
       added,
       allCachedExtras: getInstantCompetitiveYearCachedExtras(),
     };
+  }
+
+  // Check Firestore cache first before triggering any AI generation
+  if (!competitiveFirestoreHydrated) {
+    const remoteAll = await fetchAllCompetitiveYearPyqs();
+    const existingIds = new Set(req.existingQuestions.map((q) => q.id));
+    const unseenMatching = remoteAll.filter((q) => {
+      if (existingIds.has(q.id)) return false;
+      if (req.examFilter !== 'All' && q.examCategory !== req.examFilter) return false;
+      if (req.subjectId !== 'ALL' && q.subjectId !== req.subjectId) return false;
+      if (req.topicId && req.topicId !== 'ALL' && q.topicId !== req.topicId) return false;
+      if (req.yearFilter !== null && q.year !== req.yearFilter) return false;
+      return true;
+    });
+    if (unseenMatching.length >= targetCount) {
+      return {
+        added: unseenMatching.slice(0, targetCount),
+        allCachedExtras: getInstantCompetitiveYearCachedExtras(),
+      };
+    }
   }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -653,10 +674,10 @@ Output requirements for EVERY item:
 - examCategory: strictly one of ${allowedExams.map((e) => `"${e}"`).join(', ')}
 - sourceBadge: matching badge with year
 - year: integer strictly obeying the allowed exam year bounds above
-- question: realistic 2-4 sentence clinical vignette (patient age/sex, vitals/labs/imaging, key exam stem)
+- question: concise 2-sentence clinical vignette (patient age/sex, key vitals/labs/imaging, direct stem)
 - options: array of exactly 4 plausible, distinct single-best choices
 - correctIndex: integer 0-3 matching the single unequivocally correct option
-- explanation: concise 2-3 sentence high-yield pearl explaining the right answer and key differentiators
+- explanation: concise 1-2 sentence high-yield pearl explaining the right answer and key differentiators
 - highYieldTag: 2-4 word subtopic tag`;
 
       const responseSchema = {
@@ -712,11 +733,10 @@ Output requirements for EVERY item:
           highYieldTag?: string;
         }>;
       }>({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        contents: prompt,
         systemInstruction:
           'You are a senior medical exam board author for USMLE (1992-2025), NEET PG (2013-2025), and INI-CET (2020-2025). Always return unique, medically accurate, peer-reviewed clinical vignettes in valid JSON.',
         responseSchema,
-        retryPrimaryDelayMs: 700,
       });
 
       const ts = Date.now();
@@ -797,7 +817,7 @@ Output requirements for EVERY item:
       competitiveMemoryCache = mergePyqLists(competitiveMemoryCache, freshNonDuplicate);
       writeCompetitiveLocalCache(competitiveMemoryCache);
 
-      // Persist permanently to Firestore as an immutable 20-question batch doc in competitive_year_pyqs
+      // Persist permanently to Firestore as an immutable 10-question batch doc in competitive_year_pyqs
       const safeScopeSlug = scopeKey
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .toLowerCase()

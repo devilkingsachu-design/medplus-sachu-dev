@@ -297,7 +297,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Fast / High-Quota</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.5-flash-lite with automatic retry and seamless fallback to gemini-3-flash-preview and gemini-2.5-pro.
+                  Uses gemini-3-flash-preview with automatic retry and seamless fallback to gemini-3.5-flash-lite and gemini-2.5-pro.
                 </div>
               </button>
 
@@ -453,7 +453,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
 
                 <div className="pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-slate-400">
-                    <span>{msg.modelUsed || 'gemini-3.5-flash-lite'}</span>
+                    <span>{msg.modelUsed || 'gemini-3-flash-preview'}</span>
                     {msg.fallbackUsed && (
                       <>
                         <span className="mx-1.5">·</span>

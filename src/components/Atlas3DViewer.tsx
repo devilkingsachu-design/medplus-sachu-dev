@@ -362,11 +362,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       latinName?: string;
       fields?: { label?: string; value?: string }[];
     }>({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: prompt,
       systemInstruction:
         'You are an MBBS Anatomy professor generating precise, structured Terminologia Anatomica & Indian MBBS curriculum reference cards.',
       responseSchema: schema,
-      retryPrimaryDelayMs: 600,
     })
       .then(({ data, modelUsed }) => {
         if (cancelled || !Array.isArray(data.fields) || data.fields.length === 0) {
