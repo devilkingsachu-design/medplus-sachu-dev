@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
+  Database,
   Eye,
   EyeOff,
   Filter,
   GraduationCap,
+  Loader2,
+  PlusCircle,
   RotateCcw,
   Search,
   Stethoscope,
@@ -19,10 +22,11 @@ import {
   TOPIC_BY_ID,
 } from '../data/pyqCatalog';
 import {
-  fetchAllFirestoreCachedExtras,
-  getInstantLocalCachedExtras,
+  CompetitiveBatchExamScope,
+  fetchAllCompetitiveYearPyqs,
+  generateCompetitivePyqBatch,
+  getInstantCompetitiveYearCachedExtras,
   mergePyqLists,
-  silentlyEnsureTopicPyqs,
 } from '../services/pyqBankService';
 import {
   EXAM_YEAR_BOUNDS,
@@ -30,7 +34,9 @@ import {
   UnifiedPyqItem,
 } from '../types/pyqBank';
 
-type CompetitiveExamFilter = 'All' | 'NEET PG' | 'INI-CET' | 'USMLE';
+type CompetitiveExamFilter = CompetitiveBatchExamScope;
+
+const PAGE_SIZE = 20;
 
 const SOURCE_BADGE_STYLES: Record<PyqExamCategory, string> = {
   University: 'bg-amber-50 text-amber-900 border-amber-200',
@@ -75,38 +81,37 @@ export function CompetitivePyqHub() {
   const [showAllAnswers, setShowAllAnswers] = useState(false);
 
   const [hubExtras, setHubExtras] = useState<UnifiedPyqItem[]>(() =>
-    getInstantLocalCachedExtras()
+    getInstantCompetitiveYearCachedExtras()
   );
+  const [firestoreHydrated, setFirestoreHydrated] = useState(false);
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
 
-  // Hydrate Mode from Firestore cached extras silently
+  const [isGeneratingBatch, setIsGeneratingBatch] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const autoToppedScopesRef = useRef<Set<string>>(new Set());
+  const lastAutoGenTimestampRef = useRef<number>(0);
+
+  // Hydrate full Firestore question bank (competitive_year_pyqs + topic_pyqs) on mount
   useEffect(() => {
     let active = true;
-    void fetchAllFirestoreCachedExtras().then((extras) => {
-      if (active && extras.length > 0) {
-        setHubExtras(extras);
-      }
-    });
+    void fetchAllCompetitiveYearPyqs()
+      .then((extras) => {
+        if (!active) return;
+        if (extras.length > 0) {
+          setHubExtras((prev) => mergePyqLists(prev, extras));
+        }
+      })
+      .finally(() => {
+        if (active) setFirestoreHydrated(true);
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  // Silently expand topic when user picks a specific topic
-  useEffect(() => {
-    if (hubTopicFilter === 'ALL') return;
-    let active = true;
-    void silentlyEnsureTopicPyqs(hubTopicFilter).then((updated) => {
-      if (!active) return;
-      if (updated.length > 0) {
-        setHubExtras(getInstantLocalCachedExtras());
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [hubTopicFilter]);
-
-  // Reset topic filter if subject changes
+  // Available topics for selected subject
   const availableTopics = useMemo(() => {
     if (hubSubjectFilter === 'ALL') return [];
     return SUBJECT_BY_ID[hubSubjectFilter]?.topics ?? [];
@@ -125,6 +130,13 @@ export function CompetitivePyqHub() {
       setHubYearFilter('ALL');
     }
   }, [hubYearFilter, validYearBounds]);
+
+  // Reset visible pagination window and clear error on filter changes
+  const activeScopeKey = `${hubExamFilter}|${hubSubjectFilter}|${hubTopicFilter}|${hubYearFilter}`;
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+    setBatchError(null);
+  }, [activeScopeKey, hubSearch]);
 
   // Unified Competitive Bank (NEET PG 2013-2025 + INI-CET 2020-2025 + USMLE 1992-2025)
   const allCompetitivePyqs = useMemo(() => {
@@ -226,6 +238,143 @@ export function CompetitivePyqHub() {
     hubSearch,
   ]);
 
+  const visiblePyqs = useMemo(
+    () => filteredCompetitivePyqs.slice(0, visibleCount),
+    [filteredCompetitivePyqs, visibleCount]
+  );
+
+  // Ref holding latest values for stable IntersectionObserver callback
+  const latestStateRef = useRef({
+    filteredLength: 0,
+    visibleCount: PAGE_SIZE,
+    allQuestions: allCompetitivePyqs,
+    hubExamFilter,
+    hubSubjectFilter,
+    hubTopicFilter,
+    hubYearFilter,
+    hubSearch,
+    isGeneratingBatch: false,
+    batchError: null as string | null,
+  });
+
+  latestStateRef.current = {
+    filteredLength: filteredCompetitivePyqs.length,
+    visibleCount,
+    allQuestions: allCompetitivePyqs,
+    hubExamFilter,
+    hubSubjectFilter,
+    hubTopicFilter,
+    hubYearFilter,
+    hubSearch,
+    isGeneratingBatch,
+    batchError,
+  };
+
+  const generateNextBatch = useCallback(async (isManualRetry = false) => {
+    const snap = latestStateRef.current;
+    if (snap.isGeneratingBatch) return;
+    if (!isManualRetry && snap.batchError) return;
+
+    const now = Date.now();
+    if (!isManualRetry && now - lastAutoGenTimestampRef.current < 1200) {
+      return;
+    }
+    lastAutoGenTimestampRef.current = now;
+
+    setIsGeneratingBatch(true);
+    setBatchError(null);
+
+    try {
+      const targetYear =
+        snap.hubYearFilter === 'ALL' ? null : Number(snap.hubYearFilter);
+      const result = await generateCompetitivePyqBatch({
+        examFilter: snap.hubExamFilter,
+        subjectId: snap.hubSubjectFilter,
+        topicId: snap.hubTopicFilter,
+        yearFilter: targetYear,
+        existingQuestions: snap.allQuestions,
+        batchSize: PAGE_SIZE,
+      });
+
+      if (result.allCachedExtras.length > 0) {
+        setHubExtras((prev) => mergePyqLists(prev, result.allCachedExtras));
+      }
+
+      if (result.added.length > 0) {
+        setVisibleCount((prev) => prev + Math.max(PAGE_SIZE, result.added.length));
+      } else if (result.error) {
+        setBatchError(result.error);
+      }
+    } catch (err) {
+      setBatchError(
+        err instanceof Error ? err.message : 'Could not load additional PYQs right now.'
+      );
+    } finally {
+      setIsGeneratingBatch(false);
+    }
+  }, []);
+
+  // Automatically top up when a selected filter scope has fewer than 20 questions
+  useEffect(() => {
+    if (!firestoreHydrated) return;
+    if (hubSearch.trim()) return;
+    if (isGeneratingBatch || batchError) return;
+
+    const isFiltered =
+      hubExamFilter !== 'All' ||
+      hubSubjectFilter !== 'ALL' ||
+      hubTopicFilter !== 'ALL' ||
+      hubYearFilter !== 'ALL';
+
+    if (
+      (isFiltered || filteredCompetitivePyqs.length < PAGE_SIZE) &&
+      filteredCompetitivePyqs.length < PAGE_SIZE &&
+      !autoToppedScopesRef.current.has(activeScopeKey)
+    ) {
+      autoToppedScopesRef.current.add(activeScopeKey);
+      void generateNextBatch(false);
+    }
+  }, [
+    firestoreHydrated,
+    activeScopeKey,
+    hubExamFilter,
+    hubSubjectFilter,
+    hubTopicFilter,
+    hubYearFilter,
+    hubSearch,
+    filteredCompetitivePyqs.length,
+    isGeneratingBatch,
+    batchError,
+    generateNextBatch,
+  ]);
+
+  // Endless Scroll Observer: append next 20 saved Qs, or auto-generate 20 fresh Qs at the bottom
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry?.isIntersecting) return;
+
+        const snap = latestStateRef.current;
+        if (snap.visibleCount < snap.filteredLength) {
+          setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, snap.filteredLength));
+          return;
+        }
+
+        if (!snap.hubSearch.trim() && !snap.isGeneratingBatch && !snap.batchError) {
+          void generateNextBatch(false);
+        }
+      },
+      { rootMargin: '420px 0px', threshold: 0.01 }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [generateNextBatch, filteredCompetitivePyqs.length, visibleCount]);
+
   const handleSelectOption = (questionId: string, optionIndex: number) => {
     setMcqAnswers((prev) => ({ ...prev, [questionId]: optionIndex }));
   };
@@ -259,7 +408,7 @@ export function CompetitivePyqHub() {
 
   return (
     <section
-      aria-label="NEET PG • INI-CET • USMLE"
+      aria-label="NEET PG • INI-CET • USMLE Endless PYQ Bank"
       className="min-h-[calc(100vh-4rem)] bg-slate-50 text-slate-900"
     >
       {/* Top Header */}
@@ -268,19 +417,28 @@ export function CompetitivePyqHub() {
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800">
               <GraduationCap className="w-4 h-4" />
-              <span>Competitive Entrance &amp; Licensing Vignette Bank</span>
+              <span>Endless Competitive Entrance &amp; Licensing Vignette Bank</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 font-display tracking-tight">
               NEET PG · INI-CET · USMLE
             </h1>
             <p className="text-xs sm:text-sm text-slate-600">
-              Clinical vignette PYQs across all 19 MBBS subjects — NEET PG (2013–2025) · INI-CET (2020–2025) · USMLE (1992–2025).
+              Scroll seamlessly through clinical vignette PYQs across all 19 MBBS subjects — USMLE (1992–2025) · NEET PG (2013–2025) · INI-CET (2020–2025).
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Live Bank Total Counter Badge */}
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 border border-teal-200 text-xs font-semibold text-teal-900 font-mono tabular-nums whitespace-nowrap shrink-0"
+              aria-live="polite"
+            >
+              <Database className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              <span>{allCompetitivePyqs.length.toLocaleString()}+ PYQs Available</span>
+            </div>
+
             {solvedCount > 0 && (
-              <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-slate-700 tabular-nums bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-lg">
+              <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold text-slate-700 tabular-nums bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0">
                 <span>
                   Score: {correctCount}/{solvedCount}
                 </span>
@@ -323,14 +481,14 @@ export function CompetitivePyqHub() {
 
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* Filter Bar */}
+        {/* Top Filter Bar */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          {/* Exam Filter Pills with Exact Year Ranges */}
+          {/* Exam Filter Buttons with Exact Year Ranges */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               {(
                 [
-                  { id: 'All', label: 'All 3 Exams', span: '1992–2025' },
+                  { id: 'All', label: 'All Exams', span: '1992–2025' },
                   { id: 'NEET PG', label: 'NEET PG', span: '2013–2025' },
                   { id: 'INI-CET', label: 'INI-CET', span: '2020–2025' },
                   { id: 'USMLE', label: 'USMLE', span: '1992–2025' },
@@ -342,7 +500,7 @@ export function CompetitivePyqHub() {
                     key={tab.id}
                     type="button"
                     onClick={() => setHubExamFilter(tab.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-teal-700 text-white border-teal-700'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -361,7 +519,7 @@ export function CompetitivePyqHub() {
                         active ? 'text-white' : 'text-slate-600'
                       }`}
                     >
-                      {hubExamCounts[tab.id]}
+                      {hubExamCounts[tab.id].toLocaleString()}
                     </span>
                   </button>
                 );
@@ -369,11 +527,12 @@ export function CompetitivePyqHub() {
             </div>
 
             <span className="text-xs font-mono text-slate-500 tabular-nums">
-              Showing {filteredCompetitivePyqs.length} vignettes
+              Showing {visiblePyqs.length.toLocaleString()} of{' '}
+              {filteredCompetitivePyqs.length.toLocaleString()} matching
             </span>
           </div>
 
-          {/* Search, Subject, Topic, and Strict Year Filters */}
+          {/* Search, Subject, Topic, and Dynamic Year Filters */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
             {/* Search */}
             <div className="relative">
@@ -422,7 +581,9 @@ export function CompetitivePyqHub() {
               className="w-full px-3 py-2 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700 disabled:opacity-60"
             >
               <option value="ALL">
-                {hubSubjectFilter === 'ALL' ? 'Select Subject for Topics' : 'All Subject Topics'}
+                {hubSubjectFilter === 'ALL'
+                  ? 'Select Subject for Topics'
+                  : 'All Subject Topics'}
               </option>
               {availableTopics.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -455,29 +616,53 @@ export function CompetitivePyqHub() {
         </div>
 
         {/* Questions Feed */}
-        {filteredCompetitivePyqs.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2.5">
-            <Stethoscope className="w-6 h-6 text-slate-400 mx-auto" />
-            <p className="text-sm font-medium text-slate-700">
-              No vignettes match the selected exam, subject, and year filters.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setHubExamFilter('All');
-                setHubSubjectFilter('ALL');
-                setHubTopicFilter('ALL');
-                setHubYearFilter('ALL');
-                setHubSearch('');
-              }}
-              className="text-xs font-semibold text-teal-700 hover:underline"
-            >
-              Reset Filters
-            </button>
+        {visiblePyqs.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
+            {isGeneratingBatch ? (
+              <>
+                <Loader2 className="w-6 h-6 text-teal-700 mx-auto animate-spin" />
+                <p className="text-sm font-medium text-slate-800">
+                  Generating 20 fresh clinical vignette PYQs for this filter...
+                </p>
+              </>
+            ) : (
+              <>
+                <Stethoscope className="w-6 h-6 text-slate-400 mx-auto" />
+                <p className="text-sm font-medium text-slate-700">
+                  {batchError ||
+                    'No saved vignettes match this exact filter yet.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  {!hubSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void generateNextBatch(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>Generate 20 PYQs Now</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHubExamFilter('All');
+                      setHubSubjectFilter('ALL');
+                      setHubTopicFilter('ALL');
+                      setHubYearFilter('ALL');
+                      setHubSearch('');
+                    }}
+                    className="px-3 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 underline whitespace-nowrap shrink-0"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredCompetitivePyqs.map((item, idx) => {
+            {visiblePyqs.map((item, idx) => {
               const subject = SUBJECT_BY_ID[item.subjectId];
               const topic = TOPIC_BY_ID[item.topicId];
               const selectedOption = mcqAnswers[item.id];
@@ -495,12 +680,15 @@ export function CompetitivePyqHub() {
                 >
                   {/* Meta Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span className="font-mono font-semibold text-slate-600 tabular-nums">
                         Q{String(idx + 1).padStart(2, '0')}
                       </span>
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
                       <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${badgeClass}`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${badgeClass}`}
                       >
                         {getDisplayBadge(item)}
                       </span>
@@ -509,7 +697,7 @@ export function CompetitivePyqHub() {
                           <span aria-hidden="true" className="text-slate-300">
                             ·
                           </span>
-                          <span className="text-xs font-medium text-slate-600">
+                          <span className="font-medium text-slate-600">
                             {item.highYieldTag}
                           </span>
                         </>
@@ -633,6 +821,71 @@ export function CompetitivePyqHub() {
                 </article>
               );
             })}
+
+            {/* Endless Scroll Sentinel & Bottom Loader */}
+            <div
+              ref={sentinelRef}
+              className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row items-center justify-between gap-3"
+            >
+              {isGeneratingBatch ? (
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-teal-800">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>
+                    Generating 20 fresh clinical vignette PYQs and saving to bank...
+                  </span>
+                </div>
+              ) : batchError ? (
+                <div className="text-xs sm:text-sm text-rose-700 font-medium">
+                  {batchError}
+                </div>
+              ) : visibleCount < filteredCompetitivePyqs.length ? (
+                <div className="text-xs sm:text-sm text-slate-600 font-mono tabular-nums">
+                  Scroll down to load next 20 saved PYQs (
+                  {(filteredCompetitivePyqs.length - visibleCount).toLocaleString()} more
+                  ready)
+                </div>
+              ) : (
+                <div className="text-xs sm:text-sm text-slate-600">
+                  {hubSearch.trim()
+                    ? 'Clear search to continue generating endless PYQs.'
+                    : 'Scroll down or tap to append 20 fresh PYQs to the endless bank.'}
+                </div>
+              )}
+
+              {!hubSearch.trim() && (
+                <button
+                  type="button"
+                  disabled={isGeneratingBatch}
+                  onClick={() => {
+                    if (visibleCount < filteredCompetitivePyqs.length) {
+                      setVisibleCount((prev) =>
+                        Math.min(prev + PAGE_SIZE, filteredCompetitivePyqs.length)
+                      );
+                    } else {
+                      void generateNextBatch(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {isGeneratingBatch ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Loading 20...</span>
+                    </>
+                  ) : visibleCount < filteredCompetitivePyqs.length ? (
+                    <>
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>Show Next 20 PYQs</span>
+                    </>
+                  ) : (
+                    <>
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>Load 20 More PYQs</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
