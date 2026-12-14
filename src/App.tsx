@@ -3,6 +3,7 @@ import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
 import { AlertCircle, CreditCard, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
+import { CompetitivePyqHub } from './components/CompetitivePyqHub';
 import { CurriculumExplorer } from './components/CurriculumExplorer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingMedicalAiButton } from './components/FloatingMedicalAiButton';
@@ -65,6 +66,7 @@ type AppView =
   | 'saved'
   | 'study'
   | 'subjects19'
+  | 'competitivePyqs'
   | 'admin';
 
 export default function App() {
@@ -596,7 +598,8 @@ export default function App() {
     { id: 'osce', label: 'OSCE & Viva' },
     { id: 'saved', label: 'Saved Views' },
     { id: 'study', label: 'Study Timer' },
-    { id: 'subjects19', label: '19 Subjects & PYQs' },
+    { id: 'subjects19', label: 'NMC Question Answer' },
+    { id: 'competitivePyqs', label: 'NEET PG • INI-CET • USMLE' },
     ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin Dashboard' }] : []),
   ];
 
@@ -829,6 +832,8 @@ export default function App() {
         )}
 
         {activeView === 'subjects19' && <Subjects19PyqBank />}
+
+        {activeView === 'competitivePyqs' && <CompetitivePyqHub />}
 
         {activeView === 'admin' && isAdmin && (
           <AdminDashboardView userProfile={userProfile} />

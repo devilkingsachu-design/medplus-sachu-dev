@@ -36,3 +36,14 @@ export interface PyqSubjectMeta {
   paperCode: string;
   topics: PyqTopicMeta[];
 }
+
+export const EXAM_YEAR_BOUNDS: Record<
+  PyqExamCategory,
+  { min: number; max: number; label: string }
+> = {
+  'NEET PG': { min: 2013, max: 2025, label: '2013–2025' },
+  'INI-CET': { min: 2020, max: 2025, label: '2020–2025' },
+  USMLE: { min: 1992, max: 2025, label: '1992–2025' },
+  University: { min: 2008, max: 2025, label: '2008–2025' },
+};
+

@@ -11,7 +11,7 @@ import {
 } from 'firebase/firestore';
 import { getStarterPyqsForTopic, SUBJECT_BY_ID, TOPIC_BY_ID } from '../data/pyqCatalog';
 import { db } from '../firebase';
-import { PyqExamCategory, UnifiedPyqItem } from '../types/pyqBank';
+import { EXAM_YEAR_BOUNDS, PyqExamCategory, UnifiedPyqItem } from '../types/pyqBank';
 
 declare const process: { env: { GEMINI_API_KEY?: string } };
 
@@ -32,7 +32,7 @@ function readLocalCache(): Record<string, UnifiedPyqItem[]> {
     const result: Record<string, UnifiedPyqItem[]> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (Array.isArray(v)) {
-        result[k] = v.filter(isValidPyqItem);
+        result[k] = v.filter(isValidPyqItem).map(normalizePyqItem);
       }
     }
     return result;
@@ -115,7 +115,7 @@ export async function fetchFirestoreTopicExtras(
     }
     const data = snap.data() as { questions?: unknown[] };
     const remoteItems = Array.isArray(data.questions)
-      ? data.questions.filter(isValidPyqItem)
+      ? data.questions.filter(isValidPyqItem).map(normalizePyqItem)
       : [];
     const localItems = memoryCache[topicId] ?? readLocalCache()[topicId] ?? [];
     const mergedExtras = mergePyqLists(remoteItems, localItems);
@@ -137,7 +137,7 @@ export async function fetchAllFirestoreCachedExtras(): Promise<UnifiedPyqItem[]>
     snap.forEach((docSnap) => {
       const data = docSnap.data() as { questions?: unknown[] };
       const valid = Array.isArray(data.questions)
-        ? data.questions.filter(isValidPyqItem)
+        ? data.questions.filter(isValidPyqItem).map(normalizePyqItem)
         : [];
       if (valid.length > 0) {
         const merged = mergePyqLists(valid, memoryCache[docSnap.id] ?? []);
@@ -160,6 +160,17 @@ function getGeminiApiKey(): string {
   return key;
 }
 
+function clampExamYear(category: PyqExamCategory, year?: number): number {
+  const bounds = EXAM_YEAR_BOUNDS[category] ?? EXAM_YEAR_BOUNDS['NEET PG'];
+  if (typeof year === 'number' && Number.isFinite(year)) {
+    const rounded = Math.round(year);
+    if (rounded < bounds.min) return bounds.min;
+    if (rounded > bounds.max) return bounds.max;
+    return rounded;
+  }
+  return 2024;
+}
+
 function normalizeExamCategory(raw: string): PyqExamCategory {
   if (/ini[- ]?cet/i.test(raw)) return 'INI-CET';
   if (/usmle/i.test(raw)) return 'USMLE';
@@ -169,17 +180,23 @@ function normalizeExamCategory(raw: string): PyqExamCategory {
 
 function buildSourceBadge(category: PyqExamCategory, rawBadge: string, year?: number): string {
   const clean = rawBadge.trim();
+  const safeYear = clampExamYear(category, year);
   if (category === 'USMLE') {
-    if (/step\s*2/i.test(clean)) return 'USMLE Step 2 CK';
-    return 'USMLE Step 1';
+    if (/step\s*2/i.test(clean)) return `USMLE Step 2 CK (${safeYear})`;
+    return `USMLE Step 1 (${safeYear})`;
   }
-  const safeYear =
-    year && Number.isFinite(year) && year >= 2008 && year <= 2025
-      ? year
-      : category === 'NEET PG'
-        ? 2024
-        : 2023;
   return `${category} ${safeYear}`;
+}
+
+function normalizePyqItem(item: UnifiedPyqItem): UnifiedPyqItem {
+  const category = item.examCategory;
+  const safeYear = clampExamYear(category, item.year);
+  const badge = buildSourceBadge(category, item.sourceBadge || '', safeYear);
+  return {
+    ...item,
+    year: safeYear,
+    sourceBadge: badge,
+  };
 }
 
 export async function silentlyEnsureTopicPyqs(
@@ -231,18 +248,18 @@ Year: ${subjectMeta.yearGroup}
 Subject: ${subjectMeta.name}
 Topic: ${topicMeta.title} (${topicMeta.highYieldSummary})
 
-Distribute evenly across:
-- NEET PG (sourceBadge e.g. "NEET PG 2024" or "NEET PG 2023")
-- INI-CET (sourceBadge e.g. "INI-CET 2023" or "INI-CET 2024")
-- USMLE (sourceBadge "USMLE Step 1" for preclinical or "USMLE Step 2 CK" for clinical)
+Distribute evenly across these three exams using STRICT valid historical year ranges:
+- NEET PG: year MUST be strictly 2013 to 2025 (never before 2013; e.g. sourceBadge "NEET PG 2024", "NEET PG 2019", "NEET PG 2025")
+- INI-CET: year MUST be strictly 2020 to 2025 (never before 2020; e.g. sourceBadge "INI-CET 2020", "INI-CET 2023", "INI-CET 2025")
+- USMLE: year MUST be between 1992 and 2025 (e.g. sourceBadge "USMLE Step 1 (2023)" for preclinical or "USMLE Step 2 CK (2018)" for clinical)
 
 Do NOT duplicate any of these existing questions:
 ${existingStemsSummary}
 
 Each item must have:
 - examCategory: strictly "NEET PG", "INI-CET", or "USMLE"
-- sourceBadge: exact label
-- year: integer 2021-2024
+- sourceBadge: exact label matching the exam and year
+- year: integer matching the exam's exact valid range (NEET PG 2013-2025, INI-CET 2020-2025, USMLE 1992-2025)
 - question: clear clinical vignette or high-yield exam stem (2-4 sentences)
 - options: array of exactly 4 plausible, distinct single-best options
 - correctIndex: integer 0-3 matching the single unequivocally correct option
@@ -334,19 +351,19 @@ Each item must have:
         if (!stem || opts.length !== 4 || !Number.isInteger(cIdx) || cIdx < 0 || cIdx > 3) {
           return;
         }
-        const category = normalizeExamCategory(String(raw.examCategory ?? 'NEET PG'));
-        const badge = buildSourceBadge(category, String(raw.sourceBadge ?? ''), raw.year);
+        const normalizedCategory = normalizeExamCategory(String(raw.examCategory ?? 'NEET PG'));
+        const finalCategory: PyqExamCategory =
+          normalizedCategory === 'University' ? 'NEET PG' : normalizedCategory;
+        const safeYear = clampExamYear(finalCategory, raw.year);
+        const badge = buildSourceBadge(finalCategory, String(raw.sourceBadge ?? ''), safeYear);
 
         generatedItems.push({
           id: `ai-${topicId}-${ts}-${idx}`,
           subjectId: subjectMeta.id,
           topicId,
-          examCategory: category === 'University' ? 'NEET PG' : category,
+          examCategory: finalCategory,
           sourceBadge: badge,
-          year:
-            typeof raw.year === 'number' && raw.year >= 2008 && raw.year <= 2025
-              ? raw.year
-              : 2024,
+          year: safeYear,
           format: 'mcq',
           question: stem,
           options: opts as [string, string, string, string],
