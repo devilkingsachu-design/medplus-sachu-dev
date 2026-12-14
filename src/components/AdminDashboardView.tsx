@@ -4,6 +4,8 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  CreditCard,
+  Gift,
   RefreshCw,
   ShieldCheck,
   X,
@@ -18,6 +20,7 @@ import {
   formatTotalHours,
   getDaysRemaining,
   getLocalDateKey,
+  GrantType,
   grantUserSubscriptionDays,
   hasActiveAccess,
   PaymentRequestRecord,
@@ -321,11 +324,15 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     }
   };
 
-  const handleManualGrant = async (student: UserProfile, days: 30 | 365) => {
+  const handleManualGrant = async (
+    student: UserProfile,
+    days: 30 | 365,
+    grantType: GrantType = 'paid'
+  ) => {
     setBusyUserGrantId(student.uid);
     setActionNotice(null);
     try {
-      const newExpiryMs = await grantUserSubscriptionDays(student.uid, days);
+      const newExpiryMs = await grantUserSubscriptionDays(student.uid, days, grantType);
       setUsers((prev) =>
         prev.map((u) =>
           u.uid === student.uid
@@ -334,14 +341,23 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                 subscriptionPlan: days === 365 ? 'yearly' : 'monthly',
                 subscriptionStatus: 'active',
                 isSubscribed: true,
+                grantType: days === 365 ? grantType : u.grantType,
+                showWelcomeReceipt: days === 365 ? true : u.showWelcomeReceipt,
+                grantedAtMs: days === 365 ? Date.now() : u.grantedAtMs,
                 subscriptionEndsAtMs: newExpiryMs,
               }
             : u
         )
       );
+      const grantSummary =
+        days === 365
+          ? grantType === 'admin_free'
+            ? 'Free Admin Yearly Access (₹0)'
+            : 'Paid Yearly Subscription (₹199)'
+          : '+30d Monthly Pro';
       setActionNotice({
         type: 'success',
-        text: `Extended ${student.name}'s Pro access by +${days} days (until ${formatDateDDMMYYYY(newExpiryMs)}).`,
+        text: `Granted ${grantSummary} to ${student.name} (active until ${formatDateDDMMYYYY(newExpiryMs)}). Celebration receipt queued.`,
       });
     } catch (err) {
       setActionNotice({
@@ -371,6 +387,9 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                 subscriptionPlan: 'free',
                 subscriptionStatus: 'expired',
                 isSubscribed: false,
+                grantType: undefined,
+                showWelcomeReceipt: false,
+                grantedAtMs: 0,
                 trialEndsAtMs: 0,
                 subscriptionEndsAtMs: 0,
               }
@@ -405,7 +424,9 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     const days = getDaysRemaining(u.subscriptionEndsAtMs);
     const planLabel =
       u.subscriptionPlan === 'yearly'
-        ? 'Yearly Pro'
+        ? u.grantType === 'admin_free'
+          ? 'Yearly (Admin ₹0)'
+          : 'Yearly (Paid ₹199)'
         : u.subscriptionPlan === 'monthly'
           ? 'Monthly Pro'
           : 'Free Trial';
@@ -744,11 +765,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                         {u.role === 'admin' ? (
                           <span className="text-xs text-slate-400">Unlimited</span>
                         ) : (
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               disabled={isBusyUser}
-                              onClick={() => void handleManualGrant(u, 30)}
+                              onClick={() => void handleManualGrant(u, 30, 'paid')}
                               className="px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
                               +30d Pro
@@ -756,10 +777,22 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                             <button
                               type="button"
                               disabled={isBusyUser}
-                              onClick={() => void handleManualGrant(u, 365)}
-                              className="px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                              onClick={() => void handleManualGrant(u, 365, 'paid')}
+                              title="Grant Paid Yearly ₹199 (shows ₹168.64 + ₹30.36 GST receipt)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
-                              +365d Pro
+                              <CreditCard className="w-3 h-3 shrink-0" />
+                              <span>Paid Yearly (₹199)</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusyUser}
+                              onClick={() => void handleManualGrant(u, 365, 'admin_free')}
+                              title="Grant Free Admin Yearly Access ₹0 (shows ₹0 complimentary receipt)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                            >
+                              <Gift className="w-3 h-3 shrink-0" />
+                              <span>Free Admin Access (₹0)</span>
                             </button>
                             <button
                               type="button"

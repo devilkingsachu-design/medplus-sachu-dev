@@ -4,6 +4,7 @@ import {
   Clock,
   CreditCard,
   LogOut,
+  Receipt,
   ShieldCheck,
 } from 'lucide-react';
 import {
@@ -23,6 +24,7 @@ interface StudentProfileMenuProps {
   onUpdateMbbsYear: (year: MbbsYear) => Promise<void>;
   onOpenStudyTimer: () => void;
   onOpenUpgradePlans: () => void;
+  onViewReceipt?: () => void;
 }
 
 function GoogleMarkIcon() {
@@ -64,6 +66,7 @@ export function StudentProfileMenu({
   onUpdateMbbsYear,
   onOpenStudyTimer,
   onOpenUpgradePlans,
+  onViewReceipt,
 }: StudentProfileMenuProps) {
   const [open, setOpen] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
@@ -302,6 +305,22 @@ export function StudentProfileMenu({
                 <span className="inline-flex items-center gap-2">
                   <CreditCard className="w-3.5 h-3.5 text-teal-700" />
                   Upgrade / Plans
+                </span>
+                <span className="text-slate-400">↗</span>
+              </button>
+            )}
+            {userProfile.subscriptionPlan === 'yearly' && onViewReceipt && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onViewReceipt();
+                }}
+                className="w-full inline-flex items-center justify-between px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Receipt className="w-3.5 h-3.5 text-teal-700" />
+                  View Billing Receipt
                 </span>
                 <span className="text-slate-400">↗</span>
               </button>

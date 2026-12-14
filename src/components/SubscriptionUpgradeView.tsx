@@ -6,6 +6,7 @@ import {
   Clock,
   ExternalLink,
   LogOut,
+  Receipt,
   ShieldCheck,
   Smartphone,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface SubscriptionUpgradeViewProps {
   paymentRequests: PaymentRequestRecord[];
   isExpiredGate: boolean;
   onBackToApp?: () => void;
+  onViewReceipt?: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -44,6 +46,7 @@ export function SubscriptionUpgradeView({
   paymentRequests,
   isExpiredGate,
   onBackToApp,
+  onViewReceipt,
   onSignOut,
 }: SubscriptionUpgradeViewProps) {
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>('yearly');
@@ -199,6 +202,19 @@ export function SubscriptionUpgradeView({
               ? 'Your 30-day free trial or subscription period has ended. Complete a quick UPI payment below to immediately restore full access to all 19 MBBS subjects, 3D Anatomy Atlas, OSCE stations, Medical AI, and cloud study tracking.'
               : 'Extend your access anytime via instant UPI payment. New days are added directly onto your remaining active balance.'}
           </p>
+
+          {activeAccess && userProfile.subscriptionPlan === 'yearly' && onViewReceipt && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={onViewReceipt}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>View Yearly Billing Receipt</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Verification Pending Card */}

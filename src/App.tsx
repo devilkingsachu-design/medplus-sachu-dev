@@ -16,9 +16,11 @@ import { SavedViewsManager } from './components/SavedViewsManager';
 import { StudentProfileMenu } from './components/StudentProfileMenu';
 import { StudyTimerView } from './components/StudyTimerView';
 import { SubscriptionUpgradeView } from './components/SubscriptionUpgradeView';
+import { YearlyReceiptModal } from './components/YearlyReceiptModal';
 import { auth } from './firebase';
 import {
   checkGoogleRedirectResult,
+  dismissWelcomeReceipt,
   ensureUserProfile,
   flushUserActiveUsage,
   getSubscriptionBadgeLabel,
@@ -70,6 +72,8 @@ export default function App() {
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [medicalAiOpen, setMedicalAiOpen] = useState(false);
   const [upgradeViewOpen, setUpgradeViewOpen] = useState(false);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [dismissingReceipt, setDismissingReceipt] = useState(false);
 
   // Strict Firebase Google Auth & Firestore student state
   const [authLoading, setAuthLoading] = useState(true);
@@ -399,8 +403,25 @@ export default function App() {
     setQuizModalOpen(false);
     setMedicalAiOpen(false);
     setUpgradeViewOpen(false);
+    setReceiptModalOpen(false);
     setMobileMenuOpen(false);
     setActiveView('curriculum');
+  };
+
+  const handleDismissReceipt = async () => {
+    setReceiptModalOpen(false);
+    if (!userProfile || !userProfile.showWelcomeReceipt) return;
+    setDismissingReceipt(true);
+    setUserProfile((prev) =>
+      prev ? { ...prev, showWelcomeReceipt: false } : prev
+    );
+    try {
+      await dismissWelcomeReceipt(userProfile.uid);
+    } catch {
+      // Keep dismissed locally even if offline
+    } finally {
+      setDismissingReceipt(false);
+    }
   };
 
   const handleUpdateMbbsYear = async (year: MbbsYear) => {
@@ -538,16 +559,30 @@ export default function App() {
     );
   }
 
+  const shouldShowYearlyReceipt =
+    receiptModalOpen ||
+    (userProfile.showWelcomeReceipt === true && activeAccess);
+
   // Early Upgrade / Plans view triggered from header/profile while access is still active
   if (upgradeViewOpen) {
     return (
-      <SubscriptionUpgradeView
-        userProfile={userProfile}
-        paymentRequests={paymentRequests}
-        isExpiredGate={false}
-        onBackToApp={() => setUpgradeViewOpen(false)}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <SubscriptionUpgradeView
+          userProfile={userProfile}
+          paymentRequests={paymentRequests}
+          isExpiredGate={false}
+          onBackToApp={() => setUpgradeViewOpen(false)}
+          onViewReceipt={() => setReceiptModalOpen(true)}
+          onSignOut={handleSignOut}
+        />
+        {shouldShowYearlyReceipt && (
+          <YearlyReceiptModal
+            userProfile={userProfile}
+            dismissing={dismissingReceipt}
+            onDismiss={() => void handleDismissReceipt()}
+          />
+        )}
+      </>
     );
   }
 
@@ -611,6 +646,10 @@ export default function App() {
             }}
             onOpenUpgradePlans={() => {
               setUpgradeViewOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            onViewReceipt={() => {
+              setReceiptModalOpen(true);
               setMobileMenuOpen(false);
             }}
           />
@@ -829,6 +868,14 @@ export default function App() {
 
       {medicalAiOpen && (
         <MedicalAiView onClose={() => setMedicalAiOpen(false)} />
+      )}
+
+      {shouldShowYearlyReceipt && (
+        <YearlyReceiptModal
+          userProfile={userProfile}
+          dismissing={dismissingReceipt}
+          onDismiss={() => void handleDismissReceipt()}
+        />
       )}
 
       <OfflineIndicator />

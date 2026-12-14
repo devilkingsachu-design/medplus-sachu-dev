@@ -89,6 +89,8 @@ export const SUBSCRIPTION_PLANS: Record<
   },
 };
 
+export type GrantType = 'paid' | 'admin_free';
+
 export interface UserProfile {
   uid: string;
   name: string;
@@ -103,6 +105,9 @@ export interface UserProfile {
   subscriptionPlan: 'free_trial' | 'monthly' | 'yearly' | 'free' | string;
   subscriptionStatus: 'active' | 'expired' | 'revoked' | string;
   isSubscribed?: boolean;
+  grantType?: GrantType | string;
+  showWelcomeReceipt?: boolean;
+  grantedAtMs?: number;
   trialEndsAtMs: number;
   subscriptionEndsAtMs: number;
   createdAt?: Timestamp | null;
@@ -322,6 +327,14 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
     subscriptionPlan: rawPlan,
     subscriptionStatus: rawStatus,
     isSubscribed: typeof data.isSubscribed === 'boolean' ? data.isSubscribed : undefined,
+    grantType:
+      typeof data.grantType === 'string' && data.grantType.trim()
+        ? data.grantType
+        : rawPlan === 'yearly'
+          ? 'paid'
+          : undefined,
+    showWelcomeReceipt: data.showWelcomeReceipt === true,
+    grantedAtMs: toMillis(data.grantedAt),
     trialEndsAtMs: isExplicitlyFreeOrRevoked
       ? 0
       : trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0),
@@ -740,6 +753,13 @@ export async function approvePaymentRequest(
         subscriptionPlan: request.plan,
         subscriptionStatus: 'active',
         subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
+        ...(request.plan === 'yearly'
+          ? {
+              grantType: 'paid' as GrantType,
+              showWelcomeReceipt: true,
+              grantedAt: serverTimestamp(),
+            }
+          : {}),
         updatedAt: serverTimestamp(),
       });
 
@@ -771,7 +791,8 @@ export async function rejectPaymentRequest(requestId: string): Promise<void> {
 
 export async function grantUserSubscriptionDays(
   uid: string,
-  days: 30 | 365
+  days: 30 | 365,
+  grantType: GrantType = 'paid'
 ): Promise<number> {
   const userRef = doc(db, 'users', uid);
   const planId: SubscriptionPlanId = days === 365 ? 'yearly' : 'monthly';
@@ -793,6 +814,13 @@ export async function grantUserSubscriptionDays(
         subscriptionPlan: planId,
         subscriptionStatus: 'active',
         subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
+        ...(days === 365
+          ? {
+              grantType,
+              showWelcomeReceipt: true,
+              grantedAt: serverTimestamp(),
+            }
+          : {}),
         updatedAt: serverTimestamp(),
       });
 
@@ -800,6 +828,18 @@ export async function grantUserSubscriptionDays(
     });
 
     return newExpiryMs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function dismissWelcomeReceipt(uid: string): Promise<void> {
+  const userRef = doc(db, 'users', uid);
+  try {
+    await updateDoc(userRef, {
+      showWelcomeReceipt: false,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
@@ -816,6 +856,9 @@ export async function revokeUserSubscription(uid: string): Promise<void> {
       subscriptionStatus: 'expired',
       subscriptionEndsAt: null,
       trialEndsAt: null,
+      grantType: null,
+      showWelcomeReceipt: false,
+      grantedAt: null,
       activeTier: null,
       paidTier: null,
       updatedAt: serverTimestamp(),
