@@ -10,6 +10,8 @@ import {
   AlertTriangle,
   BookmarkPlus,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Crosshair,
   Database,
@@ -138,6 +140,10 @@ const _gridPreCamPos = new THREE.Vector3(0.35, 1.15, 2.25);
 const _gridPreCtrlPos = new THREE.Vector3(0, 0.94, 0);
 const _gridWorldShiftTmp = new THREE.Vector3();
 const _gridDesiredCenterTmp = new THREE.Vector3();
+const _navSpherical = new THREE.Spherical();
+const _navOffset = new THREE.Vector3();
+
+type NavControlAction = 'up' | 'down' | 'left' | 'right' | 'zoomIn' | 'zoomOut';
 
 export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   initialTarget,
@@ -236,6 +242,9 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     gridBounds: { center: THREE.Vector3; fitDist: number; count: number } | null;
     wasGridAutoFramed: boolean;
     hasSavedPreGridCam: boolean;
+    activeNavAction: NavControlAction | null;
+    navHoldStartTime: number;
+    navImpulse: { azimuth: number; polar: number; zoomLog: number };
   } | null>(null);
 
   const stateRef = useRef({
@@ -1090,6 +1099,91 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             }
           }
 
+          if (eng.activeNavAction && now - eng.navHoldStartTime > 120) {
+            const holdAzSpeed = 1.65;
+            const holdPolarSpeed = 1.3;
+            const holdZoomSpeed = 1.1;
+            if (eng.activeNavAction === 'left') {
+              eng.navImpulse.azimuth = THREE.MathUtils.clamp(
+                eng.navImpulse.azimuth + holdAzSpeed * delta,
+                -0.45,
+                0.45
+              );
+            } else if (eng.activeNavAction === 'right') {
+              eng.navImpulse.azimuth = THREE.MathUtils.clamp(
+                eng.navImpulse.azimuth - holdAzSpeed * delta,
+                -0.45,
+                0.45
+              );
+            } else if (eng.activeNavAction === 'up') {
+              eng.navImpulse.polar = THREE.MathUtils.clamp(
+                eng.navImpulse.polar - holdPolarSpeed * delta,
+                -0.38,
+                0.38
+              );
+            } else if (eng.activeNavAction === 'down') {
+              eng.navImpulse.polar = THREE.MathUtils.clamp(
+                eng.navImpulse.polar + holdPolarSpeed * delta,
+                -0.38,
+                0.38
+              );
+            } else if (eng.activeNavAction === 'zoomIn') {
+              eng.navImpulse.zoomLog = THREE.MathUtils.clamp(
+                eng.navImpulse.zoomLog - holdZoomSpeed * delta,
+                -0.35,
+                0.35
+              );
+            } else if (eng.activeNavAction === 'zoomOut') {
+              eng.navImpulse.zoomLog = THREE.MathUtils.clamp(
+                eng.navImpulse.zoomLog + holdZoomSpeed * delta,
+                -0.35,
+                0.35
+              );
+            }
+          }
+
+          const hasNavMotion =
+            eng.activeNavAction !== null ||
+            Math.abs(eng.navImpulse.azimuth) > 0.0008 ||
+            Math.abs(eng.navImpulse.polar) > 0.0008 ||
+            Math.abs(eng.navImpulse.zoomLog) > 0.0008;
+
+          if (hasNavMotion) {
+            const navDamp = eng.isSoftwareGl ? 24 : 11;
+            const nextAz = THREE.MathUtils.damp(eng.navImpulse.azimuth, 0, navDamp, delta);
+            const nextPolar = THREE.MathUtils.damp(eng.navImpulse.polar, 0, navDamp, delta);
+            const nextZoom = THREE.MathUtils.damp(eng.navImpulse.zoomLog, 0, navDamp, delta);
+
+            const stepAz = eng.navImpulse.azimuth - nextAz;
+            const stepPolar = eng.navImpulse.polar - nextPolar;
+            const stepZoom = eng.navImpulse.zoomLog - nextZoom;
+
+            eng.navImpulse.azimuth = Math.abs(nextAz) < 0.0004 ? 0 : nextAz;
+            eng.navImpulse.polar = Math.abs(nextPolar) < 0.0004 ? 0 : nextPolar;
+            eng.navImpulse.zoomLog = Math.abs(nextZoom) < 0.0004 ? 0 : nextZoom;
+
+            _navOffset.copy(camera.position).sub(controls.target);
+            if (_navOffset.lengthSq() < 1e-8) {
+              _navOffset.set(0, 0.15, 1);
+            }
+            _navSpherical.setFromVector3(_navOffset);
+            _navSpherical.theta += stepAz;
+            _navSpherical.phi = THREE.MathUtils.clamp(
+              _navSpherical.phi + stepPolar,
+              0.14,
+              controls.maxPolarAngle
+            );
+            _navSpherical.radius = THREE.MathUtils.clamp(
+              _navSpherical.radius * Math.exp(stepZoom),
+              controls.minDistance,
+              Math.max(4.2, controls.maxDistance || 4.2)
+            );
+            _navOffset.setFromSpherical(_navSpherical);
+            camera.position.copy(controls.target).add(_navOffset);
+            camera.lookAt(controls.target);
+            needsAnotherFrame = true;
+          }
+
           const prevExplode = eng.explodeCurrent;
           if (Math.abs(eng.explodeCurrent - st.explodeAmount) > 0.0015) {
             eng.explodeCurrent = THREE.MathUtils.damp(eng.explodeCurrent, st.explodeAmount, 9, delta);
@@ -1269,10 +1363,19 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       gridBounds: null,
       wasGridAutoFramed: false,
       hasSavedPreGridCam: false,
+      activeNavAction: null,
+      navHoldStartTime: 0,
+      navImpulse: { azimuth: 0, polar: 0, zoomLog: 0 },
     };
 
     controls.addEventListener('start', () => {
-      if (engineRef.current) engineRef.current.cameraAnimating = false;
+      if (engineRef.current) {
+        engineRef.current.cameraAnimating = false;
+        engineRef.current.activeNavAction = null;
+        engineRef.current.navImpulse.azimuth = 0;
+        engineRef.current.navImpulse.polar = 0;
+        engineRef.current.navImpulse.zoomLog = 0;
+      }
     });
     controls.addEventListener('change', requestRender);
 
@@ -2073,6 +2176,78 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     focusCameraOn(cfg.pos, cfg.target);
   };
 
+  const applyNavImpulse = useCallback((action: NavControlAction) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.cameraAnimating = false;
+    if (action === 'left') {
+      eng.navImpulse.azimuth = THREE.MathUtils.clamp(eng.navImpulse.azimuth + 0.3, -0.75, 0.75);
+    } else if (action === 'right') {
+      eng.navImpulse.azimuth = THREE.MathUtils.clamp(eng.navImpulse.azimuth - 0.3, -0.75, 0.75);
+    } else if (action === 'up') {
+      eng.navImpulse.polar = THREE.MathUtils.clamp(eng.navImpulse.polar - 0.24, -0.6, 0.6);
+    } else if (action === 'down') {
+      eng.navImpulse.polar = THREE.MathUtils.clamp(eng.navImpulse.polar + 0.24, -0.6, 0.6);
+    } else if (action === 'zoomIn') {
+      eng.navImpulse.zoomLog = THREE.MathUtils.clamp(eng.navImpulse.zoomLog - 0.22, -0.6, 0.6);
+    } else if (action === 'zoomOut') {
+      eng.navImpulse.zoomLog = THREE.MathUtils.clamp(eng.navImpulse.zoomLog + 0.22, -0.6, 0.6);
+    }
+    eng.requestRender();
+  }, []);
+
+  const startNavHold = useCallback(
+    (action: NavControlAction, e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture unsupported
+      }
+      const eng = engineRef.current;
+      if (!eng) return;
+      eng.activeNavAction = action;
+      eng.navHoldStartTime = performance.now();
+      applyNavImpulse(action);
+    },
+    [applyNavImpulse]
+  );
+
+  const stopNavHold = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.activeNavAction = null;
+  }, []);
+
+  useEffect(() => {
+    const onGlobalRelease = () => stopNavHold();
+    window.addEventListener('pointerup', onGlobalRelease);
+    window.addEventListener('pointercancel', onGlobalRelease);
+    window.addEventListener('blur', onGlobalRelease);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalRelease);
+      window.removeEventListener('pointercancel', onGlobalRelease);
+      window.removeEventListener('blur', onGlobalRelease);
+    };
+  }, [stopNavHold]);
+
+  const handleResetCameraOnly = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.activeNavAction = null;
+    eng.navImpulse.azimuth = 0;
+    eng.navImpulse.polar = 0;
+    eng.navImpulse.zoomLog = 0;
+    if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
+      const c = eng.gridBounds.center;
+      eng.controls.maxDistance = Math.max(4.5, eng.gridBounds.fitDist * 1.75);
+      focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
+    } else {
+      focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
+    }
+  }, [explodeAmount, focusCameraOn]);
+
   const handleRetryLoading = () => {
     setLoadError(null);
     if (!catalogReady) {
@@ -2397,6 +2572,132 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             {statusNotice}
           </div>
         )}
+      </div>
+
+      {/* Compact Top-Right One-Thumb 3D Navigation Control Pad */}
+      <div
+        aria-label="3D camera navigation controls"
+        onContextMenu={(e) => e.preventDefault()}
+        className={`absolute top-[5.25rem] sm:top-14 z-20 bg-zinc-950/85 border border-zinc-700/80 rounded-xl p-1.5 shadow-xl select-none touch-none transition-[right] duration-200 ${
+          activeDrawer !== 'none'
+            ? 'right-3 sm:right-[calc(min(410px,calc(100vw-24px))+1rem)]'
+            : 'right-3'
+        }`}
+      >
+        <div className="grid grid-cols-3 gap-1">
+          <div />
+          <button
+            type="button"
+            aria-label="Rotate up"
+            title="Rotate Up (hold to tilt)"
+            onPointerDown={(e) => startNavHold('up', e)}
+            onPointerUp={stopNavHold}
+            onPointerCancel={stopNavHold}
+            onLostPointerCapture={stopNavHold}
+            onClick={(e) => {
+              if (e.detail === 0) applyNavImpulse('up');
+            }}
+            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
+          >
+            <ChevronUp className="w-4 h-4" />
+          </button>
+          <div />
+
+          <button
+            type="button"
+            aria-label="Rotate left"
+            title="Rotate Left (hold to orbit)"
+            onPointerDown={(e) => startNavHold('left', e)}
+            onPointerUp={stopNavHold}
+            onPointerCancel={stopNavHold}
+            onLostPointerCapture={stopNavHold}
+            onClick={(e) => {
+              if (e.detail === 0) applyNavImpulse('left');
+            }}
+            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Reset camera view"
+            title="Reset Camera View"
+            onClick={handleResetCameraOnly}
+            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-700/80 text-sky-400 flex items-center justify-center touch-none transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Rotate right"
+            title="Rotate Right (hold to orbit)"
+            onPointerDown={(e) => startNavHold('right', e)}
+            onPointerUp={stopNavHold}
+            onPointerCancel={stopNavHold}
+            onLostPointerCapture={stopNavHold}
+            onClick={(e) => {
+              if (e.detail === 0) applyNavImpulse('right');
+            }}
+            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+
+          <div />
+          <button
+            type="button"
+            aria-label="Rotate down"
+            title="Rotate Down (hold to tilt)"
+            onPointerDown={(e) => startNavHold('down', e)}
+            onPointerUp={stopNavHold}
+            onPointerCancel={stopNavHold}
+            onLostPointerCapture={stopNavHold}
+            onClick={(e) => {
+              if (e.detail === 0) applyNavImpulse('down');
+            }}
+            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+          <div />
+        </div>
+
+        <div className="mt-1.5 pt-1.5 border-t border-zinc-800/90 grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom Out (hold)"
+            onPointerDown={(e) => startNavHold('zoomOut', e)}
+            onPointerUp={stopNavHold}
+            onPointerCancel={stopNavHold}
+            onLostPointerCapture={stopNavHold}
+            onClick={(e) => {
+              if (e.detail === 0) applyNavImpulse('zoomOut');
+            }}
+            className="h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-0.5 text-[11px] font-mono touch-none transition-colors"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+            <span>-</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom In (hold)"
+            onPointerDown={(e) => startNavHold('zoomIn', e)}
+            onPointerUp={stopNavHold}
+            onPointerCancel={stopNavHold}
+            onLostPointerCapture={stopNavHold}
+            onClick={(e) => {
+              if (e.detail === 0) applyNavImpulse('zoomIn');
+            }}
+            className="h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-0.5 text-[11px] font-mono touch-none transition-colors"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+            <span>+</span>
+          </button>
+        </div>
       </div>
 
       {/* Top-Left 3D Structure Identification Quiz HUD */}
