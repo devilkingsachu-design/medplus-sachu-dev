@@ -110,6 +110,7 @@ export interface UserProfile {
   grantedAtMs?: number;
   trialEndsAtMs: number;
   subscriptionEndsAtMs: number;
+  createdAtMs: number;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -179,6 +180,30 @@ export function formatDateDDMMYYYY(ms: number): string {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const year = d.getFullYear();
   return `${day}/${month}/${year}`;
+}
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export function formatDateDDMMMYYYY(ms: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return 'Legacy';
+  const d = new Date(ms);
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = SHORT_MONTHS[d.getMonth()] ?? 'Jan';
+  const year = d.getFullYear();
+  return `${day} ${month} ${year}`;
 }
 
 export function formatActiveDurationHMS(totalSeconds: number): string {
@@ -258,6 +283,13 @@ function toMillis(ts: unknown): number {
   if (ts instanceof Timestamp) {
     return ts.toMillis();
   }
+  if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+    return ts;
+  }
+  if (typeof ts === 'string' && ts.trim()) {
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
   if (
     ts &&
     typeof ts === 'object' &&
@@ -278,7 +310,7 @@ function toMillis(ts: unknown): number {
 }
 
 function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserProfile {
-  const createdMs = toMillis(data.createdAt);
+  const createdMs = toMillis(data.createdAt) || toMillis(data.joinedAt);
   const trialEndsMs = toMillis(data.trialEndsAt);
   const subEndsMs = toMillis(data.subscriptionEndsAt) || toMillis(data.subscriptionEndDate);
 
@@ -339,7 +371,8 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
       ? 0
       : trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0),
     subscriptionEndsAtMs: effectiveEndsAtMs,
-    createdAt: (data.createdAt as Timestamp | null) ?? null,
+    createdAtMs: createdMs,
+    createdAt: ((data.createdAt ?? data.joinedAt) as Timestamp | null) ?? null,
     updatedAt: (data.updatedAt as Timestamp | null) ?? null,
   };
 }
@@ -442,10 +475,14 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       subscriptionStatus: 'active',
       trialEndsAtMs: trialEndsMs,
       subscriptionEndsAtMs: trialEndsMs,
+      createdAtMs: nowMs,
+      createdAt: Timestamp.fromMillis(nowMs),
     };
   }
 
   const data = snap.data() as Record<string, unknown>;
+  const existingCreatedMs = toMillis(data.createdAt) || toMillis(data.joinedAt);
+  const missingCreatedAt = data.createdAt == null && data.joinedAt == null;
 
   // Backfill trial fields cleanly ONLY for legacy student docs that have never had subscription fields set
   const hasAnySubField =
@@ -454,25 +491,35 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
     data.plan !== undefined ||
     data.isSubscribed !== undefined;
 
+  const patch: Record<string, unknown> = {};
+  const backfilledData: Record<string, unknown> = { ...data };
+
+  if (missingCreatedAt) {
+    const nowTs = Timestamp.now();
+    patch.createdAt = serverTimestamp();
+    backfilledData.createdAt = nowTs;
+  }
+
   if (!hasAnySubField && data.role !== 'admin') {
-    const baseCreatedMs = toMillis(data.createdAt) || Date.now();
+    const baseCreatedMs = existingCreatedMs || Date.now();
     const trialEndsMs = baseCreatedMs + 30 * DAY_MS;
     const trialEndsTs = Timestamp.fromMillis(trialEndsMs);
+    const trialStatus = trialEndsMs > Date.now() ? 'active' : 'expired';
+    patch.subscriptionPlan = 'free_trial';
+    patch.subscriptionStatus = trialStatus;
+    patch.trialEndsAt = trialEndsTs;
+    patch.subscriptionEndsAt = trialEndsTs;
+    backfilledData.subscriptionPlan = 'free_trial';
+    backfilledData.subscriptionStatus = trialStatus;
+    backfilledData.trialEndsAt = trialEndsTs;
+    backfilledData.subscriptionEndsAt = trialEndsTs;
+  }
+
+  if (Object.keys(patch).length > 0) {
+    patch.updatedAt = serverTimestamp();
     try {
-      await updateDoc(userRef, {
-        subscriptionPlan: 'free_trial',
-        subscriptionStatus: trialEndsMs > Date.now() ? 'active' : 'expired',
-        trialEndsAt: trialEndsTs,
-        subscriptionEndsAt: trialEndsTs,
-        updatedAt: serverTimestamp(),
-      });
-      return mapDocToUserProfile(firebaseUser.uid, {
-        ...data,
-        subscriptionPlan: 'free_trial',
-        subscriptionStatus: trialEndsMs > Date.now() ? 'active' : 'expired',
-        trialEndsAt: trialEndsTs,
-        subscriptionEndsAt: trialEndsTs,
-      });
+      await updateDoc(userRef, patch);
+      return mapDocToUserProfile(firebaseUser.uid, backfilledData);
     } catch {
       // Fall through to mapped doc if backfill fails
     }
@@ -875,11 +922,7 @@ export async function fetchAdminDashboardData(): Promise<{
 }> {
   let usersSnap;
   try {
-    const usersQuery = query(
-      collection(db, 'users'),
-      orderBy('totalStudySeconds', 'desc'),
-      limit(200)
-    );
+    const usersQuery = query(collection(db, 'users'), limit(500));
     usersSnap = await getDocs(usersQuery);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'users');
@@ -938,11 +981,7 @@ export function subscribeAdminUsers(
   onData: (users: UserProfile[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  const usersQuery = query(
-    collection(db, 'users'),
-    orderBy('totalStudySeconds', 'desc'),
-    limit(200)
-  );
+  const usersQuery = query(collection(db, 'users'), limit(500));
 
   return onSnapshot(
     usersQuery,

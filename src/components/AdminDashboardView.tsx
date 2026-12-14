@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
+  Calendar,
   Check,
   CheckCircle2,
   Clock,
   CreditCard,
   Gift,
   RefreshCw,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -14,6 +17,7 @@ import {
   approvePaymentRequest,
   fetchAdminDashboardData,
   formatActiveDurationHMS,
+  formatDateDDMMMYYYY,
   formatDateDDMMYYYY,
   formatDurationHuman,
   formatLastSeenRelative,
@@ -51,7 +55,8 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
   const [busyUserGrantId, setBusyUserGrantId] = useState<string | null>(null);
   const [confirmRevokeUser, setConfirmRevokeUser] = useState<UserProfile | null>(null);
-  const [userSortMode, setUserSortMode] = useState<'study' | 'active'>('study');
+  const [userSortMode, setUserSortMode] = useState<'newest' | 'oldest' | 'study' | 'active'>('newest');
+  const [userSearchQuery, setUserSearchQuery] = useState<string>('');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -236,8 +241,29 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   };
 
   const sortedUsers = useMemo(() => {
-    const list = [...users];
-    if (userSortMode === 'active') {
+    const q = userSearchQuery.trim().toLowerCase();
+    const list = q
+      ? users.filter(
+          (u) =>
+            u.name.toLowerCase().includes(q) ||
+            u.email.toLowerCase().includes(q) ||
+            u.mbbsYear.toLowerCase().includes(q)
+        )
+      : [...users];
+
+    if (userSortMode === 'newest') {
+      list.sort(
+        (a, b) =>
+          (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
+          (b.lastVisitedAtMs || 0) - (a.lastVisitedAtMs || 0)
+      );
+    } else if (userSortMode === 'oldest') {
+      list.sort(
+        (a, b) =>
+          (a.createdAtMs || 0) - (b.createdAtMs || 0) ||
+          (a.lastVisitedAtMs || 0) - (b.lastVisitedAtMs || 0)
+      );
+    } else if (userSortMode === 'active') {
       list.sort(
         (a, b) =>
           (b.totalActiveSeconds || 0) - (a.totalActiveSeconds || 0) ||
@@ -251,7 +277,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
       );
     }
     return list;
-  }, [users, userSortMode]);
+  }, [users, userSortMode, userSearchQuery]);
 
   // Strict client-side defense-in-depth gate
   if (userProfile.role !== 'admin') {
@@ -620,46 +646,60 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
 
       {/* Student Leaderboard & Subscription Control Table */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900 font-display">
               Student Leaderboard
             </h2>
             <p className="text-xs text-slate-500">
-              {userSortMode === 'active'
-                ? 'Ranked by most active app time with live last-seen status and plan controls'
-                : 'Ranked by total logged study hours descending with active app time, plan status, and quick Pro controls'}
+              {userSortMode === 'newest'
+                ? 'Sorted by newest joined accounts first with active app time, plan status, and quick Pro controls'
+                : userSortMode === 'oldest'
+                  ? 'Sorted by oldest joined accounts first with active app time, plan status, and quick Pro controls'
+                  : userSortMode === 'active'
+                    ? 'Ranked by most active app time with live last-seen status and plan controls'
+                    : 'Ranked by total logged study hours descending with active app time, plan status, and quick Pro controls'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <div
-              role="group"
-              aria-label="Sort student leaderboard"
-              className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() => setUserSortMode('study')}
-                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                  userSortMode === 'study'
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Most Study Hours
-              </button>
-              <button
-                type="button"
-                onClick={() => setUserSortMode('active')}
-                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap ${
-                  userSortMode === 'active'
-                    ? 'bg-teal-700 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Most Active Time
-              </button>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={userSearchQuery}
+                onChange={(e) => setUserSearchQuery(e.target.value)}
+                placeholder="Search student or email..."
+                aria-label="Search students by name or email"
+                className="pl-8 pr-3 py-1.5 w-48 sm:w-56 text-xs text-slate-900 placeholder:text-slate-400 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700 focus:bg-white"
+              />
             </div>
+
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="admin-user-sort"
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 whitespace-nowrap"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Sort</span>
+              </label>
+              <select
+                id="admin-user-sort"
+                value={userSortMode}
+                onChange={(e) =>
+                  setUserSortMode(
+                    e.target.value as 'newest' | 'oldest' | 'study' | 'active'
+                  )
+                }
+                aria-label="Sort student list"
+                className="px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+              >
+                <option value="newest">Joined: Newest First</option>
+                <option value="oldest">Joined: Oldest First</option>
+                <option value="study">Most Study Hours</option>
+                <option value="active">Most Active Time</option>
+              </select>
+            </div>
+
             <span className="text-xs text-slate-500 font-mono tabular-nums">
               {onlineUsersCount > 0 && (
                 <span className="text-emerald-700 font-semibold mr-2">
@@ -679,7 +719,9 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
           </div>
         ) : sortedUsers.length === 0 ? (
           <p className="text-sm text-slate-500 py-6">
-            No registered student profiles found yet.
+            {userSearchQuery.trim()
+              ? `No student accounts matching "${userSearchQuery.trim()}".`
+              : 'No registered student profiles found yet.'}
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -732,7 +774,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
                           <span>{u.email || '—'}</span>
                           <span>·</span>
                           <span
@@ -741,6 +783,20 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                             }`}
                           >
                             {onlineNow ? 'Active in app' : formatLastSeenRelative(u.lastVisitedAtMs, nowMs)}
+                          </span>
+                          <span
+                            title={
+                              u.createdAtMs > 0
+                                ? `Joined on ${formatDateDDMMMYYYY(u.createdAtMs)}`
+                                : 'Legacy account without a join timestamp'
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium tabular-nums whitespace-nowrap"
+                          >
+                            <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>
+                              Joined:{' '}
+                              {u.createdAtMs > 0 ? formatDateDDMMMYYYY(u.createdAtMs) : 'Legacy'}
+                            </span>
                           </span>
                         </div>
                       </td>
