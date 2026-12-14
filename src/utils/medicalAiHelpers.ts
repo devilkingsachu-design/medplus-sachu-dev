@@ -43,12 +43,23 @@ export interface MedicalAiSections {
   examPoints: string[];
 }
 
+export interface MedicalReferenceImage {
+  url: string;
+  fullUrl: string;
+  pageUrl?: string;
+  title: string;
+  caption?: string;
+  attribution?: string;
+}
+
 export interface MedicalAiApiResponse {
   isMedical: boolean;
   isRoast?: boolean;
   modelUsed: string;
   fallbackUsed: boolean;
   refusalMessage: string;
+  imageSearchQuery?: string;
+  referenceImages?: MedicalReferenceImage[];
   sections: MedicalAiSections;
   spokenText: string;
   svgDiagram: string;
@@ -64,6 +75,8 @@ export interface MedicalChatMessage {
   isError?: boolean;
   modelUsed?: string;
   fallbackUsed?: boolean;
+  imageSearchQuery?: string;
+  referenceImages?: MedicalReferenceImage[];
   sections?: MedicalAiSections;
   spokenText?: string;
   svgDiagram?: string;
@@ -662,13 +675,25 @@ function buildMedicalResponseSchema(username: string) {
         description:
           'If isMedical is true: natural spoken summary in clear English as a senior MBBS professor (90-140 words), plain prose ONLY. If isMedical is false: write the exact same roast in natural spoken Tamil Unicode script (தமிழ்) so ta-IN Web Speech synthesis speaks it naturally in Tamil while refusalMessage stays 100% Tanglish.',
       },
+      imageSearchQuery: {
+        type: GeminiSchemaType.STRING,
+        description:
+          'For ANY anatomical structure, physiological pathway, pathology, histology, or clinical condition (isMedical = true), write a concise 2-5 word English Wikimedia Commons image search query to fetch a real medical diagram or photo (e.g. "Human heart blood flow diagram", "Circle of Willis anatomy", "Nephron structure physiology", "Brachial plexus anatomy"). Empty string only when isMedical is false.',
+      },
       svgDiagram: {
         type: GeminiSchemaType.STRING,
         description:
           'A complete self-contained dark-mode <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">...</svg> schematic illustrating the medical concept with labeled nodes, directional pathways, semantic colors, and an inline <style> with CSS @keyframes flow animation. Empty string only when isMedical is false.',
       },
     },
-    required: ['isMedical', 'refusalMessage', 'sections', 'spokenText', 'svgDiagram'],
+    required: [
+      'isMedical',
+      'refusalMessage',
+      'imageSearchQuery',
+      'sections',
+      'spokenText',
+      'svgDiagram',
+    ],
   };
 }
 
@@ -701,8 +726,12 @@ MANDATORY RULES:
    - For medical questions: clear English prose suitable for en-IN Indian English text-to-speech (no asterisks, hashtags, brackets, markdown, or HTML/SVG).
    - For non-medical roasts: natural spoken Tamil Unicode script (தமிழ்) matching the Tanglish roast in refusalMessage.
 
-4. MANDATORY ANIMATED VISUAL DIAGRAM (svgDiagram):
-   - For EVERY medical response (isMedical = true), generate a crisp, well-spaced, dark-canvas inline SVG diagram with exact root tag:
+4. MEDICAL REFERENCE IMAGE QUERY (imageSearchQuery):
+   - For EVERY medical response (isMedical = true), provide a concise 2-5 word English search query in "imageSearchQuery" tailored to find a high-resolution anatomical diagram, physiological schematic, histology micrograph, or clinical illustration on Wikimedia Commons (e.g., "Human heart blood flow diagram", "Circle of Willis anatomy", "Nephron structure physiology", "Lung alveoli histology").
+   - Set "imageSearchQuery": "" when isMedical is false.
+
+5. MANDATORY ANIMATED VISUAL DIAGRAM FALLBACK (svgDiagram):
+   - For EVERY medical response (isMedical = true), also generate a crisp, well-spaced, dark-canvas inline SVG diagram with exact root tag:
      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">
    - Design standards:
      * Background rect fill="#090d16" with border stroke="#1e293b".
@@ -743,6 +772,168 @@ function buildFallbackMedicalSvg(title: string): string {
 </svg>`;
 }
 
+function stripHtmlMetadata(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanCommonsFileTitle(rawTitle: string): string {
+  return rawTitle
+    .replace(/^File:/i, '')
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function deriveFallbackImageQuery(userQuestion: string): string {
+  return userQuestion
+    .replace(/[^\w\s-]/g, ' ')
+    .replace(
+      /\b(what|is|the|explain|describe|about|tell|me|how|does|work|of|and|in|for|with|anatomy|clinical|correlation|diagram|please|give|notes|on)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .slice(0, 4)
+    .join(' ');
+}
+
+interface WikimediaImageInfoItem {
+  url?: string;
+  thumburl?: string;
+  descriptionurl?: string;
+  mime?: string;
+  extmetadata?: {
+    ImageDescription?: { value?: string };
+    ObjectName?: { value?: string };
+    LicenseShortName?: { value?: string };
+    Artist?: { value?: string };
+  };
+}
+
+interface WikimediaQueryPage {
+  pageid?: number;
+  index?: number;
+  title?: string;
+  imageinfo?: WikimediaImageInfoItem[];
+}
+
+async function searchWikimediaCommonsOnce(query: string): Promise<MedicalReferenceImage[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return [];
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+
+  try {
+    const gsrSearch = encodeURIComponent(`filetype:bitmap|drawing ${cleanQuery}`);
+    const endpoint =
+      `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
+      `&gsrsearch=${gsrSearch}&gsrnamespace=6&gsrlimit=6&prop=imageinfo` +
+      `&iiprop=url|extmetadata|mime&iiurlwidth=900&format=json&origin=*`;
+
+    const res = await fetch(endpoint, { signal: controller.signal });
+    if (!res.ok) return [];
+
+    const json = (await res.json()) as {
+      query?: { pages?: Record<string, WikimediaQueryPage> };
+    };
+    const pagesObj = json.query?.pages;
+    if (!pagesObj) return [];
+
+    const pages = Object.values(pagesObj).sort(
+      (a, b) => (a.index ?? 999) - (b.index ?? 999)
+    );
+
+    const results: MedicalReferenceImage[] = [];
+    for (const page of pages) {
+      const info = page.imageinfo?.[0];
+      if (!info) continue;
+
+      const mime = (info.mime ?? '').toLowerCase();
+      if (mime && (!mime.startsWith('image/') || /tiff|x-xcf|djvu/.test(mime))) {
+        continue;
+      }
+
+      const displayUrl = (info.thumburl || info.url || '').trim();
+      const fullUrl = (info.url || info.thumburl || '').trim();
+      if (!displayUrl.startsWith('https://')) continue;
+      if (/\.(pdf|djvu|tif|tiff|webm|ogg|ogv|mp4|mp3|wav)(\?|$)/i.test(displayUrl)) {
+        continue;
+      }
+
+      const rawObjectName = stripHtmlMetadata(info.extmetadata?.ObjectName?.value);
+      const fileTitle = cleanCommonsFileTitle(page.title ?? '');
+      const title = rawObjectName || fileTitle || cleanQuery;
+
+      const rawCaption = stripHtmlMetadata(info.extmetadata?.ImageDescription?.value);
+      const caption =
+        rawCaption.length > 220 ? `${rawCaption.slice(0, 217).trim()}...` : rawCaption;
+
+      const artist = stripHtmlMetadata(info.extmetadata?.Artist?.value);
+      const license = stripHtmlMetadata(info.extmetadata?.LicenseShortName?.value);
+      const attrParts = [
+        'Wikimedia Commons',
+        artist && artist.length <= 45 ? artist : '',
+        license,
+      ].filter(Boolean);
+
+      results.push({
+        url: displayUrl,
+        fullUrl,
+        pageUrl: info.descriptionurl,
+        title,
+        caption: caption || undefined,
+        attribution: attrParts.join(' · '),
+      });
+
+      if (results.length >= 4) break;
+    }
+
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchWikimediaMedicalImages(
+  primaryQuery: string,
+  fallbackQuestion?: string
+): Promise<MedicalReferenceImage[]> {
+  const cleanPrimary = primaryQuery.trim();
+  if (cleanPrimary) {
+    const primaryHits = await searchWikimediaCommonsOnce(cleanPrimary);
+    if (primaryHits.length > 0) {
+      return primaryHits;
+    }
+  }
+
+  const fallbackTerms = fallbackQuestion ? deriveFallbackImageQuery(fallbackQuestion) : '';
+  if (fallbackTerms && fallbackTerms.toLowerCase() !== cleanPrimary.toLowerCase()) {
+    const fallbackHits = await searchWikimediaCommonsOnce(`${fallbackTerms} anatomy`);
+    if (fallbackHits.length > 0) {
+      return fallbackHits;
+    }
+  }
+
+  return [];
+}
+
 export function formatMedicalAiUserError(err: unknown): string {
   return formatGeminiClientError(err);
 }
@@ -781,6 +972,7 @@ export async function queryMedicalAiDirect(params: {
   const { data: parsed, modelUsed, fallbackUsed } = await generateGeminiJson<{
     isMedical?: boolean;
     refusalMessage?: string;
+    imageSearchQuery?: string;
     sections?: Partial<MedicalAiSections>;
     spokenText?: string;
     svgDiagram?: string;
@@ -813,6 +1005,8 @@ export async function queryMedicalAiDirect(params: {
       modelUsed,
       fallbackUsed,
       refusalMessage: tanglishRoast,
+      imageSearchQuery: '',
+      referenceImages: [],
       sections: {
         definition: '',
         keyConcepts: [],
@@ -844,11 +1038,17 @@ export async function queryMedicalAiDirect(params: {
     svgDiagram = buildFallbackMedicalSvg(trimmedMessage);
   }
 
+  const imageSearchQuery =
+    String(parsed.imageSearchQuery ?? '').trim() || deriveFallbackImageQuery(trimmedMessage);
+  const referenceImages = await fetchWikimediaMedicalImages(imageSearchQuery, trimmedMessage);
+
   return {
     isMedical: true,
     modelUsed,
     fallbackUsed,
     refusalMessage: '',
+    imageSearchQuery,
+    referenceImages,
     sections: {
       definition,
       keyConcepts,

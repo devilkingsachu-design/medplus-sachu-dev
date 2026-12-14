@@ -20,7 +20,7 @@ import {
   speakMedicalText,
   stopMedicalSpeech,
 } from '../utils/medicalAiHelpers';
-import { SvgDiagramCard } from './SvgDiagramCard';
+import { MedicalReferenceCard } from './MedicalReferenceCard';
 
 interface MedicalAiViewProps {
   onClose: () => void;
@@ -175,6 +175,8 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
         text: trimmed,
         modelUsed: data.modelUsed,
         fallbackUsed: Boolean(data.fallbackUsed),
+        imageSearchQuery: data.imageSearchQuery,
+        referenceImages: data.referenceImages,
         sections: data.sections,
         spokenText: data.spokenText,
         svgDiagram: data.svgDiagram,
@@ -387,8 +389,12 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
                 key={msg.id}
                 className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-6 space-y-5"
               >
-                {msg.svgDiagram && (
-                  <SvgDiagramCard svgMarkup={msg.svgDiagram} title={msg.text} />
+                {(msg.referenceImages?.length || msg.svgDiagram) && (
+                  <MedicalReferenceCard
+                    images={msg.referenceImages}
+                    svgMarkup={msg.svgDiagram}
+                    title={msg.text}
+                  />
                 )}
 
                 {sections && (
@@ -506,7 +512,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
           {loading && (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 flex items-center gap-3 text-sm text-slate-300">
               <Loader2 className="w-4 h-4 text-teal-400 animate-spin shrink-0" />
-              <span>Preparing clinical concepts and animated diagram...</span>
+              <span>Preparing clinical concepts and medical reference illustration...</span>
             </div>
           )}
 
