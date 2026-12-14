@@ -10,8 +10,6 @@ import {
   AlertTriangle,
   BookmarkPlus,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Crosshair,
   Database,
@@ -143,8 +141,6 @@ const _gridDesiredCenterTmp = new THREE.Vector3();
 const _navSpherical = new THREE.Spherical();
 const _navOffset = new THREE.Vector3();
 
-type NavControlAction = 'up' | 'down' | 'left' | 'right' | 'zoomIn' | 'zoomOut';
-
 export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   initialTarget,
   pendingSavedView,
@@ -157,6 +153,31 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
 }) => {
   const isMobileDevice = useMemo(() => detectMobileDevice(), []);
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const bottomDockRef = useRef<HTMLDivElement | null>(null);
+  const dialRef = useRef<HTMLDivElement | null>(null);
+  const dialGestureRef = useRef<{
+    pointerId: number | null;
+    cx: number;
+    cy: number;
+    radius: number;
+    startX: number;
+    startY: number;
+    lastAngle: number;
+    lastDist: number;
+    moved: boolean;
+    lastTapTime: number;
+  }>({
+    pointerId: null,
+    cx: 0,
+    cy: 0,
+    radius: 57.5,
+    startX: 0,
+    startY: 0,
+    lastAngle: 0,
+    lastDist: 0,
+    moved: false,
+    lastTapTime: 0,
+  });
   const labelNodesRef = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   // Sex & Catalog Streaming State
@@ -203,6 +224,9 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
 
   // UI Drawers & Banners
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [bottomDockHeight, setBottomDockHeight] = useState<number>(148);
+  const [dialActive, setDialActive] = useState<boolean>(false);
+  const [dialResetFlash, setDialResetFlash] = useState<boolean>(false);
   const [activeDrawer, setActiveDrawer] = useState<AtlasDrawerTab>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'none' : 'inspector'
   );
@@ -242,9 +266,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     gridBounds: { center: THREE.Vector3; fitDist: number; count: number } | null;
     wasGridAutoFramed: boolean;
     hasSavedPreGridCam: boolean;
-    activeNavAction: NavControlAction | null;
-    navHoldStartTime: number;
-    navImpulse: { azimuth: number; polar: number; zoomLog: number };
+    dialImpulse: { azimuth: number; zoomLog: number };
   } | null>(null);
 
   const stateRef = useRef({
@@ -1099,68 +1121,20 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             }
           }
 
-          if (eng.activeNavAction && now - eng.navHoldStartTime > 120) {
-            const holdAzSpeed = 1.65;
-            const holdPolarSpeed = 1.3;
-            const holdZoomSpeed = 1.1;
-            if (eng.activeNavAction === 'left') {
-              eng.navImpulse.azimuth = THREE.MathUtils.clamp(
-                eng.navImpulse.azimuth + holdAzSpeed * delta,
-                -0.45,
-                0.45
-              );
-            } else if (eng.activeNavAction === 'right') {
-              eng.navImpulse.azimuth = THREE.MathUtils.clamp(
-                eng.navImpulse.azimuth - holdAzSpeed * delta,
-                -0.45,
-                0.45
-              );
-            } else if (eng.activeNavAction === 'up') {
-              eng.navImpulse.polar = THREE.MathUtils.clamp(
-                eng.navImpulse.polar - holdPolarSpeed * delta,
-                -0.38,
-                0.38
-              );
-            } else if (eng.activeNavAction === 'down') {
-              eng.navImpulse.polar = THREE.MathUtils.clamp(
-                eng.navImpulse.polar + holdPolarSpeed * delta,
-                -0.38,
-                0.38
-              );
-            } else if (eng.activeNavAction === 'zoomIn') {
-              eng.navImpulse.zoomLog = THREE.MathUtils.clamp(
-                eng.navImpulse.zoomLog - holdZoomSpeed * delta,
-                -0.35,
-                0.35
-              );
-            } else if (eng.activeNavAction === 'zoomOut') {
-              eng.navImpulse.zoomLog = THREE.MathUtils.clamp(
-                eng.navImpulse.zoomLog + holdZoomSpeed * delta,
-                -0.35,
-                0.35
-              );
-            }
-          }
+          const hasDialMotion =
+            Math.abs(eng.dialImpulse.azimuth) > 0.0005 ||
+            Math.abs(eng.dialImpulse.zoomLog) > 0.0005;
 
-          const hasNavMotion =
-            eng.activeNavAction !== null ||
-            Math.abs(eng.navImpulse.azimuth) > 0.0008 ||
-            Math.abs(eng.navImpulse.polar) > 0.0008 ||
-            Math.abs(eng.navImpulse.zoomLog) > 0.0008;
+          if (hasDialMotion) {
+            const dialDamp = eng.isSoftwareGl ? 28 : 16;
+            const nextAz = THREE.MathUtils.damp(eng.dialImpulse.azimuth, 0, dialDamp, delta);
+            const nextZoom = THREE.MathUtils.damp(eng.dialImpulse.zoomLog, 0, dialDamp, delta);
 
-          if (hasNavMotion) {
-            const navDamp = eng.isSoftwareGl ? 24 : 11;
-            const nextAz = THREE.MathUtils.damp(eng.navImpulse.azimuth, 0, navDamp, delta);
-            const nextPolar = THREE.MathUtils.damp(eng.navImpulse.polar, 0, navDamp, delta);
-            const nextZoom = THREE.MathUtils.damp(eng.navImpulse.zoomLog, 0, navDamp, delta);
+            const stepAz = eng.dialImpulse.azimuth - nextAz;
+            const stepZoom = eng.dialImpulse.zoomLog - nextZoom;
 
-            const stepAz = eng.navImpulse.azimuth - nextAz;
-            const stepPolar = eng.navImpulse.polar - nextPolar;
-            const stepZoom = eng.navImpulse.zoomLog - nextZoom;
-
-            eng.navImpulse.azimuth = Math.abs(nextAz) < 0.0004 ? 0 : nextAz;
-            eng.navImpulse.polar = Math.abs(nextPolar) < 0.0004 ? 0 : nextPolar;
-            eng.navImpulse.zoomLog = Math.abs(nextZoom) < 0.0004 ? 0 : nextZoom;
+            eng.dialImpulse.azimuth = Math.abs(nextAz) < 0.0002 ? 0 : nextAz;
+            eng.dialImpulse.zoomLog = Math.abs(nextZoom) < 0.0002 ? 0 : nextZoom;
 
             _navOffset.copy(camera.position).sub(controls.target);
             if (_navOffset.lengthSq() < 1e-8) {
@@ -1168,15 +1142,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             }
             _navSpherical.setFromVector3(_navOffset);
             _navSpherical.theta += stepAz;
-            _navSpherical.phi = THREE.MathUtils.clamp(
-              _navSpherical.phi + stepPolar,
-              0.14,
-              controls.maxPolarAngle
-            );
             _navSpherical.radius = THREE.MathUtils.clamp(
               _navSpherical.radius * Math.exp(stepZoom),
               controls.minDistance,
-              Math.max(4.2, controls.maxDistance || 4.2)
+              Math.max(4.5, controls.maxDistance || 4.5)
             );
             _navOffset.setFromSpherical(_navSpherical);
             camera.position.copy(controls.target).add(_navOffset);
@@ -1363,18 +1332,14 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       gridBounds: null,
       wasGridAutoFramed: false,
       hasSavedPreGridCam: false,
-      activeNavAction: null,
-      navHoldStartTime: 0,
-      navImpulse: { azimuth: 0, polar: 0, zoomLog: 0 },
+      dialImpulse: { azimuth: 0, zoomLog: 0 },
     };
 
     controls.addEventListener('start', () => {
       if (engineRef.current) {
         engineRef.current.cameraAnimating = false;
-        engineRef.current.activeNavAction = null;
-        engineRef.current.navImpulse.azimuth = 0;
-        engineRef.current.navImpulse.polar = 0;
-        engineRef.current.navImpulse.zoomLog = 0;
+        engineRef.current.dialImpulse.azimuth = 0;
+        engineRef.current.dialImpulse.zoomLog = 0;
       }
     });
     controls.addEventListener('change', requestRender);
@@ -2176,69 +2141,43 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     focusCameraOn(cfg.pos, cfg.target);
   };
 
-  const applyNavImpulse = useCallback((action: NavControlAction) => {
-    const eng = engineRef.current;
-    if (!eng) return;
-    eng.cameraAnimating = false;
-    if (action === 'left') {
-      eng.navImpulse.azimuth = THREE.MathUtils.clamp(eng.navImpulse.azimuth + 0.3, -0.75, 0.75);
-    } else if (action === 'right') {
-      eng.navImpulse.azimuth = THREE.MathUtils.clamp(eng.navImpulse.azimuth - 0.3, -0.75, 0.75);
-    } else if (action === 'up') {
-      eng.navImpulse.polar = THREE.MathUtils.clamp(eng.navImpulse.polar - 0.24, -0.6, 0.6);
-    } else if (action === 'down') {
-      eng.navImpulse.polar = THREE.MathUtils.clamp(eng.navImpulse.polar + 0.24, -0.6, 0.6);
-    } else if (action === 'zoomIn') {
-      eng.navImpulse.zoomLog = THREE.MathUtils.clamp(eng.navImpulse.zoomLog - 0.22, -0.6, 0.6);
-    } else if (action === 'zoomOut') {
-      eng.navImpulse.zoomLog = THREE.MathUtils.clamp(eng.navImpulse.zoomLog + 0.22, -0.6, 0.6);
-    }
-    eng.requestRender();
-  }, []);
-
-  const startNavHold = useCallback(
-    (action: NavControlAction, e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      e.stopPropagation();
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore if pointer capture unsupported
-      }
-      const eng = engineRef.current;
-      if (!eng) return;
-      eng.activeNavAction = action;
-      eng.navHoldStartTime = performance.now();
-      applyNavImpulse(action);
-    },
-    [applyNavImpulse]
-  );
-
-  const stopNavHold = useCallback(() => {
-    const eng = engineRef.current;
-    if (!eng) return;
-    eng.activeNavAction = null;
-  }, []);
-
   useEffect(() => {
-    const onGlobalRelease = () => stopNavHold();
-    window.addEventListener('pointerup', onGlobalRelease);
-    window.addEventListener('pointercancel', onGlobalRelease);
-    window.addEventListener('blur', onGlobalRelease);
-    return () => {
-      window.removeEventListener('pointerup', onGlobalRelease);
-      window.removeEventListener('pointercancel', onGlobalRelease);
-      window.removeEventListener('blur', onGlobalRelease);
+    const dockEl = bottomDockRef.current;
+    if (!dockEl) return;
+    const syncDockHeight = () => {
+      const h = Math.round(dockEl.getBoundingClientRect().height);
+      if (h > 0) setBottomDockHeight(h);
     };
-  }, [stopNavHold]);
+    syncDockHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncDockHeight);
+    observer.observe(dockEl);
+    return () => observer.disconnect();
+  }, [dockCollapsed, clipPlane]);
+
+  const dialFlashTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (dialFlashTimerRef.current !== null) {
+        window.clearTimeout(dialFlashTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleResetCameraOnly = useCallback(() => {
     const eng = engineRef.current;
     if (!eng) return;
-    eng.activeNavAction = null;
-    eng.navImpulse.azimuth = 0;
-    eng.navImpulse.polar = 0;
-    eng.navImpulse.zoomLog = 0;
+    eng.dialImpulse.azimuth = 0;
+    eng.dialImpulse.zoomLog = 0;
+    setDialResetFlash(true);
+    if (dialFlashTimerRef.current !== null) {
+      window.clearTimeout(dialFlashTimerRef.current);
+    }
+    dialFlashTimerRef.current = window.setTimeout(() => {
+      setDialResetFlash(false);
+      dialFlashTimerRef.current = null;
+    }, 360);
+
     if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
       const c = eng.gridBounds.center;
       eng.controls.maxDistance = Math.max(4.5, eng.gridBounds.fitDist * 1.75);
@@ -2247,6 +2186,135 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
     }
   }, [explodeAmount, focusCameraOn]);
+
+  const handleDialPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const dialEl = dialRef.current;
+    if (!dialEl) return;
+    const rect = dialEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = e.clientX - cx;
+    const dy = e.clientY - cy;
+
+    dialGestureRef.current = {
+      ...dialGestureRef.current,
+      pointerId: e.pointerId,
+      cx,
+      cy,
+      radius: Math.max(rect.width / 2, 1),
+      startX: e.clientX,
+      startY: e.clientY,
+      lastAngle: Math.atan2(dy, dx),
+      lastDist: Math.hypot(dx, dy),
+      moved: false,
+    };
+
+    const eng = engineRef.current;
+    if (eng) {
+      eng.cameraAnimating = false;
+    }
+    setDialActive(true);
+  }, []);
+
+  const handleDialPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const g = dialGestureRef.current;
+    if (g.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const eng = engineRef.current;
+    if (!eng) return;
+
+    const dx = e.clientX - g.cx;
+    const dy = e.clientY - g.cy;
+    const dist = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+
+    if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 5) {
+      g.moved = true;
+    }
+
+    // 1-finger circular rotation around dial center via Math.atan2
+    if (dist >= 10 && g.lastDist >= 10) {
+      let dAngle = angle - g.lastAngle;
+      if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+      if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+      dAngle = THREE.MathUtils.clamp(dAngle, -0.6, 0.6);
+      eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
+        eng.dialImpulse.azimuth - dAngle * 1.15,
+        -1.6,
+        1.6
+      );
+    }
+
+    // Radial inward (zoom in) / outward (zoom out)
+    const maxR = g.radius * 1.2;
+    const clampedDist = Math.min(dist, maxR);
+    const clampedLastDist = Math.min(g.lastDist, maxR);
+    const deltaDist = clampedDist - clampedLastDist;
+    if (Math.abs(deltaDist) > 0.05) {
+      eng.dialImpulse.zoomLog = THREE.MathUtils.clamp(
+        eng.dialImpulse.zoomLog + (deltaDist / g.radius) * 1.65,
+        -0.9,
+        0.9
+      );
+    }
+
+    g.lastAngle = angle;
+    g.lastDist = dist;
+    eng.requestRender();
+  }, []);
+
+  const handleDialPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const g = dialGestureRef.current;
+      if (g.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore if pointer capture is already released
+      }
+
+      const wasTap = !g.moved;
+      const distFromCenter = Math.hypot(e.clientX - g.cx, e.clientY - g.cy);
+      const centerThreshold = g.radius * 0.52;
+      g.pointerId = null;
+      setDialActive(false);
+
+      if (wasTap && distFromCenter <= centerThreshold) {
+        const now = performance.now();
+        if (now - g.lastTapTime <= 340) {
+          g.lastTapTime = 0;
+          handleResetCameraOnly();
+        } else {
+          g.lastTapTime = now;
+        }
+      }
+    },
+    [handleResetCameraOnly]
+  );
+
+  const handleDialPointerCancel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const g = dialGestureRef.current;
+    if (g.pointerId === e.pointerId) {
+      g.pointerId = null;
+      setDialActive(false);
+    }
+  }, []);
 
   const handleRetryLoading = () => {
     setLoadError(null);
@@ -2574,132 +2642,6 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         )}
       </div>
 
-      {/* Compact Top-Right One-Thumb 3D Navigation Control Pad */}
-      <div
-        aria-label="3D camera navigation controls"
-        onContextMenu={(e) => e.preventDefault()}
-        className={`absolute top-[5.25rem] sm:top-14 z-20 bg-zinc-950/85 border border-zinc-700/80 rounded-xl p-1.5 shadow-xl select-none touch-none transition-[right] duration-200 ${
-          activeDrawer !== 'none'
-            ? 'right-3 sm:right-[calc(min(410px,calc(100vw-24px))+1rem)]'
-            : 'right-3'
-        }`}
-      >
-        <div className="grid grid-cols-3 gap-1">
-          <div />
-          <button
-            type="button"
-            aria-label="Rotate up"
-            title="Rotate Up (hold to tilt)"
-            onPointerDown={(e) => startNavHold('up', e)}
-            onPointerUp={stopNavHold}
-            onPointerCancel={stopNavHold}
-            onLostPointerCapture={stopNavHold}
-            onClick={(e) => {
-              if (e.detail === 0) applyNavImpulse('up');
-            }}
-            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
-          >
-            <ChevronUp className="w-4 h-4" />
-          </button>
-          <div />
-
-          <button
-            type="button"
-            aria-label="Rotate left"
-            title="Rotate Left (hold to orbit)"
-            onPointerDown={(e) => startNavHold('left', e)}
-            onPointerUp={stopNavHold}
-            onPointerCancel={stopNavHold}
-            onLostPointerCapture={stopNavHold}
-            onClick={(e) => {
-              if (e.detail === 0) applyNavImpulse('left');
-            }}
-            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Reset camera view"
-            title="Reset Camera View"
-            onClick={handleResetCameraOnly}
-            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-700/80 text-sky-400 flex items-center justify-center touch-none transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Rotate right"
-            title="Rotate Right (hold to orbit)"
-            onPointerDown={(e) => startNavHold('right', e)}
-            onPointerUp={stopNavHold}
-            onPointerCancel={stopNavHold}
-            onLostPointerCapture={stopNavHold}
-            onClick={(e) => {
-              if (e.detail === 0) applyNavImpulse('right');
-            }}
-            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-
-          <div />
-          <button
-            type="button"
-            aria-label="Rotate down"
-            title="Rotate Down (hold to tilt)"
-            onPointerDown={(e) => startNavHold('down', e)}
-            onPointerUp={stopNavHold}
-            onPointerCancel={stopNavHold}
-            onLostPointerCapture={stopNavHold}
-            onClick={(e) => {
-              if (e.detail === 0) applyNavImpulse('down');
-            }}
-            className="w-8 h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center touch-none transition-colors"
-          >
-            <ChevronDown className="w-4 h-4" />
-          </button>
-          <div />
-        </div>
-
-        <div className="mt-1.5 pt-1.5 border-t border-zinc-800/90 grid grid-cols-2 gap-1">
-          <button
-            type="button"
-            aria-label="Zoom out"
-            title="Zoom Out (hold)"
-            onPointerDown={(e) => startNavHold('zoomOut', e)}
-            onPointerUp={stopNavHold}
-            onPointerCancel={stopNavHold}
-            onLostPointerCapture={stopNavHold}
-            onClick={(e) => {
-              if (e.detail === 0) applyNavImpulse('zoomOut');
-            }}
-            className="h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-0.5 text-[11px] font-mono touch-none transition-colors"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-            <span>-</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            title="Zoom In (hold)"
-            onPointerDown={(e) => startNavHold('zoomIn', e)}
-            onPointerUp={stopNavHold}
-            onPointerCancel={stopNavHold}
-            onLostPointerCapture={stopNavHold}
-            onClick={(e) => {
-              if (e.detail === 0) applyNavImpulse('zoomIn');
-            }}
-            className="h-8 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 active:bg-sky-500 active:text-zinc-950 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-0.5 text-[11px] font-mono touch-none transition-colors"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-            <span>+</span>
-          </button>
-        </div>
-      </div>
-
       {/* Top-Left 3D Structure Identification Quiz HUD */}
       {quizActive && currentQuizTarget && (
         <div className="absolute top-16 left-3 z-20 w-[min(400px,calc(100vw-24px))] bg-zinc-950 border border-sky-500/60 rounded-xl p-4 text-zinc-100 space-y-3 shadow-2xl">
@@ -2816,8 +2758,45 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onSubmitSaveView={handleSaveCurrentView}
       />
 
+      {/* Minimal Bottom-Right Circular Touch Dial (~115px) */}
+      <div
+        ref={dialRef}
+        role="application"
+        aria-label="Circular touch dial: drag around to rotate, drag inward to zoom in, drag outward to zoom out, double-tap center to reset camera"
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={handleDialPointerDown}
+        onPointerMove={handleDialPointerMove}
+        onPointerUp={handleDialPointerUp}
+        onPointerCancel={handleDialPointerCancel}
+        onLostPointerCapture={handleDialPointerCancel}
+        style={{ bottom: `${bottomDockHeight + 20}px` }}
+        className={`absolute z-20 w-[115px] h-[115px] rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center transition-[right,border-color,background-color] duration-150 ${
+          activeDrawer !== 'none'
+            ? 'right-3 sm:right-[calc(min(410px,calc(100vw-24px))+1.25rem)]'
+            : 'right-3 sm:right-5'
+        } ${
+          dialActive
+            ? 'bg-zinc-950/65 border border-sky-400/55 shadow-[0_4px_24px_rgba(0,0,0,0.55),inset_0_0_16px_rgba(56,189,248,0.1)]'
+            : 'bg-zinc-950/45 border border-white/20 shadow-[0_4px_20px_rgba(0,0,0,0.45),inset_0_0_14px_rgba(255,255,255,0.04)] hover:border-white/30'
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none rounded-full transition-all duration-150 ${
+            dialResetFlash
+              ? 'w-3.5 h-3.5 bg-sky-300 shadow-[0_0_12px_rgba(125,211,252,0.9)]'
+              : dialActive
+                ? 'w-2.5 h-2.5 bg-sky-400/90'
+                : 'w-2 h-2 bg-white/65'
+          }`}
+        />
+      </div>
+
       {/* Persistent System Layer Bar + Collapsible Bottom Control Dock */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(1080px,96vw)] flex flex-col gap-1.5">
+      <div
+        ref={bottomDockRef}
+        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(1080px,96vw)] flex flex-col gap-1.5"
+      >
         {/* Persistent System Layer Bar: Independent Show/Hide, Isolate, & Show All */}
         <div
           className="bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto shadow-2xl"
