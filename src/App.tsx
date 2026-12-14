@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
-import { AlertCircle, CreditCard, ExternalLink, Loader2, LogOut, Menu, X } from 'lucide-react';
+import { AlertCircle, CreditCard, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
 import { CurriculumExplorer } from './components/CurriculumExplorer';
@@ -15,6 +15,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { SavedViewsManager } from './components/SavedViewsManager';
 import { StudentProfileMenu } from './components/StudentProfileMenu';
 import { StudyTimerView } from './components/StudyTimerView';
+import { Subjects19PyqBank } from './components/Subjects19PyqBank';
 import { SubscriptionUpgradeView } from './components/SubscriptionUpgradeView';
 import { YearlyReceiptModal } from './components/YearlyReceiptModal';
 import { auth } from './firebase';
@@ -827,28 +828,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'subjects19' && (
-          <section
-            aria-label="19 Subjects & PYQs"
-            className="relative w-full h-[calc(100vh-4rem)] bg-white"
-          >
-            <a
-              href="https://marvelous-babka-2f91c9.netlify.app"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-semibold border border-slate-700 shadow-sm transition-colors whitespace-nowrap"
-            >
-              <span>Open in New Tab</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-            <iframe
-              src="https://marvelous-babka-2f91c9.netlify.app"
-              title="MedPlus Sachu 19 MBBS Subjects & PYQ Bank"
-              className="w-full h-full border-0 block bg-white"
-              allow="fullscreen"
-            />
-          </section>
-        )}
+        {activeView === 'subjects19' && <Subjects19PyqBank />}
 
         {activeView === 'admin' && isAdmin && (
           <AdminDashboardView userProfile={userProfile} />
