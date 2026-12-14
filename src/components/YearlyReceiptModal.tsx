@@ -9,7 +9,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { formatDateDDMMYYYY, UserProfile } from '../services/studyFirebaseService';
+import {
+  formatDateDDMMYYYY,
+  resolveEffectivePlan,
+  UserProfile,
+} from '../services/studyFirebaseService';
 
 interface YearlyReceiptModalProps {
   userProfile: UserProfile;
@@ -32,7 +36,8 @@ export function YearlyReceiptModal({
   dismissing = false,
   onDismiss,
 }: YearlyReceiptModalProps) {
-  const isMonthly = userProfile.subscriptionPlan === 'monthly';
+  const effectivePlan = resolveEffectivePlan(userProfile);
+  const isMonthly = effectivePlan === 'monthly';
   const isAdminFree = userProfile.grantType === 'admin_free';
   const planDays = isMonthly ? 30 : 365;
   const planDurationMs = planDays * 24 * 60 * 60 * 1000;
@@ -68,11 +73,12 @@ export function YearlyReceiptModal({
           heading: 'Congratulations! You got Monthly Subscription Access by Admin',
           badgeTitle: 'MedPlus Sachu Monthly Pro Unlocked',
           subtitle: 'Complimentary Monthly Access Granted by Admin',
+          validityDuration: '30 Days',
           validLabel: 'Valid Until (30 Days)',
           basePrice: '₹0.00',
           gst: '₹0.00',
           total: '₹0.00',
-          modeLabel: 'Complimentary Admin Grant',
+          modeLabel: 'Complimentary Admin Grant · Monthly',
           receiptTitle: 'Monthly Subscription Access by Admin',
         };
       }
@@ -80,6 +86,7 @@ export function YearlyReceiptModal({
         heading: 'Congratulations! You got Monthly Subscription',
         badgeTitle: 'MedPlus Sachu Monthly Pro Unlocked',
         subtitle: 'Your 30-day MedPlus Sachu Pro billing receipt is ready below.',
+        validityDuration: '30 Days',
         validLabel: 'Valid Until (30 Days)',
         basePrice: '₹24.58',
         gst: '₹4.42',
@@ -94,11 +101,12 @@ export function YearlyReceiptModal({
         heading: 'Congratulations! You got Yearly Subscription Access by Admin',
         badgeTitle: 'MedPlus Sachu Yearly Pro Unlocked',
         subtitle: 'Complimentary Yearly Access Granted by Admin',
-        validLabel: 'Valid Until (1 Year)',
+        validityDuration: '365 Days',
+        validLabel: 'Valid Until (365 Days)',
         basePrice: '₹0.00',
         gst: '₹0.00',
         total: '₹0.00',
-        modeLabel: 'Complimentary Admin Grant',
+        modeLabel: 'Complimentary Admin Grant · Yearly',
         receiptTitle: 'Yearly Subscription Access by Admin',
       };
     }
@@ -106,8 +114,9 @@ export function YearlyReceiptModal({
     return {
       heading: 'Congratulations! You got Yearly Subscription',
       badgeTitle: 'MedPlus Sachu Yearly Pro Unlocked',
-      subtitle: 'Your 1-year MedPlus Sachu Pro billing receipt is ready below.',
-      validLabel: 'Valid Until (1 Year)',
+      subtitle: 'Your 365-day MedPlus Sachu Pro billing receipt is ready below.',
+      validityDuration: '365 Days',
+      validLabel: 'Valid Until (365 Days)',
       basePrice: '₹168.64',
       gst: '₹30.36',
       total: '₹199.00',
@@ -147,9 +156,9 @@ export function YearlyReceiptModal({
       <div><span class="label">Student Name</span><strong>${safeName}</strong></div>
       <div><span class="label">Email</span><strong>${safeEmail || '—'}</strong></div>
       <div><span class="label">Invoice ID</span><strong>${invoiceId}</strong></div>
-      <div><span class="label">Access Mode</span><strong>${billing.modeLabel}</strong></div>
+      <div><span class="label">Plan &amp; Validity</span><strong>${billing.modeLabel} (${billing.validityDuration})</strong></div>
       <div><span class="label">Activation Date</span><strong>${activationDateLabel}</strong></div>
-      <div><span class="label">Valid Until</span><strong>${validUntilDateLabel}</strong></div>
+      <div><span class="label">${billing.validLabel}</span><strong>${validUntilDateLabel}</strong></div>
     </div>
     <div class="row"><span>App Base Price</span><span>${billing.basePrice}</span></div>
     <div class="row"><span>GST (18%)</span><span>${billing.gst}</span></div>
@@ -289,16 +298,22 @@ export function YearlyReceiptModal({
               </div>
             </div>
             <div>
+              <div className="text-[11px] text-slate-500">Plan Validity</div>
+              <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                {billing.validityDuration}
+              </div>
+            </div>
+            <div>
               <div className="text-[11px] text-slate-500">Activation Date</div>
               <div className="font-mono font-semibold text-slate-900 tabular-nums">
                 {activationDateLabel}
               </div>
             </div>
-            <div>
-              <div className="text-[11px] text-slate-500">{billing.validLabel}</div>
-              <div className="font-mono font-semibold text-teal-700 tabular-nums">
+            <div className="col-span-2 pt-1 border-t border-slate-200/80 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500">{billing.validLabel}</span>
+              <span className="font-mono font-semibold text-teal-700 tabular-nums">
                 {validUntilDateLabel}
-              </div>
+              </span>
             </div>
           </div>
 

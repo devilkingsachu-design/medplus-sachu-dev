@@ -102,6 +102,8 @@ export interface UserProfile {
   totalActiveSeconds: number;
   lastVisitedAtMs: number;
   isOnline: boolean;
+  plan?: 'free_trial' | 'monthly' | 'yearly' | 'free' | string;
+  subscriptionType?: 'monthly' | 'yearly' | string | null;
   subscriptionPlan: 'free_trial' | 'monthly' | 'yearly' | 'free' | string;
   subscriptionStatus: 'active' | 'expired' | 'revoked' | string;
   isSubscribed?: boolean;
@@ -232,10 +234,22 @@ export function formatLastSeenRelative(
   return `Last seen: ${formatDateDDMMYYYY(lastVisitedAtMs)}`;
 }
 
+export function resolveEffectivePlan(
+  profile: Pick<UserProfile, 'plan' | 'subscriptionType' | 'subscriptionPlan'>
+): string {
+  const candidate =
+    (typeof profile.plan === 'string' && profile.plan.trim()) ||
+    (typeof profile.subscriptionType === 'string' && profile.subscriptionType.trim()) ||
+    (typeof profile.subscriptionPlan === 'string' && profile.subscriptionPlan.trim()) ||
+    'free_trial';
+  return candidate.trim().toLowerCase();
+}
+
 export function hasActiveAccess(profile: UserProfile, nowMs: number = Date.now()): boolean {
   if (profile.role === 'admin') return true;
+  const effectivePlan = resolveEffectivePlan(profile);
   if (
-    profile.subscriptionPlan === 'free' ||
+    effectivePlan === 'free' ||
     profile.subscriptionStatus === 'expired' ||
     profile.subscriptionStatus === 'revoked' ||
     profile.isSubscribed === false
@@ -260,9 +274,16 @@ export function getSubscriptionBadgeLabel(
   if (!hasActiveAccess(profile, nowMs)) {
     return 'Plan Expired';
   }
-  if (profile.subscriptionPlan === 'free_trial') {
+  const effectivePlan = resolveEffectivePlan(profile);
+  if (effectivePlan === 'free_trial') {
     const days = getDaysRemaining(profile.subscriptionEndsAtMs, nowMs);
     return `Free Trial: ${days} ${days === 1 ? 'day' : 'days'} left`;
+  }
+  if (effectivePlan === 'monthly') {
+    return `Monthly Pro until ${formatDateDDMMYYYY(profile.subscriptionEndsAtMs)}`;
+  }
+  if (effectivePlan === 'yearly') {
+    return `Yearly Pro until ${formatDateDDMMYYYY(profile.subscriptionEndsAtMs)}`;
   }
   return `Pro Active until ${formatDateDDMMYYYY(profile.subscriptionEndsAtMs)}`;
 }
@@ -314,12 +335,29 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
   const trialEndsMs = toMillis(data.trialEndsAt);
   const subEndsMs = toMillis(data.subscriptionEndsAt) || toMillis(data.subscriptionEndDate);
 
+  const rawPlanCandidate =
+    typeof data.plan === 'string' && data.plan.trim()
+      ? data.plan.trim().toLowerCase()
+      : typeof data.subscriptionType === 'string' && data.subscriptionType.trim()
+        ? data.subscriptionType.trim().toLowerCase()
+        : typeof data.subscriptionPlan === 'string' && data.subscriptionPlan.trim()
+          ? data.subscriptionPlan.trim().toLowerCase()
+          : 'free_trial';
+
   const rawPlan =
-    typeof data.subscriptionPlan === 'string' && data.subscriptionPlan.trim()
-      ? data.subscriptionPlan
-      : typeof data.plan === 'string' && data.plan.trim()
-        ? data.plan
-        : 'free_trial';
+    rawPlanCandidate === 'monthly' ||
+    rawPlanCandidate === 'yearly' ||
+    rawPlanCandidate === 'free' ||
+    rawPlanCandidate === 'free_trial'
+      ? rawPlanCandidate
+      : rawPlanCandidate;
+
+  const rawSubscriptionType =
+    typeof data.subscriptionType === 'string' && data.subscriptionType.trim()
+      ? data.subscriptionType.trim().toLowerCase()
+      : rawPlan === 'monthly' || rawPlan === 'yearly'
+        ? rawPlan
+        : null;
 
   const rawStatus =
     typeof data.subscriptionStatus === 'string' && data.subscriptionStatus.trim()
@@ -356,6 +394,8 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
         : 0,
     lastVisitedAtMs: toMillis(data.lastVisitedAt) || createdMs,
     isOnline: data.isOnline === true,
+    plan: rawPlan,
+    subscriptionType: rawSubscriptionType,
     subscriptionPlan: rawPlan,
     subscriptionStatus: rawStatus,
     isSubscribed: typeof data.isSubscribed === 'boolean' ? data.isSubscribed : undefined,
@@ -447,6 +487,7 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       lastVisitedAt: serverTimestamp(),
       isOnline: true,
       subscriptionPlan: 'free_trial',
+      plan: 'free_trial',
       subscriptionStatus: 'active',
       trialEndsAt: trialEndsTs,
       subscriptionEndsAt: trialEndsTs,
@@ -471,6 +512,8 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
       totalActiveSeconds: 0,
       lastVisitedAtMs: nowMs,
       isOnline: true,
+      plan: 'free_trial',
+      subscriptionType: null,
       subscriptionPlan: 'free_trial',
       subscriptionStatus: 'active',
       trialEndsAtMs: trialEndsMs,
@@ -795,6 +838,7 @@ export async function approvePaymentRequest(
 
       tx.update(userRef, {
         plan: request.plan,
+        subscriptionType: request.plan,
         isSubscribed: true,
         subscriptionEndDate: Timestamp.fromMillis(updatedEndsMs),
         subscriptionPlan: request.plan,
@@ -832,41 +876,34 @@ export async function rejectPaymentRequest(requestId: string): Promise<void> {
   }
 }
 
-export async function grantUserSubscriptionDays(
+export async function grantUserSubscriptionPlan(
   uid: string,
-  days: 30 | 365,
+  plan: SubscriptionPlanId,
   grantType: GrantType = 'paid'
 ): Promise<number> {
   const userRef = doc(db, 'users', uid);
-  const planId: SubscriptionPlanId = days === 365 ? 'yearly' : 'monthly';
+  const planId: SubscriptionPlanId = plan === 'monthly' ? 'monthly' : 'yearly';
+  const days: 30 | 365 = planId === 'monthly' ? 30 : 365;
 
   try {
-    const newExpiryMs = await runTransaction(db, async (tx) => {
-      const userSnap = await tx.get(userRef);
-      const nowMs = Date.now();
-      const currentEndsMs = userSnap.exists()
-        ? toMillis(userSnap.data().subscriptionEndsAt)
-        : 0;
-      const baseMs = Math.max(nowMs, currentEndsMs);
-      const updatedEndsMs = baseMs + days * DAY_MS;
+    const nowMs = Date.now();
+    const updatedEndsMs = nowMs + days * DAY_MS;
 
-      tx.update(userRef, {
-        plan: planId,
-        isSubscribed: true,
-        subscriptionEndDate: Timestamp.fromMillis(updatedEndsMs),
-        subscriptionPlan: planId,
-        subscriptionStatus: 'active',
-        subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
-        grantType,
-        showWelcomeReceipt: true,
-        grantedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      return updatedEndsMs;
+    await updateDoc(userRef, {
+      plan: planId,
+      subscriptionType: planId,
+      isSubscribed: true,
+      subscriptionEndDate: Timestamp.fromMillis(updatedEndsMs),
+      subscriptionPlan: planId,
+      subscriptionStatus: 'active',
+      subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
+      grantType,
+      showWelcomeReceipt: true,
+      grantedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
 
-    return newExpiryMs;
+    return updatedEndsMs;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
@@ -889,6 +926,7 @@ export async function revokeUserSubscription(uid: string): Promise<void> {
   try {
     await updateDoc(userRef, {
       plan: 'free',
+      subscriptionType: null,
       isSubscribed: false,
       subscriptionEndDate: null,
       subscriptionPlan: 'free',

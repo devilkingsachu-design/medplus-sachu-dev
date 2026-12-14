@@ -16,6 +16,7 @@ import {
   getSubscriptionBadgeLabel,
   hasActiveAccess,
   PaymentRequestRecord,
+  resolveEffectivePlan,
   SUBSCRIPTION_PLANS,
   submitPaymentRequest,
   SubscriptionPlanId,
@@ -62,6 +63,7 @@ export function SubscriptionUpgradeView({
   const maskedUpiId = getMaskedUpiId(UPI_ID);
   const planInfo = SUBSCRIPTION_PLANS[selectedPlan];
   const activeAccess = hasActiveAccess(userProfile);
+  const effectivePlan = resolveEffectivePlan(userProfile);
   const statusLabel = getSubscriptionBadgeLabel(userProfile);
 
   const pendingRequest = paymentRequests.find((req) => req.status === 'pending') ?? null;
@@ -204,8 +206,7 @@ export function SubscriptionUpgradeView({
           </p>
 
           {activeAccess &&
-            (userProfile.subscriptionPlan === 'yearly' ||
-              userProfile.subscriptionPlan === 'monthly') &&
+            (effectivePlan === 'yearly' || effectivePlan === 'monthly') &&
             onViewReceipt && (
               <div className="pt-2">
                 <button
@@ -215,7 +216,7 @@ export function SubscriptionUpgradeView({
                 >
                   <Receipt className="w-3.5 h-3.5" />
                   <span>
-                    View {userProfile.subscriptionPlan === 'monthly' ? 'Monthly' : 'Yearly'} Billing Receipt
+                    View {effectivePlan === 'monthly' ? 'Monthly' : 'Yearly'} Billing Receipt
                   </span>
                 </button>
               </div>
