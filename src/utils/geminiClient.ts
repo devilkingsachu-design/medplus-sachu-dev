@@ -1,5 +1,3 @@
-import { GoogleGenAI, Type } from '@google/genai';
-
 declare const process: {
   env: {
     VITE_GEMINI_API_KEY?: string;
@@ -7,7 +5,16 @@ declare const process: {
   };
 };
 
-export { Type as GeminiSchemaType };
+export enum GeminiSchemaType {
+  TYPE_UNSPECIFIED = 'TYPE_UNSPECIFIED',
+  STRING = 'STRING',
+  NUMBER = 'NUMBER',
+  INTEGER = 'INTEGER',
+  BOOLEAN = 'BOOLEAN',
+  ARRAY = 'ARRAY',
+  OBJECT = 'OBJECT',
+  NULL = 'NULL',
+}
 
 export const GEMINI_MODEL_CASCADE = [
   'gemini-3.8-flash',
@@ -21,7 +28,8 @@ export interface GeminiClientCallOptions {
   systemInstruction: string;
   responseSchema?: Record<string, unknown>;
   models?: readonly string[];
-  retryPrimaryDelayMs?: number;
+  retryDelayMs?: number;
+  maxRetriesPerModel?: number;
 }
 
 export interface GeminiClientJsonResult<T> {
@@ -33,7 +41,19 @@ export interface GeminiClientJsonResult<T> {
 export interface GeminiErrorInfo {
   status: number;
   message: string;
-  kind: 'busy' | 'not_found' | 'auth' | 'bad_request' | 'offline' | 'other';
+  kind: 'busy' | 'not_found' | 'auth' | 'bad_request' | 'network' | 'other';
+}
+
+class GeminiHttpError extends Error {
+  status: number;
+  statusText: string;
+
+  constructor(status: number, statusText: string, message: string) {
+    super(message);
+    this.name = 'GeminiHttpError';
+    this.status = status;
+    this.statusText = statusText;
+  }
 }
 
 export function getGeminiApiKey(): string {
@@ -42,7 +62,7 @@ export function getGeminiApiKey(): string {
     process.env.VITE_GEMINI_API_KEY ||
     process.env.GEMINI_API_KEY ||
     '';
-  const cleaned = String(raw).trim();
+  const cleaned = String(raw).replace(/\s+/g, '').replace(/^['"]|['"]$/g, '').trim();
   if (!cleaned || cleaned === 'MY_GEMINI_API_KEY') {
     return '';
   }
@@ -63,21 +83,25 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
       status: 0,
-      message:
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : 'You appear to be offline. Please check your internet connection.',
-      kind: 'offline',
+      message: 'You appear to be offline. Please check your internet connection.',
+      kind: 'network',
     };
   }
 
   const record =
     err && typeof err === 'object'
-      ? (err as { status?: unknown; code?: unknown; statusCode?: unknown; message?: unknown })
+      ? (err as {
+          status?: unknown;
+          code?: unknown;
+          statusCode?: unknown;
+          statusText?: unknown;
+          message?: unknown;
+        })
       : {};
 
   let status = Number(record.status ?? record.code ?? record.statusCode ?? 0);
   if (!Number.isFinite(status)) status = 0;
+  const statusText = typeof record.statusText === 'string' ? record.statusText.trim() : '';
 
   let rawMessage =
     err instanceof Error
@@ -90,7 +114,6 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
   let cleanMessage = rawMessage;
   let apiStatusText = '';
 
-  // Unwrap JSON error payloads embedded in SDK error.message (e.g. {"error":{"code":403,"message":"..."}})
   const jsonStart = rawMessage.indexOf('{');
   if (jsonStart !== -1) {
     const candidateJson = rawMessage.slice(jsonStart);
@@ -114,7 +137,7 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
         }
       }
     } catch {
-      // Keep original rawMessage if not parseable JSON
+      // Keep original message if not parseable JSON
     }
   }
 
@@ -125,7 +148,7 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
     }
   }
 
-  const combined = `${apiStatusText} ${cleanMessage} ${rawMessage}`;
+  const combined = `${apiStatusText} ${statusText} ${cleanMessage} ${rawMessage}`;
 
   if (
     status === 503 ||
@@ -136,15 +159,28 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
   ) {
     return {
       status: status || 503,
-      message: cleanMessage || rawMessage || 'Gemini API rate limit or service unavailable.',
+      message: formatWithStatus(status || 503, apiStatusText || statusText, cleanMessage),
       kind: 'busy',
+    };
+  }
+
+  if (
+    err instanceof TypeError ||
+    /Failed to fetch|NetworkError|Load failed|ERR_INTERNET_DISCONNECTED|network request failed/i.test(
+      combined
+    )
+  ) {
+    return {
+      status,
+      message: cleanMessage || 'Failed to fetch from Gemini API. Check network connectivity.',
+      kind: 'network',
     };
   }
 
   if (status === 404 || /\bNOT_FOUND\b|not found for API version|is not found/i.test(combined)) {
     return {
       status: status || 404,
-      message: formatWithStatus(status || 404, apiStatusText, cleanMessage),
+      message: formatWithStatus(status || 404, apiStatusText || statusText, cleanMessage),
       kind: 'not_found',
     };
   }
@@ -158,7 +194,7 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
   ) {
     return {
       status: status || 403,
-      message: formatWithStatus(status || 403, apiStatusText, cleanMessage),
+      message: formatWithStatus(status || 403, apiStatusText || statusText, cleanMessage),
       kind: 'auth',
     };
   }
@@ -166,23 +202,15 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
   if (status === 400 || /\bINVALID_ARGUMENT\b/i.test(combined)) {
     return {
       status: status || 400,
-      message: formatWithStatus(status || 400, apiStatusText, cleanMessage),
+      message: formatWithStatus(status || 400, apiStatusText || statusText, cleanMessage),
       kind: 'bad_request',
-    };
-  }
-
-  if (/Failed to fetch|NetworkError|Load failed|ERR_INTERNET_DISCONNECTED/i.test(combined)) {
-    return {
-      status,
-      message: cleanMessage || 'Network error while contacting Gemini API.',
-      kind: 'offline',
     };
   }
 
   return {
     status,
     message:
-      formatWithStatus(status, apiStatusText, cleanMessage) ||
+      formatWithStatus(status, apiStatusText || statusText, cleanMessage) ||
       'Unexpected error while calling Gemini API.',
     kind: 'other',
   };
@@ -206,9 +234,9 @@ export function classifyGeminiClientError(err: unknown): {
 } {
   const info = extractGeminiErrorInfo(err);
   if (info.kind === 'busy') return { retryable: true, category: 'busy' };
+  if (info.kind === 'network') return { retryable: true, category: 'offline' };
   if (info.kind === 'not_found') return { retryable: true, category: 'not_found' };
   if (info.kind === 'auth') return { retryable: false, category: 'auth' };
-  if (info.kind === 'offline') return { retryable: false, category: 'offline' };
   if (info.kind === 'bad_request') return { retryable: false, category: 'validation' };
   return { retryable: false, category: 'other' };
 }
@@ -328,6 +356,116 @@ function extractJsonText<T>(rawText: string): T {
   }
 }
 
+interface GeminiRestResponse {
+  candidates?: Array<{
+    finishReason?: string;
+    content?: {
+      parts?: Array<{ text?: string; thought?: boolean }>;
+    };
+  }>;
+  promptFeedback?: {
+    blockReason?: string;
+  };
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+async function callGeminiRestOnce(
+  model: string,
+  apiKey: string,
+  promptText: string,
+  systemInstruction: string
+): Promise<string> {
+  const cleanModel = model.replace(/^models\//i, '').trim();
+  const safeEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    cleanModel
+  )}:generateContent`;
+  const url = `${safeEndpoint}?key=${encodeURIComponent(apiKey)}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemInstruction }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: promptText }],
+        },
+      ],
+    }),
+  });
+
+  const rawBody = await response.text();
+  let parsedBody: GeminiRestResponse | null = null;
+  if (rawBody) {
+    try {
+      parsedBody = JSON.parse(rawBody) as GeminiRestResponse;
+    } catch {
+      parsedBody = null;
+    }
+  }
+
+  if (!response.ok) {
+    const detail =
+      parsedBody?.error?.message?.trim() ||
+      rawBody.trim() ||
+      response.statusText ||
+      `HTTP ${response.status}`;
+    const apiStatus = parsedBody?.error?.status?.trim() || response.statusText || '';
+
+    console.error('[GeminiClient] HTTP error', {
+      endpoint: safeEndpoint,
+      model,
+      status: response.status,
+      statusText: response.statusText,
+      apiStatus,
+      detail,
+    });
+
+    throw new GeminiHttpError(
+      response.status,
+      apiStatus,
+      `HTTP ${response.status}${apiStatus ? ` (${apiStatus})` : ''}: ${detail}`
+    );
+  }
+
+  const candidate = parsedBody?.candidates?.[0];
+  const parts = candidate?.content?.parts ?? [];
+  const textParts = parts
+    .filter((p) => typeof p?.text === 'string' && !p.thought)
+    .map((p) => p.text as string);
+  const combinedText = (
+    textParts.length > 0
+      ? textParts.join('')
+      : parts.map((p) => p?.text ?? '').join('')
+  ).trim();
+
+  if (!combinedText) {
+    const blockReason = parsedBody?.promptFeedback?.blockReason;
+    const finishReason = candidate?.finishReason;
+    console.warn('[GeminiClient] Empty candidate text', {
+      endpoint: safeEndpoint,
+      model,
+      blockReason,
+      finishReason,
+    });
+    if (blockReason) {
+      throw new Error(`Request was blocked by safety filters (${blockReason}).`);
+    }
+    throw new Error(`Empty response returned by ${model}${finishReason ? ` (${finishReason})` : ''}.`);
+  }
+
+  return combinedText;
+}
+
 export async function generateGeminiJson<T>(
   options: GeminiClientCallOptions
 ): Promise<GeminiClientJsonResult<T>> {
@@ -338,32 +476,25 @@ export async function generateGeminiJson<T>(
     options.responseSchema
   );
 
-  const ai = new GoogleGenAI({ apiKey });
   const cascade =
     options.models && options.models.length > 0 ? options.models : GEMINI_MODEL_CASCADE;
-  const retryDelay = options.retryPrimaryDelayMs ?? 2000;
+  const retryDelayMs = options.retryDelayMs ?? 1500;
+  const maxRetriesPerModel = options.maxRetriesPerModel ?? 2;
 
   let lastError: unknown = null;
 
   for (let i = 0; i < cascade.length; i++) {
     const candidateModel = cascade[i];
-    const maxAttempts = i === 0 && retryDelay > 0 ? 2 : 1;
+    const maxAttempts = 1 + maxRetriesPerModel;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        const response = await ai.models.generateContent({
-          model: candidateModel,
-          contents: promptText,
-          config: {
-            systemInstruction: effectiveSystemInstruction,
-          },
-        });
-
-        const rawText = (response.text ?? '').trim();
-        if (!rawText) {
-          throw new Error(`Empty response returned by ${candidateModel}.`);
-        }
-
+        const rawText = await callGeminiRestOnce(
+          candidateModel,
+          apiKey,
+          promptText,
+          effectiveSystemInstruction
+        );
         const parsed = extractJsonText<T>(rawText);
         return {
           data: parsed,
@@ -374,20 +505,30 @@ export async function generateGeminiJson<T>(
         lastError = err;
         const info = extractGeminiErrorInfo(err);
 
-        // Only 503/429 triggers the 2-second busy retry; 404 falls back immediately to next model.
-        if (info.kind === 'busy') {
+        console.warn('[GeminiClient] Attempt failed', {
+          model: candidateModel,
+          attempt: attempt + 1,
+          maxAttempts,
+          kind: info.kind,
+          status: info.status,
+          message: info.message,
+        });
+
+        // Automatically retry up to 2 times (waiting 1.5s) on network "Failed to fetch" or 429/503
+        if (info.kind === 'network' || info.kind === 'busy') {
           if (attempt < maxAttempts - 1) {
-            await delayMs(retryDelay);
+            await delayMs(retryDelayMs);
             continue;
           }
           break;
         }
 
+        // Fall back immediately to next model on 404 NOT_FOUND
         if (info.kind === 'not_found') {
           break;
         }
 
-        // For 400, 403, 401, network errors, or any other concrete failure, surface the exact error immediately.
+        // For 400, 401, 403, or JSON format errors, throw the exact error message immediately
         throw new Error(formatGeminiClientError(err));
       }
     }
