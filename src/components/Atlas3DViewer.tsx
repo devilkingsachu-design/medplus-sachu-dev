@@ -43,6 +43,11 @@ import {
 } from '../data/anatomyCatalogService';
 import { AnatomyPackManager } from '../three/anatomyLoader';
 import {
+  GeminiSchemaType,
+  generateGeminiJson,
+  getGeminiApiKey,
+} from '../utils/geminiClient';
+import {
   createProceduralMicroTextures,
   ProceduralMicroTextures,
 } from '../three/anatomyMaterials';
@@ -265,7 +270,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     [selectedEntry, catalog]
   );
 
-  // Live Gemini 3.8 Flash fallback & cache for rare sub-branches not in local dictionary
+  // Live Gemini fallback & cache for rare sub-branches not in local dictionary
   useEffect(() => {
     if (!richInfo || !selectedEntry) return;
     const key = richInfo.normalizedKey;
@@ -273,67 +278,145 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
       richInfo.hasExactDictionaryMatch ||
       !key ||
       enrichedMapRef.current[key] ||
-      richInfo.mbbsCategory === 'skin'
+      richInfo.mbbsCategory === 'skin' ||
+      !getGeminiApiKey()
     ) {
       return;
     }
 
-    const controller = new AbortController();
+    let cancelled = false;
     setEnrichingKey(key);
 
-    fetch('/api/structure-info', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: richInfo.name,
-        rawName: selectedEntry.raw,
-        category: richInfo.mbbsCategory || 'organ',
-        region: richInfo.region,
-        subGroup: richInfo.subGroup,
-      }),
-      signal: controller.signal,
+    const category = richInfo.mbbsCategory || 'organ';
+    const requiredFieldList =
+      category === 'muscle'
+        ? [
+            'Origin',
+            'Insertion',
+            'Nerve Supply (Root Value)',
+            'Main Actions',
+            'Clinical Testing / Applied Anatomy',
+          ]
+        : category === 'nerve'
+          ? [
+              'Root Value',
+              'Course & Relations',
+              'Motor Supply',
+              'Sensory Supply',
+              'Clinical Lesion / Palsy Signs',
+            ]
+          : category === 'vessel'
+            ? [
+                'Origin / Formation',
+                'Course & Major Branches / Tributaries',
+                'Area of Supply / Drainage',
+                'Clinical / Pulse / Surgical Importance',
+              ]
+            : category === 'bone'
+              ? [
+                  'Location & Landmarks',
+                  'Articulations & Attachments',
+                  'Blood & Nerve Supply',
+                  'Functions',
+                  'Clinical Correlation',
+                ]
+              : [
+                  'Location & Relations',
+                  'Blood & Nerve Supply',
+                  'Lymphatic Drainage',
+                  'Clinical Correlation',
+                ];
+
+    const prompt = `Provide concise, accurate, high-yield Indian MBBS exam details for this anatomical structure:
+- Structure Name: ${richInfo.name}
+- Raw Model Name: ${selectedEntry.raw || richInfo.name}
+- Anatomical Category: ${category}
+- Region / Sub-group: ${richInfo.region}${richInfo.subGroup ? ` (${richInfo.subGroup})` : ''}
+
+Return JSON with:
+1. "latinName": Terminologia Anatomica Latin name.
+2. "fields": Exactly ${requiredFieldList.length} items with labels in this exact order:
+${requiredFieldList.map((l, idx) => `${idx + 1}. "${l}"`).join('\n')}
+Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, including root values or named parent vessels/landmarks).`;
+
+    const schema = {
+      type: GeminiSchemaType.OBJECT,
+      properties: {
+        latinName: { type: GeminiSchemaType.STRING },
+        fields: {
+          type: GeminiSchemaType.ARRAY,
+          items: {
+            type: GeminiSchemaType.OBJECT,
+            properties: {
+              label: { type: GeminiSchemaType.STRING },
+              value: { type: GeminiSchemaType.STRING },
+            },
+            required: ['label', 'value'],
+          },
+        },
+      },
+      required: ['latinName', 'fields'],
+    };
+
+    generateGeminiJson<{
+      latinName?: string;
+      fields?: { label?: string; value?: string }[];
+    }>({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      systemInstruction:
+        'You are an MBBS Anatomy professor generating precise, structured Terminologia Anatomica & Indian MBBS curriculum reference cards.',
+      responseSchema: schema,
+      retryPrimaryDelayMs: 600,
     })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(
-        (data: { latinName?: string; fields?: MBBSInspectorField[]; modelUsed?: string }) => {
-          if (controller.signal.aborted || !Array.isArray(data.fields) || data.fields.length === 0) {
-            return;
-          }
-          const nextItem = {
-            latinName: data.latinName || richInfo.latinName,
-            fields: data.fields,
-            modelUsed: data.modelUsed || 'gemini-3.5-flash-lite',
-          };
-          setEnrichedMap((prev) => {
-            const keys = Object.keys(prev);
-            const trimmed: typeof prev =
-              keys.length >= 120
-                ? Object.fromEntries(keys.slice(keys.length - 119).map((k) => [k, prev[k]]))
-                : { ...prev };
-            trimmed[key] = nextItem;
-            try {
-              localStorage.setItem('medatlas_mbbs_struct_v1', JSON.stringify(trimmed));
-            } catch {
-              // Ignore storage quota issues on mobile
-            }
-            return trimmed;
-          });
+      .then(({ data, modelUsed }) => {
+        if (cancelled || !Array.isArray(data.fields) || data.fields.length === 0) {
+          return;
         }
-      )
+        const tones = ['teal', 'sky', 'amber', 'rose', 'emerald'];
+        const cleanedFields: MBBSInspectorField[] = requiredFieldList.map((expectedLabel, idx) => {
+          const match =
+            data.fields?.find(
+              (f) => f.label?.trim().toLowerCase() === expectedLabel.toLowerCase()
+            ) ?? data.fields?.[idx];
+          return {
+            label: expectedLabel,
+            value: (match?.value || 'Anatomical reference unavailable.').trim(),
+            tone: tones[idx % tones.length] as MBBSInspectorField['tone'],
+          };
+        });
+
+        const nextItem = {
+          latinName: (data.latinName || richInfo.latinName).trim(),
+          fields: cleanedFields,
+          modelUsed,
+        };
+
+        setEnrichedMap((prev) => {
+          const keys = Object.keys(prev);
+          const trimmed: typeof prev =
+            keys.length >= 120
+              ? Object.fromEntries(keys.slice(keys.length - 119).map((k) => [k, prev[k]]))
+              : { ...prev };
+          trimmed[key] = nextItem;
+          try {
+            localStorage.setItem('medatlas_mbbs_struct_v1', JSON.stringify(trimmed));
+          } catch {
+            // Ignore storage quota issues on mobile
+          }
+          return trimmed;
+        });
+      })
       .catch(() => {
         // Keep instant regional MBBS fallback cleanly on offline/abort
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setEnrichingKey((cur) => (cur === key ? null : cur));
         }
       });
 
     return () => {
-      controller.abort();
+      cancelled = true;
     };
   }, [richInfo, selectedEntry]);
 

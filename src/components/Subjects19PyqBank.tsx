@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   BookOpen,
   CheckCircle2,
@@ -13,8 +12,7 @@ import {
   Stethoscope,
 } from 'lucide-react';
 import { ALL_19_SUBJECTS, ALL_STARTER_PYQS } from '../data/pyqCatalog';
-
-declare const process: { env: { GEMINI_API_KEY?: string } };
+import { GeminiSchemaType, generateGeminiJson } from '../utils/geminiClient';
 
 type NmcTab = 'notes' | 'pyqs';
 
@@ -280,53 +278,17 @@ function writeNmcCache<T>(key: string, value: T): void {
   }
 }
 
-function getGeminiApiKey(): string {
-  const envViteKey = import.meta.env.VITE_GEMINI_API_KEY;
-  const envProcessKey = process.env.GEMINI_API_KEY;
-  const key = String(envViteKey || envProcessKey || '').trim();
-  if (!key || key === 'MY_GEMINI_API_KEY') return '';
-  return key;
-}
-
 async function generateStructuredJson<T>(
   prompt: string,
   responseSchema: Record<string, unknown>,
   systemInstruction: string
 ): Promise<T> {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    throw new Error(
-      'Gemini API key is missing. Set VITE_GEMINI_API_KEY in your environment variables to use AI Answer generation.'
-    );
-  }
-
-  const ai = new GoogleGenAI({ apiKey });
-  const modelCascade = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
-  let lastErr: unknown = null;
-
-  for (const model of modelCascade) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      });
-      const text = (response.text ?? '').replace(/```json|```/g, '').trim();
-      if (text) {
-        return JSON.parse(text) as T;
-      }
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-
-  throw lastErr instanceof Error
-    ? lastErr
-    : new Error('Unable to generate AI response right now. Please try again.');
+  const { data } = await generateGeminiJson<T>({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    systemInstruction,
+    responseSchema,
+  });
+  return data;
 }
 
 export function Subjects19PyqBank() {
@@ -407,13 +369,13 @@ export function Subjects19PyqBank() {
     setErrorMsg('');
     try {
       const schema = {
-        type: Type.OBJECT,
+        type: GeminiSchemaType.OBJECT,
         properties: {
-          topic: { type: Type.STRING },
-          subject: { type: Type.STRING },
-          concepts: { type: Type.ARRAY, items: { type: Type.STRING } },
-          clinical: { type: Type.STRING },
-          pyqs: { type: Type.ARRAY, items: { type: Type.STRING } },
+          topic: { type: GeminiSchemaType.STRING },
+          subject: { type: GeminiSchemaType.STRING },
+          concepts: { type: GeminiSchemaType.ARRAY, items: { type: GeminiSchemaType.STRING } },
+          clinical: { type: GeminiSchemaType.STRING },
+          pyqs: { type: GeminiSchemaType.ARRAY, items: { type: GeminiSchemaType.STRING } },
         },
         required: ['topic', 'subject', 'concepts', 'clinical', 'pyqs'],
       };
@@ -452,47 +414,24 @@ Include:
     setLoading(true);
     setErrorMsg('');
     try {
-      const schema = {
-        type: Type.OBJECT,
+      const itemSchema = {
+        type: GeminiSchemaType.OBJECT,
         properties: {
-          subject: { type: Type.STRING },
-          paper: { type: Type.STRING },
-          essays: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                q: { type: Type.STRING },
-                years: { type: Type.STRING },
-                key: { type: Type.STRING },
-              },
-              required: ['q', 'years', 'key'],
-            },
-          },
-          shortNotes: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                q: { type: Type.STRING },
-                years: { type: Type.STRING },
-                key: { type: Type.STRING },
-              },
-              required: ['q', 'years', 'key'],
-            },
-          },
-          shortAnswers: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                q: { type: Type.STRING },
-                years: { type: Type.STRING },
-                key: { type: Type.STRING },
-              },
-              required: ['q', 'years', 'key'],
-            },
-          },
+          q: { type: GeminiSchemaType.STRING },
+          years: { type: GeminiSchemaType.STRING },
+          key: { type: GeminiSchemaType.STRING },
+        },
+        required: ['q', 'years', 'key'],
+      };
+
+      const schema = {
+        type: GeminiSchemaType.OBJECT,
+        properties: {
+          subject: { type: GeminiSchemaType.STRING },
+          paper: { type: GeminiSchemaType.STRING },
+          essays: { type: GeminiSchemaType.ARRAY, items: itemSchema },
+          shortNotes: { type: GeminiSchemaType.ARRAY, items: itemSchema },
+          shortAnswers: { type: GeminiSchemaType.ARRAY, items: itemSchema },
         },
         required: ['subject', 'paper', 'essays', 'shortNotes', 'shortAnswers'],
       };
@@ -559,17 +498,17 @@ Include:
 
     try {
       const schema = {
-        type: Type.OBJECT,
+        type: GeminiSchemaType.OBJECT,
         properties: {
-          question: { type: Type.STRING },
-          subject: { type: Type.STRING },
-          heading: { type: Type.STRING },
+          question: { type: GeminiSchemaType.STRING },
+          subject: { type: GeminiSchemaType.STRING },
+          heading: { type: GeminiSchemaType.STRING },
           structuredPoints: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: GeminiSchemaType.ARRAY,
+            items: { type: GeminiSchemaType.STRING },
           },
-          clinicalNote: { type: Type.STRING },
-          examinerPearl: { type: Type.STRING },
+          clinicalNote: { type: GeminiSchemaType.STRING },
+          examinerPearl: { type: GeminiSchemaType.STRING },
         },
         required: [
           'question',

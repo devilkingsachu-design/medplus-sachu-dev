@@ -1,4 +1,3 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   collection,
   doc,
@@ -17,8 +16,11 @@ import {
 } from '../data/pyqCatalog';
 import { db } from '../firebase';
 import { EXAM_YEAR_BOUNDS, PyqExamCategory, UnifiedPyqItem } from '../types/pyqBank';
-
-declare const process: { env: { GEMINI_API_KEY?: string } };
+import {
+  GeminiSchemaType,
+  generateGeminiJson,
+  getGeminiApiKey,
+} from '../utils/geminiClient';
 
 const TOPIC_TARGET_MIN_COUNT = 12;
 const LOCAL_STORAGE_KEY = 'medplus_topic_pyqs_v1';
@@ -162,13 +164,7 @@ export async function fetchAllFirestoreCachedExtras(): Promise<UnifiedPyqItem[]>
   }
 }
 
-function getGeminiApiKey(): string {
-  const envViteKey = import.meta.env.VITE_GEMINI_API_KEY;
-  const envProcessKey = process.env.GEMINI_API_KEY;
-  const key = String(envViteKey || envProcessKey || '').trim();
-  if (!key || key === 'MY_GEMINI_API_KEY') return '';
-  return key;
-}
+
 
 function clampExamYear(category: PyqExamCategory, year?: number): number {
   const bounds = EXAM_YEAR_BOUNDS[category] ?? EXAM_YEAR_BOUNDS['NEET PG'];
@@ -232,8 +228,7 @@ export async function silentlyEnsureTopicPyqs(
     return currentMerged;
   }
 
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
+  if (!getGeminiApiKey()) {
     return currentMerged;
   }
 
@@ -248,7 +243,6 @@ export async function silentlyEnsureTopicPyqs(
   const task = (async (): Promise<UnifiedPyqItem[]> => {
     expansionAttemptedSession.add(topicId);
     try {
-      const ai = new GoogleGenAI({ apiKey });
       const existingStemsSummary = currentMerged
         .map((q) => `- ${q.question.slice(0, 90)}`)
         .join('\n');
@@ -277,24 +271,24 @@ Each item must have:
 - highYieldTag: 2-4 word subtopic label`;
 
       const responseSchema = {
-        type: Type.OBJECT,
+        type: GeminiSchemaType.OBJECT,
         properties: {
           questions: {
-            type: Type.ARRAY,
+            type: GeminiSchemaType.ARRAY,
             items: {
-              type: Type.OBJECT,
+              type: GeminiSchemaType.OBJECT,
               properties: {
-                examCategory: { type: Type.STRING },
-                sourceBadge: { type: Type.STRING },
-                year: { type: Type.INTEGER },
-                question: { type: Type.STRING },
+                examCategory: { type: GeminiSchemaType.STRING },
+                sourceBadge: { type: GeminiSchemaType.STRING },
+                year: { type: GeminiSchemaType.INTEGER },
+                question: { type: GeminiSchemaType.STRING },
                 options: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
+                  type: GeminiSchemaType.ARRAY,
+                  items: { type: GeminiSchemaType.STRING },
                 },
-                correctIndex: { type: Type.INTEGER },
-                explanation: { type: Type.STRING },
-                highYieldTag: { type: Type.STRING },
+                correctIndex: { type: GeminiSchemaType.INTEGER },
+                explanation: { type: GeminiSchemaType.STRING },
+                highYieldTag: { type: GeminiSchemaType.STRING },
               },
               required: [
                 'examCategory',
@@ -310,33 +304,7 @@ Each item must have:
         required: ['questions'],
       };
 
-      const modelCascade = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
-      let rawText = '';
-
-      for (const candidateModel of modelCascade) {
-        try {
-          const response = await ai.models.generateContent({
-            model: candidateModel,
-            contents: prompt,
-            config: {
-              systemInstruction:
-                'You are a senior MBBS & NEET PG / INI-CET / USMLE medical exam question author. Output accurate, unambiguous, peer-reviewed clinical vignette MCQs in strict JSON.',
-              responseMimeType: 'application/json',
-              responseSchema,
-            },
-          });
-          rawText = (response.text ?? '').trim();
-          if (rawText) break;
-        } catch {
-          // Try next fallback model silently
-        }
-      }
-
-      if (!rawText) {
-        return currentMerged;
-      }
-
-      const parsed = JSON.parse(rawText) as {
+      const { data: parsed } = await generateGeminiJson<{
         questions?: Array<{
           examCategory?: string;
           sourceBadge?: string;
@@ -347,7 +315,13 @@ Each item must have:
           explanation?: string;
           highYieldTag?: string;
         }>;
-      };
+      }>({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        systemInstruction:
+          'You are a senior MBBS & NEET PG / INI-CET / USMLE medical exam question author. Output accurate, unambiguous, peer-reviewed clinical vignette MCQs in strict JSON.',
+        responseSchema,
+        retryPrimaryDelayMs: 600,
+      });
 
       const generatedItems: UnifiedPyqItem[] = [];
       const ts = Date.now();
@@ -606,12 +580,12 @@ export async function generateCompetitivePyqBatch(
     };
   }
 
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
+  if (!getGeminiApiKey()) {
     return {
       added: [],
       allCachedExtras: getInstantCompetitiveYearCachedExtras(),
-      error: 'Gemini API key is not configured for generating new PYQs.',
+      error:
+        'Gemini API key is missing. Add VITE_GEMINI_API_KEY in your environment variables to generate additional PYQs.',
     };
   }
 
@@ -665,7 +639,6 @@ export async function generateCompetitivePyqBatch(
 
   const task = (async (): Promise<UnifiedPyqItem[]> => {
     try {
-      const ai = new GoogleGenAI({ apiKey });
       const prompt = `Generate exactly ${targetCount} distinct, authentic, high-yield medical postgraduate / licensing clinical vignette MCQs (batch variation #${seedNonce}).
 
 ${subjectGuide}
@@ -687,26 +660,26 @@ Output requirements for EVERY item:
 - highYieldTag: 2-4 word subtopic tag`;
 
       const responseSchema = {
-        type: Type.OBJECT,
+        type: GeminiSchemaType.OBJECT,
         properties: {
           questions: {
-            type: Type.ARRAY,
+            type: GeminiSchemaType.ARRAY,
             items: {
-              type: Type.OBJECT,
+              type: GeminiSchemaType.OBJECT,
               properties: {
-                subjectId: { type: Type.STRING },
-                topicId: { type: Type.STRING },
-                examCategory: { type: Type.STRING },
-                sourceBadge: { type: Type.STRING },
-                year: { type: Type.INTEGER },
-                question: { type: Type.STRING },
+                subjectId: { type: GeminiSchemaType.STRING },
+                topicId: { type: GeminiSchemaType.STRING },
+                examCategory: { type: GeminiSchemaType.STRING },
+                sourceBadge: { type: GeminiSchemaType.STRING },
+                year: { type: GeminiSchemaType.INTEGER },
+                question: { type: GeminiSchemaType.STRING },
                 options: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
+                  type: GeminiSchemaType.ARRAY,
+                  items: { type: GeminiSchemaType.STRING },
                 },
-                correctIndex: { type: Type.INTEGER },
-                explanation: { type: Type.STRING },
-                highYieldTag: { type: Type.STRING },
+                correctIndex: { type: GeminiSchemaType.INTEGER },
+                explanation: { type: GeminiSchemaType.STRING },
+                highYieldTag: { type: GeminiSchemaType.STRING },
               },
               required: [
                 'subjectId',
@@ -725,34 +698,7 @@ Output requirements for EVERY item:
         required: ['questions'],
       };
 
-      const modelCascade = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
-      let rawText = '';
-
-      for (const candidateModel of modelCascade) {
-        try {
-          const response = await ai.models.generateContent({
-            model: candidateModel,
-            contents: prompt,
-            config: {
-              systemInstruction:
-                'You are a senior medical exam board author for USMLE (1992-2025), NEET PG (2013-2025), and INI-CET (2020-2025). Always return unique, medically accurate, peer-reviewed clinical vignettes in valid JSON.',
-              responseMimeType: 'application/json',
-              responseSchema,
-            },
-          });
-          rawText = (response.text ?? '').replace(/```json|```/g, '').trim();
-          if (rawText) break;
-        } catch (err) {
-          batchErrorMsg =
-            err instanceof Error ? err.message : 'Gemini generation failed.';
-        }
-      }
-
-      if (!rawText) {
-        return [];
-      }
-
-      const parsed = JSON.parse(rawText) as {
+      const { data: parsed } = await generateGeminiJson<{
         questions?: Array<{
           subjectId?: string;
           topicId?: string;
@@ -765,7 +711,13 @@ Output requirements for EVERY item:
           explanation?: string;
           highYieldTag?: string;
         }>;
-      };
+      }>({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        systemInstruction:
+          'You are a senior medical exam board author for USMLE (1992-2025), NEET PG (2013-2025), and INI-CET (2020-2025). Always return unique, medically accurate, peer-reviewed clinical vignettes in valid JSON.',
+        responseSchema,
+        retryPrimaryDelayMs: 700,
+      });
 
       const ts = Date.now();
       const randTag = Math.random().toString(36).slice(2, 6);

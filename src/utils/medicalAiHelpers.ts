@@ -1,7 +1,10 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import { auth } from '../firebase';
-
-declare const process: { env: { GEMINI_API_KEY?: string } };
+import {
+  formatGeminiClientError,
+  GEMINI_MODEL_CASCADE,
+  GeminiSchemaType,
+  generateGeminiJson,
+} from './geminiClient';
 
 export function getMedicalAiUsername(): string {
   const rawDisplayName = auth.currentUser?.displayName?.trim() || '';
@@ -615,39 +618,39 @@ export function speakMedicalText(
 
 function buildMedicalResponseSchema(username: string) {
   return {
-    type: Type.OBJECT,
+    type: GeminiSchemaType.OBJECT,
     properties: {
       isMedical: {
-        type: Type.BOOLEAN,
+        type: GeminiSchemaType.BOOLEAN,
         description:
           'True ONLY if the query asks about medical science, MBBS subjects, human anatomy, physiology, biochemistry, pathology, pharmacology, microbiology, forensic medicine, community medicine, clinical cases, surgery, OBGYN, pediatrics, radiology, or medical exams. False for everything unrelated to medicine.',
       },
       refusalMessage: {
-        type: Type.STRING,
+        type: GeminiSchemaType.STRING,
         description: `If isMedical is false, write a sharp, funny 2-3 sentence roast in TANGLISH (Tamil words written strictly using ONLY English A-Z letters, NEVER Tamil Unicode script) addressing ${username}, directly referencing and mocking the exact off-topic subject or words from their question (movies, supercars, cricket, love, jokes, etc.), warning how it will not save them in university exams or practical viva, and telling them to ask a real medical question. Empty string when isMedical is true.`,
       },
       sections: {
-        type: Type.OBJECT,
+        type: GeminiSchemaType.OBJECT,
         properties: {
           definition: {
-            type: Type.STRING,
+            type: GeminiSchemaType.STRING,
             description:
               'Definition in clear English: Authoritative, concise clinical/anatomical definition (2-3 sentences).',
           },
           keyConcepts: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: GeminiSchemaType.ARRAY,
+            items: { type: GeminiSchemaType.STRING },
             description:
               'Anatomical/Physiological Basis in clear English: 3 to 6 structured anatomical relations, physiological mechanisms, or pathophysiological steps.',
           },
           clinicalCorrelation: {
-            type: Type.STRING,
+            type: GeminiSchemaType.STRING,
             description:
               'Clinical Correlation in clear English: Applied bedside signs, lesion syndromes, diagnostic findings, or therapeutic relevance (2-4 sentences).',
           },
           examPoints: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: GeminiSchemaType.ARRAY,
+            items: { type: GeminiSchemaType.STRING },
             description:
               'High-Yield Exam Points in clear English: 3 to 5 crisp, high-yield MBBS professional, NEET-PG, and NExT viva pearls.',
           },
@@ -655,12 +658,12 @@ function buildMedicalResponseSchema(username: string) {
         required: ['definition', 'keyConcepts', 'clinicalCorrelation', 'examPoints'],
       },
       spokenText: {
-        type: Type.STRING,
+        type: GeminiSchemaType.STRING,
         description:
           'If isMedical is true: natural spoken summary in clear English as a senior MBBS professor (90-140 words), plain prose ONLY. If isMedical is false: write the exact same roast in natural spoken Tamil Unicode script (தமிழ்) so ta-IN Web Speech synthesis speaks it naturally in Tamil while refusalMessage stays 100% Tanglish.',
       },
       svgDiagram: {
-        type: Type.STRING,
+        type: GeminiSchemaType.STRING,
         description:
           'A complete self-contained dark-mode <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">...</svg> schematic illustrating the medical concept with labeled nodes, directional pathways, semantic colors, and an inline <style> with CSS @keyframes flow animation. Empty string only when isMedical is false.',
       },
@@ -740,82 +743,8 @@ function buildFallbackMedicalSvg(title: string): string {
 </svg>`;
 }
 
-function delayMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function classifyGeminiError(err: unknown): {
-  retryable: boolean;
-  category: 'busy' | 'auth' | 'offline' | 'validation' | 'other';
-} {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { retryable: false, category: 'offline' };
-  }
-
-  const record =
-    err && typeof err === 'object'
-      ? (err as { status?: unknown; code?: unknown; message?: unknown })
-      : {};
-  const statusNum = Number(record.status ?? record.code ?? 0);
-  const rawMsg =
-    err instanceof Error
-      ? err.message
-      : typeof record.message === 'string'
-        ? record.message
-        : String(err ?? '');
-
-  if (
-    statusNum === 429 ||
-    statusNum === 503 ||
-    statusNum === 502 ||
-    statusNum === 504 ||
-    /503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|quota|rate[- ]?limit|too many requests|temporarily unavailable/i.test(
-      rawMsg
-    )
-  ) {
-    return { retryable: true, category: 'busy' };
-  }
-
-  if (statusNum === 404 || /404|NOT_FOUND|not found for API version/i.test(rawMsg)) {
-    return { retryable: true, category: 'busy' };
-  }
-
-  if (
-    statusNum === 401 ||
-    statusNum === 403 ||
-    /API_KEY_INVALID|PERMISSION_DENIED|API key not valid|unauthorized/i.test(rawMsg)
-  ) {
-    return { retryable: false, category: 'auth' };
-  }
-
-  if (/Failed to fetch|NetworkError|Load failed|ERR_INTERNET_DISCONNECTED|network/i.test(rawMsg)) {
-    return { retryable: true, category: 'offline' };
-  }
-
-  if (/between 1 and 2000 characters|Gemini API key is missing/i.test(rawMsg)) {
-    return { retryable: false, category: 'validation' };
-  }
-
-  return { retryable: false, category: 'other' };
-}
-
 export function formatMedicalAiUserError(err: unknown): string {
-  const { category } = classifyGeminiError(err);
-  if (category === 'offline') {
-    return 'Unable to reach MedPlus AI servers right now—please check your internet connection and tap Ask AI again.';
-  }
-  if (category === 'busy') {
-    return 'MedPlus AI servers are busy right now—please tap Ask AI again in a few seconds.';
-  }
-  if (category === 'auth') {
-    return 'Medical AI could not authenticate with the configured API key. Please check your Gemini API key settings.';
-  }
-
-  const rawMsg = err instanceof Error ? err.message.trim() : String(err ?? '').trim();
-  if (!rawMsg || rawMsg.startsWith('{') || rawMsg.startsWith('[') || rawMsg.includes('"error"')) {
-    return 'MedPlus AI servers are busy right now—please tap Ask AI again in a few seconds.';
-  }
-  return rawMsg;
+  return formatGeminiClientError(err);
 }
 
 export async function queryMedicalAiDirect(params: {
@@ -823,22 +752,10 @@ export async function queryMedicalAiDirect(params: {
   modelMode: MedicalAiModelMode;
   history: { role: 'user' | 'assistant'; text: string }[];
 }): Promise<MedicalAiApiResponse> {
-  const envViteKey = import.meta.env.VITE_GEMINI_API_KEY;
-  const envProcessKey = process.env.GEMINI_API_KEY;
-  const apiKey = String(envViteKey || envProcessKey || '').trim();
-
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error(
-      'Gemini API key is missing. Please add VITE_GEMINI_API_KEY (or GEMINI_API_KEY) to your environment variables and redeploy.'
-    );
-  }
-
   const trimmedMessage = params.message.trim();
   if (!trimmedMessage || trimmedMessage.length > 2000) {
     throw new Error('Please enter a medical question between 1 and 2000 characters.');
   }
-
-  const ai = new GoogleGenAI({ apiKey });
 
   const contents = [
     ...params.history.slice(-8).map((turn) => ({
@@ -855,79 +772,24 @@ export async function queryMedicalAiDirect(params: {
   const systemInstruction = buildMedicalSystemInstruction(username);
   const responseSchema = buildMedicalResponseSchema(username);
 
-  const primaryModel = 'gemini-3.5-flash-lite';
-  const modelCascade =
+  const models =
     params.modelMode === 'deep'
-      ? [primaryModel, 'gemini-2.5-flash-lite', 'gemini-3-flash-preview', 'gemini-4-hydrogen']
-      : [primaryModel, 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'];
+      ? ['gemini-2.5-pro', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite']
+      : [...GEMINI_MODEL_CASCADE];
 
-  let responseText = '';
-  let modelUsed = primaryModel;
-  let fallbackUsed = false;
-  let lastError: unknown = null;
-
-  for (let i = 0; i < modelCascade.length; i++) {
-    const candidateModel = modelCascade[i];
-    // Retry the primary model once after 1 second on transient 503/429 before falling back
-    const maxAttemptsForModel = i === 0 ? 2 : 1;
-
-    for (let attempt = 0; attempt < maxAttemptsForModel; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model: candidateModel,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema,
-          },
-        });
-        responseText = response.text ?? '';
-        modelUsed = candidateModel;
-        fallbackUsed = i > 0 || attempt > 0;
-        break;
-      } catch (err) {
-        lastError = err;
-        const { retryable, category } = classifyGeminiError(err);
-        if (!retryable) {
-          throw new Error(formatMedicalAiUserError(err));
-        }
-
-        const hasAnotherAttemptOnSameModel = attempt < maxAttemptsForModel - 1;
-        if (hasAnotherAttemptOnSameModel && category === 'busy') {
-          await delayMs(1000);
-          continue;
-        }
-        break;
-      }
-    }
-
-    if (responseText) {
-      break;
-    }
-  }
-
-  if (!responseText) {
-    throw new Error(formatMedicalAiUserError(lastError));
-  }
-
-  let parsed: {
+  const { data: parsed, modelUsed, fallbackUsed } = await generateGeminiJson<{
     isMedical?: boolean;
     refusalMessage?: string;
     sections?: Partial<MedicalAiSections>;
     spokenText?: string;
     svgDiagram?: string;
-  };
-
-  try {
-    parsed = JSON.parse(responseText) as typeof parsed;
-  } catch {
-    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error('Medical AI returned an unreadable response format. Please retry.');
-    }
-    parsed = JSON.parse(jsonMatch[0]) as typeof parsed;
-  }
+  }>({
+    contents,
+    systemInstruction,
+    responseSchema,
+    models,
+    retryPrimaryDelayMs: 900,
+  });
 
   if (!parsed.isMedical) {
     const rawDynamicRoast = String(parsed.refusalMessage ?? '').trim();
