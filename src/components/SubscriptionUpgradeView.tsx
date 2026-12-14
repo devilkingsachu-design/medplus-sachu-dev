@@ -203,18 +203,23 @@ export function SubscriptionUpgradeView({
               : 'Extend your access anytime via instant UPI payment. New days are added directly onto your remaining active balance.'}
           </p>
 
-          {activeAccess && userProfile.subscriptionPlan === 'yearly' && onViewReceipt && (
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={onViewReceipt}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors"
-              >
-                <Receipt className="w-3.5 h-3.5" />
-                <span>View Yearly Billing Receipt</span>
-              </button>
-            </div>
-          )}
+          {activeAccess &&
+            (userProfile.subscriptionPlan === 'yearly' ||
+              userProfile.subscriptionPlan === 'monthly') &&
+            onViewReceipt && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={onViewReceipt}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-colors"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>
+                    View {userProfile.subscriptionPlan === 'monthly' ? 'Monthly' : 'Yearly'} Billing Receipt
+                  </span>
+                </button>
+              </div>
+            )}
         </div>
 
         {/* Verification Pending Card */}

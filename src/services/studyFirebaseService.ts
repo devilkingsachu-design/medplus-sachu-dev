@@ -362,7 +362,7 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
     grantType:
       typeof data.grantType === 'string' && data.grantType.trim()
         ? data.grantType
-        : rawPlan === 'yearly'
+        : rawPlan === 'yearly' || rawPlan === 'monthly'
           ? 'paid'
           : undefined,
     showWelcomeReceipt: data.showWelcomeReceipt === true,
@@ -800,13 +800,9 @@ export async function approvePaymentRequest(
         subscriptionPlan: request.plan,
         subscriptionStatus: 'active',
         subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
-        ...(request.plan === 'yearly'
-          ? {
-              grantType: 'paid' as GrantType,
-              showWelcomeReceipt: true,
-              grantedAt: serverTimestamp(),
-            }
-          : {}),
+        grantType: 'paid' as GrantType,
+        showWelcomeReceipt: true,
+        grantedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
@@ -861,13 +857,9 @@ export async function grantUserSubscriptionDays(
         subscriptionPlan: planId,
         subscriptionStatus: 'active',
         subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
-        ...(days === 365
-          ? {
-              grantType,
-              showWelcomeReceipt: true,
-              grantedAt: serverTimestamp(),
-            }
-          : {}),
+        grantType,
+        showWelcomeReceipt: true,
+        grantedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 

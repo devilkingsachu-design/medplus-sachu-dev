@@ -367,9 +367,9 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                 subscriptionPlan: days === 365 ? 'yearly' : 'monthly',
                 subscriptionStatus: 'active',
                 isSubscribed: true,
-                grantType: days === 365 ? grantType : u.grantType,
-                showWelcomeReceipt: days === 365 ? true : u.showWelcomeReceipt,
-                grantedAtMs: days === 365 ? Date.now() : u.grantedAtMs,
+                grantType,
+                showWelcomeReceipt: true,
+                grantedAtMs: Date.now(),
                 subscriptionEndsAtMs: newExpiryMs,
               }
             : u
@@ -378,9 +378,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
       const grantSummary =
         days === 365
           ? grantType === 'admin_free'
-            ? 'Free Admin Yearly Access (₹0)'
-            : 'Paid Yearly Subscription (₹199)'
-          : '+30d Monthly Pro';
+            ? 'Free Yearly Access (₹0)'
+            : 'Paid Yearly (₹199)'
+          : grantType === 'admin_free'
+            ? 'Free Monthly Access (₹0)'
+            : 'Paid Monthly (₹29)';
       setActionNotice({
         type: 'success',
         text: `Granted ${grantSummary} to ${student.name} (active until ${formatDateDDMMYYYY(newExpiryMs)}). Celebration receipt queued.`,
@@ -454,7 +456,9 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
           ? 'Yearly (Admin ₹0)'
           : 'Yearly (Paid ₹199)'
         : u.subscriptionPlan === 'monthly'
-          ? 'Monthly Pro'
+          ? u.grantType === 'admin_free'
+            ? 'Monthly (Admin ₹0)'
+            : 'Monthly (Paid ₹29)'
           : 'Free Trial';
     return `${planLabel} · ${days}d left`;
   };
@@ -821,14 +825,26 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                         {u.role === 'admin' ? (
                           <span className="text-xs text-slate-400">Unlimited</span>
                         ) : (
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5 max-w-md">
                             <button
                               type="button"
                               disabled={isBusyUser}
                               onClick={() => void handleManualGrant(u, 30, 'paid')}
-                              className="px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                              title="Grant Paid Monthly ₹29 (shows ₹24.58 + ₹4.42 GST receipt)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
-                              +30d Pro
+                              <CreditCard className="w-3 h-3 shrink-0" />
+                              <span>Paid Monthly (₹29)</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusyUser}
+                              onClick={() => void handleManualGrant(u, 30, 'admin_free')}
+                              title="Grant Free Monthly Access ₹0 (shows ₹0 complimentary receipt)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
+                            >
+                              <Gift className="w-3 h-3 shrink-0" />
+                              <span>Free Monthly Access (₹0)</span>
                             </button>
                             <button
                               type="button"
@@ -844,11 +860,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                               type="button"
                               disabled={isBusyUser}
                               onClick={() => void handleManualGrant(u, 365, 'admin_free')}
-                              title="Grant Free Admin Yearly Access ₹0 (shows ₹0 complimentary receipt)"
+                              title="Grant Free Yearly Access ₹0 (shows ₹0 complimentary receipt)"
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
                               <Gift className="w-3 h-3 shrink-0" />
-                              <span>Free Admin Access (₹0)</span>
+                              <span>Free Yearly Access (₹0)</span>
                             </button>
                             <button
                               type="button"
@@ -856,7 +872,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                               onClick={() => setConfirmRevokeUser(u)}
                               className="px-2.5 py-1 text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 border border-rose-700 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
-                              Revoke / Remove Plan
+                              Revoke Plan
                             </button>
                           </div>
                         )}

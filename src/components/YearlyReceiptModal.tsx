@@ -32,22 +32,25 @@ export function YearlyReceiptModal({
   dismissing = false,
   onDismiss,
 }: YearlyReceiptModalProps) {
+  const isMonthly = userProfile.subscriptionPlan === 'monthly';
   const isAdminFree = userProfile.grantType === 'admin_free';
+  const planDays = isMonthly ? 30 : 365;
+  const planDurationMs = planDays * 24 * 60 * 60 * 1000;
 
   const activationMs = useMemo(() => {
     if (userProfile.grantedAtMs && userProfile.grantedAtMs > 0) {
       return userProfile.grantedAtMs;
     }
     if (userProfile.subscriptionEndsAtMs > 0) {
-      return Math.max(Date.now() - 1000, userProfile.subscriptionEndsAtMs - 365 * 24 * 60 * 60 * 1000);
+      return Math.max(Date.now() - 1000, userProfile.subscriptionEndsAtMs - planDurationMs);
     }
     return Date.now();
-  }, [userProfile.grantedAtMs, userProfile.subscriptionEndsAtMs]);
+  }, [userProfile.grantedAtMs, userProfile.subscriptionEndsAtMs, planDurationMs]);
 
   const validUntilMs =
     userProfile.subscriptionEndsAtMs > 0
       ? userProfile.subscriptionEndsAtMs
-      : activationMs + 365 * 24 * 60 * 60 * 1000;
+      : activationMs + planDurationMs;
 
   const activationDateLabel = formatDateDDMMYYYY(activationMs);
   const validUntilDateLabel = formatDateDDMMYYYY(validUntilMs);
@@ -58,26 +61,64 @@ export function YearlyReceiptModal({
     return `MPS-${uidPrefix}-${suffix}`;
   }, [activationMs, userProfile.uid]);
 
-  const billing = isAdminFree
-    ? {
+  const billing = useMemo(() => {
+    if (isMonthly) {
+      if (isAdminFree) {
+        return {
+          heading: 'Congratulations! You got Monthly Subscription Access by Admin',
+          badgeTitle: 'MedPlus Sachu Monthly Pro Unlocked',
+          subtitle: 'Complimentary Monthly Access Granted by Admin',
+          validLabel: 'Valid Until (30 Days)',
+          basePrice: '₹0.00',
+          gst: '₹0.00',
+          total: '₹0.00',
+          modeLabel: 'Complimentary Admin Grant',
+          receiptTitle: 'Monthly Subscription Access by Admin',
+        };
+      }
+      return {
+        heading: 'Congratulations! You got Monthly Subscription',
+        badgeTitle: 'MedPlus Sachu Monthly Pro Unlocked',
+        subtitle: 'Your 30-day MedPlus Sachu Pro billing receipt is ready below.',
+        validLabel: 'Valid Until (30 Days)',
+        basePrice: '₹24.58',
+        gst: '₹4.42',
+        total: '₹29.00',
+        modeLabel: 'Paid Monthly Subscription',
+        receiptTitle: 'Monthly Subscription Tax Receipt',
+      };
+    }
+
+    if (isAdminFree) {
+      return {
+        heading: 'Congratulations! You got Yearly Subscription Access by Admin',
+        badgeTitle: 'MedPlus Sachu Yearly Pro Unlocked',
+        subtitle: 'Complimentary Yearly Access Granted by Admin',
+        validLabel: 'Valid Until (1 Year)',
         basePrice: '₹0.00',
         gst: '₹0.00',
         total: '₹0.00',
         modeLabel: 'Complimentary Admin Grant',
-      }
-    : {
-        basePrice: '₹168.64',
-        gst: '₹30.36',
-        total: '₹199.00',
-        modeLabel: 'UPI Paid Yearly Subscription',
+        receiptTitle: 'Yearly Subscription Access by Admin',
       };
+    }
+
+    return {
+      heading: 'Congratulations! You got Yearly Subscription',
+      badgeTitle: 'MedPlus Sachu Yearly Pro Unlocked',
+      subtitle: 'Your 1-year MedPlus Sachu Pro billing receipt is ready below.',
+      validLabel: 'Valid Until (1 Year)',
+      basePrice: '₹168.64',
+      gst: '₹30.36',
+      total: '₹199.00',
+      modeLabel: 'Paid Yearly Subscription',
+      receiptTitle: 'Yearly Subscription Tax Receipt',
+    };
+  }, [isMonthly, isAdminFree]);
 
   const handleDownloadReceipt = () => {
     const safeName = userProfile.name.replace(/[<>&"]/g, '');
     const safeEmail = userProfile.email.replace(/[<>&"]/g, '');
-    const title = isAdminFree
-      ? 'Yearly Subscription Access by Admin'
-      : 'Yearly Subscription Tax Receipt';
 
     const htmlDoc = `<!doctype html>
 <html lang="en">
@@ -100,8 +141,8 @@ export function YearlyReceiptModal({
 <body>
   <div class="card">
     <div class="brand">MedPlus Sachu · Official Billing Receipt</div>
-    <h1>${title}</h1>
-    <div class="sub">${isAdminFree ? 'Complimentary Yearly Access Granted by Admin' : '1-Year Full MBBS Pro Access'}</div>
+    <h1>${billing.receiptTitle}</h1>
+    <div class="sub">${billing.subtitle}</div>
     <div class="grid">
       <div><span class="label">Student Name</span><strong>${safeName}</strong></div>
       <div><span class="label">Email</span><strong>${safeEmail || '—'}</strong></div>
@@ -216,22 +257,18 @@ export function YearlyReceiptModal({
             ) : (
               <Sparkles className="w-3.5 h-3.5" />
             )}
-            <span>MedPlus Sachu Yearly Pro Unlocked</span>
+            <span>{billing.badgeTitle}</span>
           </div>
 
           <h2
             id="yearly-receipt-heading"
             className="text-xl sm:text-2xl font-bold font-display leading-snug text-balance"
           >
-            {isAdminFree
-              ? 'Congratulations! You got Yearly Subscription Access by Admin'
-              : 'Congratulations! You got Yearly Subscription'}
+            {billing.heading}
           </h2>
 
           <p className="mt-1.5 text-xs sm:text-sm text-slate-300">
-            {isAdminFree
-              ? 'Complimentary Yearly Access Granted by Admin'
-              : 'Your 1-year MedPlus Sachu Pro billing receipt is ready below.'}
+            {billing.subtitle}
           </p>
         </div>
 
@@ -258,7 +295,7 @@ export function YearlyReceiptModal({
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-slate-500">Valid Until (1 Year)</div>
+              <div className="text-[11px] text-slate-500">{billing.validLabel}</div>
               <div className="font-mono font-semibold text-teal-700 tabular-nums">
                 {validUntilDateLabel}
               </div>
@@ -284,7 +321,7 @@ export function YearlyReceiptModal({
             <div className="p-4 space-y-2.5 text-sm">
               {isAdminFree && (
                 <div className="text-xs font-semibold text-indigo-700 pb-1">
-                  Complimentary Yearly Access Granted by Admin
+                  {billing.subtitle}
                 </div>
               )}
 

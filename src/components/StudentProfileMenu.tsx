@@ -309,7 +309,9 @@ export function StudentProfileMenu({
                 <span className="text-slate-400">↗</span>
               </button>
             )}
-            {userProfile.subscriptionPlan === 'yearly' && onViewReceipt && (
+            {(userProfile.subscriptionPlan === 'yearly' ||
+              userProfile.subscriptionPlan === 'monthly') &&
+              onViewReceipt && (
               <button
                 type="button"
                 onClick={() => {
