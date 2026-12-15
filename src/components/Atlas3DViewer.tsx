@@ -134,6 +134,7 @@ function doesEntryMatchOrganFocus(
 const _projVec = new THREE.Vector3();
 const _boxTmp = new THREE.Box3();
 const _centerTmp = new THREE.Vector3();
+const _boxSizeTmp = new THREE.Vector3();
 const _targetCamPos = new THREE.Vector3();
 const _targetCtrlPos = new THREE.Vector3();
 const _radialPosTmp = new THREE.Vector3();
@@ -279,6 +280,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     performanceProfile,
   });
 
+  const pendingIsolateFocusRef = useRef<string | null>(null);
   const [enrichedMap, setEnrichedMap] = useState<
     Record<string, { latinName: string; fields: MBBSInspectorField[]; modelUsed: string }>
   >(() => {
@@ -526,18 +528,39 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       const eng = engineRef.current;
       const rec = eng?.packManager?.recordsById.get(entry.id);
       let center: [number, number, number] = entry.pos;
-      let camOffset = THREE.MathUtils.clamp((entry.mm / 1000) * 3.0, 0.06, 0.85);
+      let camOffset = THREE.MathUtils.clamp((entry.mm / 1000) * 3.0, 0.08, 0.95);
 
-      if (rec) {
+      if (eng && rec) {
+        _boxTmp.makeEmpty();
         rec.mesh.updateMatrixWorld(true);
-        _boxTmp.setFromObject(rec.mesh);
+        _boxTmp.expandByObject(rec.mesh);
+        for (const sub of rec.extraPrimitives) {
+          sub.mesh.updateMatrixWorld(true);
+          _boxTmp.expandByObject(sub.mesh);
+        }
+
         if (!_boxTmp.isEmpty()) {
           _boxTmp.getCenter(_centerTmp);
-          const size = new THREE.Vector3();
-          _boxTmp.getSize(size);
-          const diag = size.length();
+          _boxTmp.getSize(_boxSizeTmp);
+
+          // If currently in 100% Explode grid and isolated to this single item, frame the settled grid center
+          if (
+            stateRef.current.explodeAmount >= 0.99 &&
+            stateRef.current.isolatedId === entry.id &&
+            rec.hasGridTarget
+          ) {
+            _centerTmp.set(0, 1.0, 0);
+          }
+
+          const diag = _boxSizeTmp.length();
+          const maxDim = Math.max(_boxSizeTmp.x, _boxSizeTmp.y, _boxSizeTmp.z, 0.015);
           if (Number.isFinite(diag) && Number.isFinite(_centerTmp.x)) {
-            camOffset = THREE.MathUtils.clamp(diag * 2.1, 0.06, 0.95);
+            const vFov = THREE.MathUtils.degToRad(eng.camera.fov || 38);
+            const hFov =
+              2 * Math.atan(Math.tan(vFov * 0.5) * Math.max(eng.camera.aspect || 1, 0.5));
+            const minHalfFov = Math.max(0.12, Math.min(vFov, hFov) * 0.5);
+            const fitDist = (maxDim * 0.72) / Math.tan(minHalfFov);
+            camOffset = THREE.MathUtils.clamp(Math.max(fitDist, diag * 1.45), 0.075, 2.8);
             center = [_centerTmp.x, _centerTmp.y, _centerTmp.z];
           }
         }
@@ -579,6 +602,15 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       seen.add(e.id);
       chosen.push(e);
     };
+
+    if (isolatedId !== null) {
+      const isoEntry =
+        catalog.find((c) => c.id === isolatedId) ??
+        engineRef.current?.packManager?.recordsById.get(isolatedId)?.entry ??
+        (selectedEntry?.id === isolatedId ? selectedEntry : undefined);
+      pushEntry(isoEntry);
+      return chosen;
+    }
 
     if (selectedEntry) pushEntry(selectedEntry);
 
@@ -630,7 +662,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       pushEntry(found);
     }
     return chosen;
-  }, [catalog, showLabels, quizActive, selectedEntry, organFocus, hiddenIds, layerVisibility, sex]);
+  }, [catalog, showLabels, quizActive, selectedEntry, isolatedId, organFocus, hiddenIds, layerVisibility, sex]);
 
   // Load Male or Female catalog JSON whenever `sex` or Retry token changes
   useEffect(() => {
@@ -925,6 +957,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.y = 0.005;
     floorMesh.receiveShadow = false;
+    floorMesh.userData.isStageHelper = true;
     scene.add(floorMesh);
 
     const ringGeo = new THREE.RingGeometry(0.44, 0.448, 72);
@@ -937,6 +970,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     });
     const baseRing = new THREE.Mesh(ringGeo, ringMat);
     baseRing.position.y = 0.008;
+    baseRing.userData.isStageHelper = true;
     scene.add(baseRing);
 
     const clipPlaneObj = new THREE.Plane(new THREE.Vector3(0, -1, 0), 10);
@@ -950,6 +984,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     });
     const sliceRing = new THREE.Mesh(sliceRingGeo, sliceRingMat);
     sliceRing.visible = false;
+    sliceRing.userData.isStageHelper = true;
     scene.add(sliceRing);
 
     let composer: EffectComposer | null = null;
@@ -1550,8 +1585,38 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     let cancelled = false;
     setLoadError(null);
 
+    const enforceStrictIsolateMask = (activeIsoId: string | null) => {
+      if (activeIsoId === null) return;
+      const isoRec = pm.recordsById.get(activeIsoId);
+      const isolatedObjects = new Set<THREE.Object3D>();
+      if (isoRec) {
+        isoRec.mesh.traverse((desc) => isolatedObjects.add(desc));
+        for (const sub of isoRec.extraPrimitives) {
+          sub.mesh.traverse((desc) => isolatedObjects.add(desc));
+        }
+      }
+      eng.scene.traverse((obj) => {
+        if (obj.userData?.isStageHelper) return;
+        if (obj instanceof THREE.Mesh) {
+          const belongs =
+            isolatedObjects.has(obj) || obj.userData?.structureId === activeIsoId;
+          obj.visible = belongs;
+          if (belongs) {
+            let p: THREE.Object3D | null = obj.parent;
+            while (p && p !== eng.scene) {
+              p.visible = true;
+              p = p.parent;
+            }
+          }
+        }
+      });
+    };
+
     if (organFocus !== 'none') {
       const neededFiles = new Set<string>(getOrganPresetRequiredFiles(organFocus, sex));
+      if (extraRequestedFile) {
+        neededFiles.add(extraRequestedFile);
+      }
       pm.disposeUnneededFiles(neededFiles);
       setLoadedPackCount(pm.loadedFiles.size);
       setLoadedFilesSnapshot(new Set(pm.loadedFiles));
@@ -1570,6 +1635,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
           setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
         }
+        enforceStrictIsolateMask(stateRef.current.isolatedId);
         setRenderBump((b) => b + 1);
         eng.requestRender();
       });
@@ -1592,6 +1658,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
     if (batches.length === 0) {
       setLoadingProgress(null);
+      enforceStrictIsolateMask(stateRef.current.isolatedId);
       setRenderBump((b) => b + 1);
       eng.requestRender();
       return () => {
@@ -1607,6 +1674,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       },
       () => {
         if (cancelled) return;
+        enforceStrictIsolateMask(stateRef.current.isolatedId);
         setLoadedPackCount(pm.loadedFiles.size);
         setLoadedFilesSnapshot(new Set(pm.loadedFiles));
         setRenderBump((b) => b + 1);
@@ -1621,6 +1689,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
         setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
       }
+      enforceStrictIsolateMask(stateRef.current.isolatedId);
       setRenderBump((b) => b + 1);
       eng.requestRender();
     });
@@ -1629,6 +1698,15 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       cancelled = true;
     };
   }, [catalogReady, sex, layerVisibility, organFocus, performanceProfile, packReloadToken, isMobileDevice, extraRequestedFile, viewportResetToken]);
+
+  // Auto-focus newly mounted structure once its pack finishes streaming during Isolate mode
+  useEffect(() => {
+    if (!isolatedId || pendingIsolateFocusRef.current !== isolatedId) return;
+    const rec = engineRef.current?.packManager?.recordsById.get(isolatedId);
+    if (!rec) return;
+    pendingIsolateFocusRef.current = null;
+    focusOnCatalogEntry(rec.entry);
+  }, [renderBump, isolatedId, focusOnCatalogEntry]);
 
   // Apply Clipping Plane, Shared Material Pool Opacity, Per-Structure Isolation, Hidden & Selection Highlight
   useEffect(() => {
@@ -1661,6 +1739,17 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       eng.sliceRing.visible = true;
       eng.sliceRing.rotation.set(0, 0, 0);
       eng.sliceRing.position.set(0, 1.0, zWorld);
+    }
+
+    const isolatedObjects = new Set<THREE.Object3D>();
+    if (isolatedId !== null) {
+      const isoRec = pm.recordsById.get(isolatedId);
+      if (isoRec) {
+        isoRec.mesh.traverse((desc) => isolatedObjects.add(desc));
+        for (const sub of isoRec.extraPrimitives) {
+          sub.mesh.traverse((desc) => isolatedObjects.add(desc));
+        }
+      }
     }
 
     pm.recordsById.forEach((rec, id) => {
@@ -1718,6 +1807,28 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         applyPrimitiveState(sub);
       }
     });
+
+    // Traverse entire Three.js scene across all anatomical layer groups when Isolate mode is active
+    // so NO extra/sub-mesh or layer group mesh can remain visible or get unhidden by layer effects
+    if (isolatedId !== null) {
+      const allowIsolatedVisible = !hiddenIds.has(isolatedId);
+      eng.scene.traverse((obj) => {
+        if (obj.userData?.isStageHelper) return;
+        if (obj instanceof THREE.Mesh) {
+          const belongsToIsolated =
+            isolatedObjects.has(obj) || obj.userData?.structureId === isolatedId;
+          const shouldShow = belongsToIsolated && allowIsolatedVisible;
+          obj.visible = shouldShow;
+          if (shouldShow) {
+            let parentObj: THREE.Object3D | null = obj.parent;
+            while (parentObj && parentObj !== eng.scene) {
+              parentObj.visible = true;
+              parentObj = parentObj.parent;
+            }
+          }
+        }
+      });
+    }
 
     // Precompute ascending-size showcase grid coordinates for visible parts (never in slider onChange)
     const visibleRecords: LoadedMeshRecord[] = [];
@@ -1931,6 +2042,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   // Unified Structure Select & Auto-Load Missing Pack Handler
   const handleSelectCatalogEntry = useCallback(
     (entry: AnatomicalCatalogEntry, focusCam?: boolean) => {
+      pendingIsolateFocusRef.current = null;
+      stateRef.current.isolatedId = null;
       setSelectedId(entry.id);
       setIsolatedId(null);
 
@@ -1971,6 +2084,57 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
     },
     [organFocus, layerVisibility, visceralFilters, hiddenIds, focusOnCatalogEntry, isMobileDevice, performanceProfile, sex]
+  );
+
+  const handleToggleIsolate = useCallback(
+    (id: string) => {
+      if (isolatedId === id) {
+        pendingIsolateFocusRef.current = null;
+        stateRef.current.isolatedId = null;
+        setIsolatedId(null);
+        return;
+      }
+
+      const pm = engineRef.current?.packManager;
+      const target =
+        catalog.find((c) => c.id === id) ??
+        pm?.recordsById.get(id)?.entry ??
+        (selectedFallbackEntry?.id === id ? selectedFallbackEntry : undefined);
+
+      stateRef.current.isolatedId = id;
+      setIsolatedId(id);
+      setSelectedId(id);
+
+      setHiddenIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+
+      if (target) {
+        if (organFocus !== 'none' && !doesEntryMatchOrganFocus(target, organFocus)) {
+          setOrganFocus('none');
+        }
+        const isLoaded = Boolean(pm?.recordsById.has(id));
+        if (
+          !isLoaded &&
+          target.file !== '3d_scene' &&
+          !target.file.startsWith('custom_') &&
+          pm &&
+          !pm.loadedFiles.has(target.file)
+        ) {
+          pendingIsolateFocusRef.current = id;
+          setExtraRequestedFile(target.file);
+        } else {
+          pendingIsolateFocusRef.current = null;
+          focusOnCatalogEntry(target);
+        }
+      } else {
+        pendingIsolateFocusRef.current = id;
+      }
+    },
+    [isolatedId, catalog, selectedFallbackEntry, organFocus, focusOnCatalogEntry]
   );
 
   // Actions
@@ -2025,6 +2189,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
   // Independent multi-layer toggle (never turns off any other system)
   const handleToggleLayer = useCallback((id: DissectionLayerId) => {
+    pendingIsolateFocusRef.current = null;
+    stateRef.current.isolatedId = null;
     setIsolatedId(null);
     setOrganFocus('none');
     setLayerVisibility((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -2055,6 +2221,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   const handleToggleSystemBar = useCallback((groupId: SystemBarGroupId) => {
     const grp = SYSTEM_LAYER_GROUPS.find((g) => g.id === groupId);
     if (!grp) return;
+    pendingIsolateFocusRef.current = null;
+    stateRef.current.isolatedId = null;
     setIsolatedId(null);
     setOrganFocus('none');
     setLayerVisibility((prev) => {
@@ -2077,6 +2245,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     (groupId: SystemBarGroupId) => {
       const grp = SYSTEM_LAYER_GROUPS.find((g) => g.id === groupId);
       if (!grp) return;
+      pendingIsolateFocusRef.current = null;
+      stateRef.current.isolatedId = null;
       setIsolatedId(null);
       setOrganFocus('none');
       setExtraRequestedFile(null);
@@ -2109,6 +2279,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   );
 
   const handleShowAllSystems = useCallback(() => {
+    pendingIsolateFocusRef.current = null;
+    stateRef.current.isolatedId = null;
     setLayerVisibility(buildDefaultDissectionVis());
     setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
     setOrganFocus('none');
@@ -2118,6 +2290,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   }, []);
 
   const handleResetView = () => {
+    pendingIsolateFocusRef.current = null;
+    stateRef.current.isolatedId = null;
     setLayerVisibility(buildDefaultDissectionVis());
     setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
     setOrganFocus('none');
@@ -2689,13 +2863,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         aiEnriching={Boolean(richInfo?.normalizedKey && enrichingKey === richInfo.normalizedKey)}
         onSelectEntry={handleSelectCatalogEntry}
         isolatedStructureId={isolatedId}
-        onToggleIsolate={(id) => {
-          setIsolatedId((cur) => (cur === id ? null : id));
-          const target = catalog.find((c) => c.id === id);
-          if (target && isolatedId !== id) {
-            handleSelectCatalogEntry(target, true);
-          }
-        }}
+        onToggleIsolate={handleToggleIsolate}
         onFocusStructure={(entry) => focusOnCatalogEntry(entry)}
         hiddenIds={hiddenIds}
         onToggleHideStructure={(id) =>
