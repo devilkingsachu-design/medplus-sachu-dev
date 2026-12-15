@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://medplus-sachu-dev.vercel.app/sitemap.xml
