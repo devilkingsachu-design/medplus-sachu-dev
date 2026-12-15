@@ -178,7 +178,7 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
       message:
         cleanMessage && /timed out/i.test(cleanMessage)
           ? cleanMessage
-          : 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.',
+          : 'MedPlus AI request timed out after 20 seconds. Please check your connection and try again.',
       kind: 'network',
     };
   }
@@ -268,9 +268,11 @@ export function formatGeminiClientError(err: unknown): string {
   return info.message || 'Unable to complete Gemini request.';
 }
 
-function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
+function delayMs(ms: number, signal?: AbortSignal, timeoutSeconds = 20): Promise<void> {
   if (signal?.aborted) {
-    return Promise.reject(new Error('MedPlus AI request timed out after 8 seconds.'));
+    return Promise.reject(
+      new Error(`MedPlus AI request timed out after ${timeoutSeconds} seconds.`)
+    );
   }
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -279,7 +281,7 @@ function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new Error('MedPlus AI request timed out after 8 seconds.'));
+      reject(new Error(`MedPlus AI request timed out after ${timeoutSeconds} seconds.`));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
@@ -520,7 +522,8 @@ export async function generateGeminiJson<T>(
     options.models && options.models.length > 0 ? options.models : GEMINI_MODEL_CASCADE;
   const retryDelayMs = options.retryDelayMs ?? 500;
   const maxRetriesPerModel = options.maxRetriesPerModel ?? 1;
-  const timeoutMs = options.timeoutMs ?? 8000;
+  const timeoutMs = options.timeoutMs ?? 20000;
+  const timeoutSeconds = Math.max(1, Math.round(timeoutMs / 1000));
   const maxOutputTokens = options.maxOutputTokens ?? 700;
   const temperature = options.temperature ?? 0.7;
 
@@ -530,7 +533,9 @@ export async function generateGeminiJson<T>(
 
   const timeoutId = setTimeout(() => {
     timedOut = true;
-    masterController.abort(new Error('MedPlus AI request timed out after 8 seconds.'));
+    masterController.abort(
+      new Error(`MedPlus AI request timed out after ${timeoutSeconds} seconds.`)
+    );
   }, timeoutMs);
 
   const onExternalAbort = () => {
@@ -542,7 +547,7 @@ export async function generateGeminiJson<T>(
   if (options.signal) {
     if (options.signal.aborted) {
       clearTimeout(timeoutId);
-      throw new Error('MedPlus AI request timed out after 8 seconds.');
+      throw new Error(`MedPlus AI request timed out after ${timeoutSeconds} seconds.`);
     }
     options.signal.addEventListener('abort', onExternalAbort, { once: true });
   }
@@ -558,7 +563,7 @@ export async function generateGeminiJson<T>(
         if (masterController.signal.aborted) {
           throw new Error(
             timedOut
-              ? 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.'
+              ? `MedPlus AI request timed out after ${timeoutSeconds} seconds. Please check your connection and try again.`
               : 'MedPlus AI request was cancelled.'
           );
         }
@@ -585,7 +590,7 @@ export async function generateGeminiJson<T>(
           if (masterController.signal.aborted) {
             throw new Error(
               timedOut
-                ? 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.'
+                ? `MedPlus AI request timed out after ${timeoutSeconds} seconds. Please check your connection and try again.`
                 : 'MedPlus AI request was cancelled.'
             );
           }
@@ -604,7 +609,7 @@ export async function generateGeminiJson<T>(
           const remainingMs = deadline - Date.now();
           if (info.kind === 'network' || info.kind === 'busy') {
             if (attempt < maxAttempts - 1 && remainingMs > retryDelayMs + 1500) {
-              await delayMs(retryDelayMs, masterController.signal);
+              await delayMs(retryDelayMs, masterController.signal, timeoutSeconds);
               continue;
             }
             break;

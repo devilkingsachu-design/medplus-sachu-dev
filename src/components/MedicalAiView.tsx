@@ -157,7 +157,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
     const timeoutId = window.setTimeout(() => {
       didTimeout = true;
       controller.abort();
-    }, 8000);
+    }, 20000);
 
     try {
       const data = await queryMedicalAiDirect({
@@ -201,13 +201,12 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
         svgDiagram: data.svgDiagram,
       };
 
-      // Display the AI text reply immediately without waiting for any external image search
+      // Render Gemini's text explanation immediately and load Wikimedia reference image in background
       setMessages((prev) => [...prev, answerMsg]);
       if (data.spokenText) {
         triggerSpeech(answerId, data.spokenText);
       }
 
-      // Load optional Wikimedia medical reference illustration asynchronously in the background
       if (data.imageSearchQuery) {
         void fetchWikimediaMedicalImages(data.imageSearchQuery, trimmed)
           .then((imgs) => {
@@ -223,7 +222,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
     } catch (err) {
       if (!mountedRef.current) return;
       const errText = didTimeout
-        ? 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.'
+        ? 'MedPlus AI request timed out after 20 seconds. Please check your connection and try again.'
         : formatMedicalAiUserError(err);
       const errMsg: MedicalChatMessage = {
         id: `err-${Date.now()}`,
@@ -340,7 +339,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Fast / High-Quota</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.5-flash-lite (max 700 tokens, 8s timeout) for 1–2s replies with fallback to gemini-3.8-flash.
+                  Uses standard generateContent with gemini-3.5-flash-lite (20s timeout) and fallback to gemini-3.8-flash.
                 </div>
               </button>
 
@@ -358,7 +357,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Balanced Clinical</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.5-flash-lite with strict 8-second timeout and fallback to gemini-3.8-flash.
+                  Uses structured MBBS explanations via gemini-3.5-flash-lite (20s timeout) with fallback to gemini-3.8-flash.
                 </div>
               </button>
             </div>
