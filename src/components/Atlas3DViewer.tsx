@@ -10,6 +10,8 @@ import {
   AlertTriangle,
   BookmarkPlus,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Crosshair,
   Database,
@@ -19,6 +21,8 @@ import {
   Heart,
   Layers,
   Loader2,
+  Minus,
+  Plus,
   RefreshCw,
   RotateCcw,
   Scissors,
@@ -140,8 +144,8 @@ const _gridWorldShiftTmp = new THREE.Vector3();
 const _gridDesiredCenterTmp = new THREE.Vector3();
 const _navSpherical = new THREE.Spherical();
 const _navOffset = new THREE.Vector3();
-const _camForward = new THREE.Vector3();
-const _camRight = new THREE.Vector3();
+
+type NavPadAction = 'up' | 'down' | 'left' | 'right' | 'zoomIn' | 'zoomOut';
 
 export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   initialTarget,
@@ -156,34 +160,14 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const isMobileDevice = useMemo(() => detectMobileDevice(), []);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const topBarRef = useRef<HTMLDivElement | null>(null);
-  const dialRef = useRef<HTMLDivElement | null>(null);
-  const dialTouchDotRef = useRef<HTMLSpanElement | null>(null);
-  const dialGestureRef = useRef<{
+  const navHoldRef = useRef<{
+    action: NavPadAction | null;
     pointerId: number | null;
-    cx: number;
-    cy: number;
-    radius: number;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    lastAngle: number;
-    lastDist: number;
-    moved: boolean;
-    lastTapTime: number;
+    downAt: number;
   }>({
+    action: null,
     pointerId: null,
-    cx: 0,
-    cy: 0,
-    radius: 85,
-    startX: 0,
-    startY: 0,
-    lastX: 0,
-    lastY: 0,
-    lastAngle: 0,
-    lastDist: 0,
-    moved: false,
-    lastTapTime: 0,
+    downAt: 0,
   });
   const labelNodesRef = useRef<Map<string, HTMLButtonElement>>(new Map());
 
@@ -232,10 +216,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   // UI Drawers & Banners
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [topBarHeight, setTopBarHeight] = useState<number>(38);
-  const [dialActive, setDialActive] = useState<boolean>(false);
-  const [dialResetFlash, setDialResetFlash] = useState<boolean>(false);
-  const [dialRotateDir, setDialRotateDir] = useState<'cw' | 'ccw' | null>(null);
-  const [dialMoveDir, setDialMoveDir] = useState<'forward' | 'backward' | null>(null);
+  const [activeNavAction, setActiveNavAction] = useState<NavPadAction | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<AtlasDrawerTab>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'none' : 'inspector'
   );
@@ -275,7 +256,14 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     gridBounds: { center: THREE.Vector3; fitDist: number; count: number } | null;
     wasGridAutoFramed: boolean;
     hasSavedPreGridCam: boolean;
-    dialImpulse: { azimuth: number; forward: number; panX: number };
+    navControl: {
+      holdAzimuth: number;
+      holdPolar: number;
+      holdZoom: number;
+      stepAzimuth: number;
+      stepPolar: number;
+      stepZoom: number;
+    };
   } | null>(null);
 
   const stateRef = useRef({
@@ -1133,51 +1121,48 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             }
           }
 
-          const hasDialMotion =
-            Math.abs(eng.dialImpulse.azimuth) > 0.0005 ||
-            Math.abs(eng.dialImpulse.forward) > 0.0005 ||
-            Math.abs(eng.dialImpulse.panX) > 0.0005;
+          const nc = eng.navControl;
+          const hasHoldMotion =
+            nc.holdAzimuth !== 0 || nc.holdPolar !== 0 || nc.holdZoom !== 0;
+          const hasStepMotion =
+            Math.abs(nc.stepAzimuth) > 0.0004 ||
+            Math.abs(nc.stepPolar) > 0.0004 ||
+            Math.abs(nc.stepZoom) > 0.0004;
 
-          if (hasDialMotion) {
-            const dialDamp = eng.isSoftwareGl ? 28 : 16;
-            const nextAz = THREE.MathUtils.damp(eng.dialImpulse.azimuth, 0, dialDamp, delta);
-            const nextFwd = THREE.MathUtils.damp(eng.dialImpulse.forward, 0, dialDamp, delta);
-            const nextPanX = THREE.MathUtils.damp(eng.dialImpulse.panX, 0, dialDamp, delta);
+          if (hasHoldMotion || hasStepMotion) {
+            const navDamp = eng.isSoftwareGl ? 24 : 13;
+            const nextStepAz = THREE.MathUtils.damp(nc.stepAzimuth, 0, navDamp, delta);
+            const nextStepPol = THREE.MathUtils.damp(nc.stepPolar, 0, navDamp, delta);
+            const nextStepZoom = THREE.MathUtils.damp(nc.stepZoom, 0, navDamp, delta);
 
-            const stepAz = eng.dialImpulse.azimuth - nextAz;
-            const stepFwd = eng.dialImpulse.forward - nextFwd;
-            const stepPanX = eng.dialImpulse.panX - nextPanX;
+            const dAz = (nc.stepAzimuth - nextStepAz) + nc.holdAzimuth * delta;
+            const dPol = (nc.stepPolar - nextStepPol) + nc.holdPolar * delta;
+            const dZoom = (nc.stepZoom - nextStepZoom) + nc.holdZoom * delta;
 
-            eng.dialImpulse.azimuth = Math.abs(nextAz) < 0.0002 ? 0 : nextAz;
-            eng.dialImpulse.forward = Math.abs(nextFwd) < 0.0002 ? 0 : nextFwd;
-            eng.dialImpulse.panX = Math.abs(nextPanX) < 0.0002 ? 0 : nextPanX;
+            nc.stepAzimuth = Math.abs(nextStepAz) < 0.0002 ? 0 : nextStepAz;
+            nc.stepPolar = Math.abs(nextStepPol) < 0.0002 ? 0 : nextStepPol;
+            nc.stepZoom = Math.abs(nextStepZoom) < 0.0002 ? 0 : nextStepZoom;
 
-            if (Math.abs(stepAz) > 1e-6) {
-              _navOffset.copy(camera.position).sub(controls.target);
-              if (_navOffset.lengthSq() < 1e-8) {
-                _navOffset.set(0, 0.15, 0.6);
-              }
-              _navSpherical.setFromVector3(_navOffset);
-              _navSpherical.theta += stepAz;
-              _navOffset.setFromSpherical(_navSpherical);
-              camera.position.copy(controls.target).add(_navOffset);
+            _navOffset.copy(camera.position).sub(controls.target);
+            if (_navOffset.lengthSq() < 1e-8) {
+              _navOffset.set(0, 0.15, 0.6);
             }
-
-            if (Math.abs(stepFwd) > 1e-6) {
-              camera.getWorldDirection(_camForward);
-              camera.position.addScaledVector(_camForward, stepFwd);
-              controls.target.addScaledVector(_camForward, stepFwd);
-            }
-
-            if (Math.abs(stepPanX) > 1e-6) {
-              camera.getWorldDirection(_camForward);
-              _camRight.crossVectors(_camForward, camera.up).normalize();
-              if (_camRight.lengthSq() > 1e-6) {
-                camera.position.addScaledVector(_camRight, stepPanX);
-                controls.target.addScaledVector(_camRight, stepPanX);
-              }
-            }
-
+            _navSpherical.setFromVector3(_navOffset);
+            _navSpherical.theta += dAz;
+            _navSpherical.phi = THREE.MathUtils.clamp(
+              _navSpherical.phi + dPol,
+              0.08,
+              Math.PI * 0.94
+            );
+            const minDist = Math.max(0.02, controls.minDistance || 0.02);
+            const maxDist = Math.max(40, controls.maxDistance || 40);
+            _navSpherical.radius = THREE.MathUtils.clamp(
+              _navSpherical.radius * Math.exp(dZoom),
+              minDist,
+              maxDist
+            );
+            _navOffset.setFromSpherical(_navSpherical);
+            camera.position.copy(controls.target).add(_navOffset);
             camera.lookAt(controls.target);
             needsAnotherFrame = true;
           }
@@ -1361,15 +1346,26 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       gridBounds: null,
       wasGridAutoFramed: false,
       hasSavedPreGridCam: false,
-      dialImpulse: { azimuth: 0, forward: 0, panX: 0 },
+      navControl: {
+        holdAzimuth: 0,
+        holdPolar: 0,
+        holdZoom: 0,
+        stepAzimuth: 0,
+        stepPolar: 0,
+        stepZoom: 0,
+      },
     };
 
     controls.addEventListener('start', () => {
       if (engineRef.current) {
         engineRef.current.cameraAnimating = false;
-        engineRef.current.dialImpulse.azimuth = 0;
-        engineRef.current.dialImpulse.forward = 0;
-        engineRef.current.dialImpulse.panX = 0;
+        const nc = engineRef.current.navControl;
+        nc.holdAzimuth = 0;
+        nc.holdPolar = 0;
+        nc.holdZoom = 0;
+        nc.stepAzimuth = 0;
+        nc.stepPolar = 0;
+        nc.stepZoom = 0;
       }
     });
     controls.addEventListener('change', requestRender);
@@ -2185,48 +2181,17 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     return () => observer.disconnect();
   }, [loadedPackCount, hiddenIds.size, statusNotice, performanceProfile]);
 
-  const dialFlashTimerRef = useRef<number | null>(null);
-  const dialRotateTimerRef = useRef<number | null>(null);
-  const dialMoveTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return () => {
-      if (dialFlashTimerRef.current !== null) {
-        window.clearTimeout(dialFlashTimerRef.current);
-      }
-      if (dialRotateTimerRef.current !== null) {
-        window.clearTimeout(dialRotateTimerRef.current);
-      }
-      if (dialMoveTimerRef.current !== null) {
-        window.clearTimeout(dialMoveTimerRef.current);
-      }
-    };
-  }, []);
-
-  const updateDialTouchDot = useCallback((dx: number, dy: number, radius: number) => {
-    const dotEl = dialTouchDotRef.current;
-    if (!dotEl) return;
-    const maxOffset = Math.max(radius - 11, 1);
-    const dist = Math.hypot(dx, dy);
-    const scale = dist > maxOffset ? maxOffset / dist : 1;
-    const clampedX = dx * scale;
-    const clampedY = dy * scale;
-    dotEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0)`;
-  }, []);
-
   const handleResetCameraOnly = useCallback(() => {
     const eng = engineRef.current;
     if (!eng) return;
-    eng.dialImpulse.azimuth = 0;
-    eng.dialImpulse.forward = 0;
-    eng.dialImpulse.panX = 0;
-    setDialResetFlash(true);
-    if (dialFlashTimerRef.current !== null) {
-      window.clearTimeout(dialFlashTimerRef.current);
-    }
-    dialFlashTimerRef.current = window.setTimeout(() => {
-      setDialResetFlash(false);
-      dialFlashTimerRef.current = null;
-    }, 360);
+    const nc = eng.navControl;
+    nc.holdAzimuth = 0;
+    nc.holdPolar = 0;
+    nc.holdZoom = 0;
+    nc.stepAzimuth = 0;
+    nc.stepPolar = 0;
+    nc.stepZoom = 0;
+    setActiveNavAction(null);
 
     if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
       const c = eng.gridBounds.center;
@@ -2237,237 +2202,84 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     }
   }, [explodeAmount, focusCameraOn]);
 
-  const handleDialPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+  const queueNavStep = useCallback((action: NavPadAction) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.cameraAnimating = false;
+    const nc = eng.navControl;
+    if (action === 'left') nc.stepAzimuth = THREE.MathUtils.clamp(nc.stepAzimuth - 0.34, -1.6, 1.6);
+    else if (action === 'right') nc.stepAzimuth = THREE.MathUtils.clamp(nc.stepAzimuth + 0.34, -1.6, 1.6);
+    else if (action === 'up') nc.stepPolar = THREE.MathUtils.clamp(nc.stepPolar - 0.24, -1.1, 1.1);
+    else if (action === 'down') nc.stepPolar = THREE.MathUtils.clamp(nc.stepPolar + 0.24, -1.1, 1.1);
+    else if (action === 'zoomIn') nc.stepZoom = THREE.MathUtils.clamp(nc.stepZoom - 0.24, -1.2, 1.2);
+    else if (action === 'zoomOut') nc.stepZoom = THREE.MathUtils.clamp(nc.stepZoom + 0.24, -1.2, 1.2);
+    eng.requestRender();
+  }, []);
+
+  const handleNavPointerDown = useCallback(
+    (action: NavPadAction, e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.stopPropagation();
-      const dialEl = dialRef.current;
-      if (!dialEl) return;
-      const rect = dialEl.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
         // Ignore if pointer capture is unsupported
       }
 
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
-      const radius = Math.max(rect.width / 2, 1);
+      const eng = engineRef.current;
+      if (!eng) return;
+      eng.cameraAnimating = false;
+      const nc = eng.navControl;
+      nc.holdAzimuth = action === 'left' ? -1.45 : action === 'right' ? 1.45 : 0;
+      nc.holdPolar = action === 'up' ? -1.1 : action === 'down' ? 1.1 : 0;
+      nc.holdZoom = action === 'zoomIn' ? -1.2 : action === 'zoomOut' ? 1.2 : 0;
 
-      dialGestureRef.current = {
-        ...dialGestureRef.current,
+      navHoldRef.current = {
+        action,
         pointerId: e.pointerId,
-        cx,
-        cy,
-        radius,
-        startX: e.clientX,
-        startY: e.clientY,
-        lastX: e.clientX,
-        lastY: e.clientY,
-        lastAngle: Math.atan2(dy, dx),
-        lastDist: Math.hypot(dx, dy),
-        moved: false,
+        downAt: performance.now(),
       };
+      setActiveNavAction(action);
+      eng.requestRender();
+    },
+    []
+  );
 
-      updateDialTouchDot(dx, dy, radius);
-      setDialRotateDir(null);
-      setDialMoveDir(null);
+  const stopNavHold = useCallback(
+    (commitTapStep: boolean, e?: React.PointerEvent<HTMLButtonElement>) => {
+      const hold = navHoldRef.current;
+      if (!hold.action) return;
+      if (e && hold.pointerId !== null && e.pointerId !== hold.pointerId) return;
+
+      if (e) {
+        e.stopPropagation();
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore if pointer capture already released
+        }
+      }
+
+      const elapsed = performance.now() - hold.downAt;
+      const action = hold.action;
+      navHoldRef.current = { action: null, pointerId: null, downAt: 0 };
+      setActiveNavAction(null);
 
       const eng = engineRef.current;
       if (eng) {
-        eng.cameraAnimating = false;
-      }
-      setDialActive(true);
-    },
-    [updateDialTouchDot]
-  );
-
-  const handleDialPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const g = dialGestureRef.current;
-      if (g.pointerId !== e.pointerId) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const eng = engineRef.current;
-      if (!eng) return;
-
-      const dx = e.clientX - g.cx;
-      const dy = e.clientY - g.cy;
-      const mx = e.clientX - g.lastX;
-      const my = e.clientY - g.lastY;
-      const dist = Math.hypot(dx, dy);
-      const angle = Math.atan2(dy, dx);
-
-      updateDialTouchDot(dx, dy, g.radius);
-
-      if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 5) {
-        g.moved = true;
-      }
-
-      const targetDist = eng.camera.position.distanceTo(eng.controls.target);
-      const minFloor = stateRef.current.explodeAmount >= 0.85 ? 1.15 : 0.65;
-      const speedScale = THREE.MathUtils.clamp(targetDist * 0.85, minFloor, 5.2);
-
-      let isCircularTrace = false;
-      if (dist >= g.radius * 0.45 && g.lastDist >= g.radius * 0.45) {
-        const rx = dx / dist;
-        const ry = dy / dist;
-        const tx = -ry;
-        const ty = rx;
-        const tangentStep = mx * tx + my * ty;
-        const radialStep = mx * rx + my * ry;
-        if (Math.abs(tangentStep) > Math.abs(radialStep) * 1.15 && Math.abs(tangentStep) > 0.35) {
-          isCircularTrace = true;
-        }
-      }
-
-      if (isCircularTrace) {
-        let dAngle = angle - g.lastAngle;
-        if (dAngle > Math.PI) dAngle -= Math.PI * 2;
-        if (dAngle < -Math.PI) dAngle += Math.PI * 2;
-        dAngle = THREE.MathUtils.clamp(dAngle, -0.6, 0.6);
-        eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
-          eng.dialImpulse.azimuth - dAngle * 1.25,
-          -1.8,
-          1.8
-        );
-
-        if (Math.abs(dAngle) > 0.006) {
-          const nextRotDir = dAngle > 0 ? 'cw' : 'ccw';
-          setDialRotateDir((cur) => (cur === nextRotDir ? cur : nextRotDir));
-          if (dialRotateTimerRef.current !== null) {
-            window.clearTimeout(dialRotateTimerRef.current);
-          }
-          dialRotateTimerRef.current = window.setTimeout(() => {
-            setDialRotateDir(null);
-            dialRotateTimerRef.current = null;
-          }, 180);
-        }
-      } else {
-        // Screen-relative Up/Down -> Forward/Backward dolly along camera view vector
-        if (Math.abs(my) > 0.2) {
-          const fwdStep = (-my / g.radius) * speedScale * 1.45;
-          eng.dialImpulse.forward = THREE.MathUtils.clamp(
-            eng.dialImpulse.forward + fwdStep,
-            -4.5,
-            4.5
-          );
-          if (Math.abs(my) > 0.5) {
-            const nextMoveDir = my < 0 ? 'forward' : 'backward';
-            setDialMoveDir((cur) => (cur === nextMoveDir ? cur : nextMoveDir));
-            if (dialMoveTimerRef.current !== null) {
-              window.clearTimeout(dialMoveTimerRef.current);
-            }
-            dialMoveTimerRef.current = window.setTimeout(() => {
-              setDialMoveDir(null);
-              dialMoveTimerRef.current = null;
-            }, 180);
-          }
-        }
-
-        // Horizontal slide -> Screen-space horizontal pan in inner zone / grid, or horizontal rotate
-        if (Math.abs(mx) > 0.25) {
-          const isInnerZone = dist < g.radius * 0.45;
-          if (isInnerZone || (stateRef.current.explodeAmount >= 0.85 && Math.abs(mx) > Math.abs(my))) {
-            const panStep = (mx / g.radius) * speedScale * 1.25;
-            eng.dialImpulse.panX = THREE.MathUtils.clamp(
-              eng.dialImpulse.panX + panStep,
-              -4.5,
-              4.5
-            );
-          }
-          if (!isInnerZone || stateRef.current.explodeAmount < 0.85) {
-            const azStep = -(mx / g.radius) * 1.35;
-            eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
-              eng.dialImpulse.azimuth + azStep,
-              -1.8,
-              1.8
-            );
-            if (Math.abs(mx) > 0.65) {
-              const nextRotDir = mx > 0 ? 'cw' : 'ccw';
-              setDialRotateDir((cur) => (cur === nextRotDir ? cur : nextRotDir));
-              if (dialRotateTimerRef.current !== null) {
-                window.clearTimeout(dialRotateTimerRef.current);
-              }
-              dialRotateTimerRef.current = window.setTimeout(() => {
-                setDialRotateDir(null);
-                dialRotateTimerRef.current = null;
-              }, 180);
-            }
-          }
-        }
-      }
-
-      g.lastX = e.clientX;
-      g.lastY = e.clientY;
-      g.lastAngle = angle;
-      g.lastDist = dist;
-      eng.requestRender();
-    },
-    [updateDialTouchDot]
-  );
-
-  const clearDialFeedback = useCallback(() => {
-    if (dialRotateTimerRef.current !== null) {
-      window.clearTimeout(dialRotateTimerRef.current);
-      dialRotateTimerRef.current = null;
-    }
-    if (dialMoveTimerRef.current !== null) {
-      window.clearTimeout(dialMoveTimerRef.current);
-      dialMoveTimerRef.current = null;
-    }
-    setDialActive(false);
-    setDialRotateDir(null);
-    setDialMoveDir(null);
-  }, []);
-
-  const handleDialPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const g = dialGestureRef.current;
-      if (g.pointerId !== e.pointerId) return;
-      e.preventDefault();
-      e.stopPropagation();
-      try {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // Ignore if pointer capture is already released
-      }
-
-      const wasTap = !g.moved;
-      const distFromCenter = Math.hypot(e.clientX - g.cx, e.clientY - g.cy);
-      const centerThreshold = g.radius * 0.52;
-      g.pointerId = null;
-      clearDialFeedback();
-
-      if (wasTap && distFromCenter <= centerThreshold) {
-        const now = performance.now();
-        if (now - g.lastTapTime <= 340) {
-          g.lastTapTime = 0;
-          handleResetCameraOnly();
+        eng.navControl.holdAzimuth = 0;
+        eng.navControl.holdPolar = 0;
+        eng.navControl.holdZoom = 0;
+        if (commitTapStep && elapsed < 170) {
+          queueNavStep(action);
         } else {
-          g.lastTapTime = now;
+          eng.requestRender();
         }
       }
     },
-    [clearDialFeedback, handleResetCameraOnly]
-  );
-
-  const handleDialPointerCancel = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      const g = dialGestureRef.current;
-      if (g.pointerId === e.pointerId) {
-        g.pointerId = null;
-        clearDialFeedback();
-      }
-    },
-    [clearDialFeedback]
+    [queueNavStep]
   );
 
   const handleRetryLoading = () => {
@@ -2915,87 +2727,157 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onSubmitSaveView={handleSaveCurrentView}
       />
 
-      {/* Minimal Top-Right Circular Touch Dial (~170px) with Free Screen-Relative Navigation */}
+      {/* Compact Top-Right 3D Navigation Control Pad */}
       <div
-        ref={dialRef}
-        role="application"
-        aria-label="Free-navigation touch dial: slide up to move forward, slide down to move backward, slide left/right or circularly to pan and rotate, double-tap center to reset camera"
+        role="group"
+        aria-label="3D camera navigation controls"
         onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={handleDialPointerDown}
-        onPointerMove={handleDialPointerMove}
-        onPointerUp={handleDialPointerUp}
-        onPointerCancel={handleDialPointerCancel}
-        onLostPointerCapture={handleDialPointerCancel}
-        style={{ top: `${Math.max(58, topBarHeight + 20)}px` }}
-        className={`absolute z-20 w-[170px] h-[170px] rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center transition-[right,border-color,background-color,box-shadow] duration-200 ${
+        style={{ top: `${Math.max(58, topBarHeight + 16)}px` }}
+        className={`absolute z-20 rounded-2xl bg-zinc-950/75 border border-white/15 p-1.5 shadow-2xl select-none transition-[right] duration-200 ${
           activeDrawer !== 'none'
             ? 'right-3 sm:right-[calc(min(410px,calc(100vw-24px))+1.25rem)]'
             : 'right-3 sm:right-5'
-        } ${
-          dialActive
-            ? 'bg-zinc-950/60 border border-teal-400/75 shadow-[0_0_28px_rgba(45,212,191,0.3),inset_0_0_22px_rgba(34,211,238,0.14)]'
-            : 'bg-zinc-950/45 border border-white/20 shadow-[0_4px_22px_rgba(0,0,0,0.45),inset_0_0_16px_rgba(255,255,255,0.04)] hover:border-white/30'
         }`}
       >
-        {/* Minimal Center Dot (Always Present) */}
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none rounded-full transition-all duration-150 ${
-            dialResetFlash
-              ? 'w-3.5 h-3.5 bg-teal-300 shadow-[0_0_14px_rgba(94,234,212,0.95)]'
-              : dialActive
-                ? 'w-2.5 h-2.5 bg-teal-300/90 shadow-[0_0_8px_rgba(45,212,191,0.7)]'
-                : 'w-2 h-2 bg-white/65'
-          }`}
-        />
-
-        {/* Active Feedback Layer (Fades In On Touch, Fades Out Smoothly On Release) */}
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 rounded-full transition-opacity duration-200 ${
-            dialActive ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          {/* Glowing Touch-Point Indicator Following Finger Position */}
-          <span
-            ref={dialTouchDotRef}
-            className="absolute top-1/2 left-1/2 -ml-2 -mt-2 w-4 h-4 rounded-full bg-teal-300/90 shadow-[0_0_14px_rgba(45,212,191,0.95)] ring-2 ring-cyan-200/50"
-          />
-
-          {/* ↑ Forward Indicator */}
-          <span
-            className={`absolute top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap leading-none transition-all duration-150 ${
-              dialMoveDir === 'forward'
-                ? 'opacity-100 scale-105 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_12px_rgba(45,212,191,0.7)]'
-                : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
+        <div className="grid grid-cols-3 gap-1">
+          <span aria-hidden="true" />
+          <button
+            type="button"
+            aria-label="Rotate up / tilt forward"
+            title="Rotate Up / Tilt Forward"
+            onPointerDown={(e) => handleNavPointerDown('up', e)}
+            onPointerUp={(e) => stopNavHold(true, e)}
+            onPointerCancel={(e) => stopNavHold(false, e)}
+            onLostPointerCapture={(e) => stopNavHold(false, e)}
+            onClick={(e) => {
+              if (e.detail === 0) queueNavStep('up');
+            }}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center touch-none transition-colors border ${
+              activeNavAction === 'up'
+                ? 'bg-teal-500/30 border-teal-400/70 text-teal-200'
+                : 'bg-zinc-900/80 border-white/10 text-zinc-200 hover:bg-zinc-800 hover:text-white'
             }`}
           >
-            {dialMoveDir === 'forward' ? '↑ Forward' : '↑'}
-          </span>
+            <ChevronUp className="w-4 h-4" />
+          </button>
+          <span aria-hidden="true" />
 
-          {/* ↻ / ↺ Rotate Indicator */}
-          <span
-            className={`absolute top-1/2 left-1/2 -translate-x-1/2 translate-y-[20px] px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap leading-none transition-all duration-150 ${
-              dialRotateDir
-                ? 'opacity-100 scale-105 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_12px_rgba(45,212,191,0.7)]'
-                : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
+          <button
+            type="button"
+            aria-label="Rotate left"
+            title="Rotate Left"
+            onPointerDown={(e) => handleNavPointerDown('left', e)}
+            onPointerUp={(e) => stopNavHold(true, e)}
+            onPointerCancel={(e) => stopNavHold(false, e)}
+            onLostPointerCapture={(e) => stopNavHold(false, e)}
+            onClick={(e) => {
+              if (e.detail === 0) queueNavStep('left');
+            }}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center touch-none transition-colors border ${
+              activeNavAction === 'left'
+                ? 'bg-teal-500/30 border-teal-400/70 text-teal-200'
+                : 'bg-zinc-900/80 border-white/10 text-zinc-200 hover:bg-zinc-800 hover:text-white'
             }`}
           >
-            {dialRotateDir
-              ? `${dialRotateDir === 'ccw' ? '↺' : '↻'} Rotate`
-              : '↻'}
-          </span>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
 
-          {/* ↓ Backward Indicator */}
-          <span
-            className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap leading-none transition-all duration-150 ${
-              dialMoveDir === 'backward'
-                ? 'opacity-100 scale-105 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_12px_rgba(45,212,191,0.7)]'
-                : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
+          <button
+            type="button"
+            aria-label="Reset camera view"
+            title="Reset Camera View"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleResetCameraOnly();
+            }}
+            className="w-8 h-8 rounded-lg flex items-center justify-center bg-zinc-900/80 border border-white/10 text-sky-300 hover:bg-zinc-800 hover:text-white active:bg-sky-500/30 active:border-sky-400/70 transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Rotate right"
+            title="Rotate Right"
+            onPointerDown={(e) => handleNavPointerDown('right', e)}
+            onPointerUp={(e) => stopNavHold(true, e)}
+            onPointerCancel={(e) => stopNavHold(false, e)}
+            onLostPointerCapture={(e) => stopNavHold(false, e)}
+            onClick={(e) => {
+              if (e.detail === 0) queueNavStep('right');
+            }}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center touch-none transition-colors border ${
+              activeNavAction === 'right'
+                ? 'bg-teal-500/30 border-teal-400/70 text-teal-200'
+                : 'bg-zinc-900/80 border-white/10 text-zinc-200 hover:bg-zinc-800 hover:text-white'
             }`}
           >
-            {dialMoveDir === 'backward' ? '↓ Backward' : '↓'}
-          </span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+
+          <span aria-hidden="true" />
+          <button
+            type="button"
+            aria-label="Rotate down / tilt backward"
+            title="Rotate Down / Tilt Backward"
+            onPointerDown={(e) => handleNavPointerDown('down', e)}
+            onPointerUp={(e) => stopNavHold(true, e)}
+            onPointerCancel={(e) => stopNavHold(false, e)}
+            onLostPointerCapture={(e) => stopNavHold(false, e)}
+            onClick={(e) => {
+              if (e.detail === 0) queueNavStep('down');
+            }}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center touch-none transition-colors border ${
+              activeNavAction === 'down'
+                ? 'bg-teal-500/30 border-teal-400/70 text-teal-200'
+                : 'bg-zinc-900/80 border-white/10 text-zinc-200 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+          <span aria-hidden="true" />
+        </div>
+
+        <div className="mt-1.5 pt-1.5 border-t border-white/10 grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom Out (-)"
+            onPointerDown={(e) => handleNavPointerDown('zoomOut', e)}
+            onPointerUp={(e) => stopNavHold(true, e)}
+            onPointerCancel={(e) => stopNavHold(false, e)}
+            onLostPointerCapture={(e) => stopNavHold(false, e)}
+            onClick={(e) => {
+              if (e.detail === 0) queueNavStep('zoomOut');
+            }}
+            className={`h-7 rounded-lg flex items-center justify-center touch-none transition-colors border ${
+              activeNavAction === 'zoomOut'
+                ? 'bg-teal-500/30 border-teal-400/70 text-teal-200'
+                : 'bg-zinc-900/80 border-white/10 text-zinc-200 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom In (+)"
+            onPointerDown={(e) => handleNavPointerDown('zoomIn', e)}
+            onPointerUp={(e) => stopNavHold(true, e)}
+            onPointerCancel={(e) => stopNavHold(false, e)}
+            onLostPointerCapture={(e) => stopNavHold(false, e)}
+            onClick={(e) => {
+              if (e.detail === 0) queueNavStep('zoomIn');
+            }}
+            className={`h-7 rounded-lg flex items-center justify-center touch-none transition-colors border ${
+              activeNavAction === 'zoomIn'
+                ? 'bg-teal-500/30 border-teal-400/70 text-teal-200'
+                : 'bg-zinc-900/80 border-white/10 text-zinc-200 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
