@@ -140,6 +140,8 @@ const _gridWorldShiftTmp = new THREE.Vector3();
 const _gridDesiredCenterTmp = new THREE.Vector3();
 const _navSpherical = new THREE.Spherical();
 const _navOffset = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
 
 export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   initialTarget,
@@ -163,6 +165,8 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     radius: number;
     startX: number;
     startY: number;
+    lastX: number;
+    lastY: number;
     lastAngle: number;
     lastDist: number;
     moved: boolean;
@@ -171,9 +175,11 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     pointerId: null,
     cx: 0,
     cy: 0,
-    radius: 72.5,
+    radius: 85,
     startX: 0,
     startY: 0,
+    lastX: 0,
+    lastY: 0,
     lastAngle: 0,
     lastDist: 0,
     moved: false,
@@ -229,7 +235,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const [dialActive, setDialActive] = useState<boolean>(false);
   const [dialResetFlash, setDialResetFlash] = useState<boolean>(false);
   const [dialRotateDir, setDialRotateDir] = useState<'cw' | 'ccw' | null>(null);
-  const [dialZoomDir, setDialZoomDir] = useState<'in' | 'out' | null>(null);
+  const [dialMoveDir, setDialMoveDir] = useState<'forward' | 'backward' | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<AtlasDrawerTab>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'none' : 'inspector'
   );
@@ -269,7 +275,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     gridBounds: { center: THREE.Vector3; fitDist: number; count: number } | null;
     wasGridAutoFramed: boolean;
     hasSavedPreGridCam: boolean;
-    dialImpulse: { azimuth: number; zoomLog: number };
+    dialImpulse: { azimuth: number; forward: number; panX: number };
   } | null>(null);
 
   const stateRef = useRef({
@@ -532,7 +538,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       const eng = engineRef.current;
       const rec = eng?.packManager?.recordsById.get(entry.id);
       let center: [number, number, number] = entry.pos;
-      let camOffset = THREE.MathUtils.clamp((entry.mm / 1000) * 3.0, 0.16, 0.85);
+      let camOffset = THREE.MathUtils.clamp((entry.mm / 1000) * 3.0, 0.06, 0.85);
 
       if (rec) {
         rec.mesh.updateMatrixWorld(true);
@@ -543,7 +549,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
           _boxTmp.getSize(size);
           const diag = size.length();
           if (Number.isFinite(diag) && Number.isFinite(_centerTmp.x)) {
-            camOffset = THREE.MathUtils.clamp(diag * 2.1, 0.16, 0.95);
+            camOffset = THREE.MathUtils.clamp(diag * 2.1, 0.06, 0.95);
             center = [_centerTmp.x, _centerTmp.y, _centerTmp.z];
           }
         }
@@ -564,8 +570,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     if (offset.lengthSq() < 1e-8) {
       offset.set(0, 0.15, 1);
     }
-    const maxDist = Math.max(4.2, eng.controls.maxDistance || 4.2);
-    const len = THREE.MathUtils.clamp(offset.length() * factor, 0.12, maxDist);
+    const maxDist = Math.max(40, eng.controls.maxDistance || 40);
+    const len = THREE.MathUtils.clamp(offset.length() * factor, 0.02, maxDist);
     offset.setLength(len);
     const nextPos = eng.controls.target.clone().add(offset);
     focusCameraOn(
@@ -884,15 +890,18 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
     }
 
-    const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.04, 60);
+    const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.015, 90);
     camera.position.set(0.35, 1.15, 2.25);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0.94, 0);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = isMobileDevice ? 0.16 : 0.08;
-    controls.minDistance = 0.12;
-    controls.maxDistance = 4.2;
+    controls.enablePan = true;
+    controls.screenSpacePanning = true;
+    controls.panSpeed = 1.05;
+    controls.minDistance = 0.02;
+    controls.maxDistance = 40;
     controls.maxPolarAngle = Math.PI * 0.96;
     controls.minAzimuthAngle = -Infinity;
     controls.maxAzimuthAngle = Infinity;
@@ -1126,32 +1135,49 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
           const hasDialMotion =
             Math.abs(eng.dialImpulse.azimuth) > 0.0005 ||
-            Math.abs(eng.dialImpulse.zoomLog) > 0.0005;
+            Math.abs(eng.dialImpulse.forward) > 0.0005 ||
+            Math.abs(eng.dialImpulse.panX) > 0.0005;
 
           if (hasDialMotion) {
             const dialDamp = eng.isSoftwareGl ? 28 : 16;
             const nextAz = THREE.MathUtils.damp(eng.dialImpulse.azimuth, 0, dialDamp, delta);
-            const nextZoom = THREE.MathUtils.damp(eng.dialImpulse.zoomLog, 0, dialDamp, delta);
+            const nextFwd = THREE.MathUtils.damp(eng.dialImpulse.forward, 0, dialDamp, delta);
+            const nextPanX = THREE.MathUtils.damp(eng.dialImpulse.panX, 0, dialDamp, delta);
 
             const stepAz = eng.dialImpulse.azimuth - nextAz;
-            const stepZoom = eng.dialImpulse.zoomLog - nextZoom;
+            const stepFwd = eng.dialImpulse.forward - nextFwd;
+            const stepPanX = eng.dialImpulse.panX - nextPanX;
 
             eng.dialImpulse.azimuth = Math.abs(nextAz) < 0.0002 ? 0 : nextAz;
-            eng.dialImpulse.zoomLog = Math.abs(nextZoom) < 0.0002 ? 0 : nextZoom;
+            eng.dialImpulse.forward = Math.abs(nextFwd) < 0.0002 ? 0 : nextFwd;
+            eng.dialImpulse.panX = Math.abs(nextPanX) < 0.0002 ? 0 : nextPanX;
 
-            _navOffset.copy(camera.position).sub(controls.target);
-            if (_navOffset.lengthSq() < 1e-8) {
-              _navOffset.set(0, 0.15, 1);
+            if (Math.abs(stepAz) > 1e-6) {
+              _navOffset.copy(camera.position).sub(controls.target);
+              if (_navOffset.lengthSq() < 1e-8) {
+                _navOffset.set(0, 0.15, 0.6);
+              }
+              _navSpherical.setFromVector3(_navOffset);
+              _navSpherical.theta += stepAz;
+              _navOffset.setFromSpherical(_navSpherical);
+              camera.position.copy(controls.target).add(_navOffset);
             }
-            _navSpherical.setFromVector3(_navOffset);
-            _navSpherical.theta += stepAz;
-            _navSpherical.radius = THREE.MathUtils.clamp(
-              _navSpherical.radius * Math.exp(stepZoom),
-              controls.minDistance,
-              Math.max(4.5, controls.maxDistance || 4.5)
-            );
-            _navOffset.setFromSpherical(_navSpherical);
-            camera.position.copy(controls.target).add(_navOffset);
+
+            if (Math.abs(stepFwd) > 1e-6) {
+              camera.getWorldDirection(_camForward);
+              camera.position.addScaledVector(_camForward, stepFwd);
+              controls.target.addScaledVector(_camForward, stepFwd);
+            }
+
+            if (Math.abs(stepPanX) > 1e-6) {
+              camera.getWorldDirection(_camForward);
+              _camRight.crossVectors(_camForward, camera.up).normalize();
+              if (_camRight.lengthSq() > 1e-6) {
+                camera.position.addScaledVector(_camRight, stepPanX);
+                controls.target.addScaledVector(_camRight, stepPanX);
+              }
+            }
+
             camera.lookAt(controls.target);
             needsAnotherFrame = true;
           }
@@ -1335,14 +1361,15 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       gridBounds: null,
       wasGridAutoFramed: false,
       hasSavedPreGridCam: false,
-      dialImpulse: { azimuth: 0, zoomLog: 0 },
+      dialImpulse: { azimuth: 0, forward: 0, panX: 0 },
     };
 
     controls.addEventListener('start', () => {
       if (engineRef.current) {
         engineRef.current.cameraAnimating = false;
         engineRef.current.dialImpulse.azimuth = 0;
-        engineRef.current.dialImpulse.zoomLog = 0;
+        engineRef.current.dialImpulse.forward = 0;
+        engineRef.current.dialImpulse.panX = 0;
       }
     });
     controls.addEventListener('change', requestRender);
@@ -1822,12 +1849,12 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         _gridPreCtrlPos.copy(eng.controls.target);
         eng.hasSavedPreGridCam = true;
         eng.wasGridAutoFramed = true;
+        eng.controls.maxDistance = Math.max(40, eng.gridBounds.fitDist * 2.2);
+        const c = eng.gridBounds.center;
+        focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
       }
-      eng.controls.maxDistance = Math.max(4.5, eng.gridBounds.fitDist * 1.75);
-      const c = eng.gridBounds.center;
-      focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
     } else if (explodeAmount < 0.85 && eng.wasGridAutoFramed) {
-      eng.controls.maxDistance = 4.2;
+      eng.controls.maxDistance = 40;
       eng.wasGridAutoFramed = false;
       if (eng.hasSavedPreGridCam) {
         focusCameraOn(
@@ -2109,7 +2136,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     if (eng) {
       eng.wasGridAutoFramed = false;
       eng.hasSavedPreGridCam = false;
-      eng.controls.maxDistance = 4.2;
+      eng.controls.maxDistance = 40;
     }
     focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
   };
@@ -2160,7 +2187,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
   const dialFlashTimerRef = useRef<number | null>(null);
   const dialRotateTimerRef = useRef<number | null>(null);
-  const dialZoomTimerRef = useRef<number | null>(null);
+  const dialMoveTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
       if (dialFlashTimerRef.current !== null) {
@@ -2169,8 +2196,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       if (dialRotateTimerRef.current !== null) {
         window.clearTimeout(dialRotateTimerRef.current);
       }
-      if (dialZoomTimerRef.current !== null) {
-        window.clearTimeout(dialZoomTimerRef.current);
+      if (dialMoveTimerRef.current !== null) {
+        window.clearTimeout(dialMoveTimerRef.current);
       }
     };
   }, []);
@@ -2178,7 +2205,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   const updateDialTouchDot = useCallback((dx: number, dy: number, radius: number) => {
     const dotEl = dialTouchDotRef.current;
     if (!dotEl) return;
-    const maxOffset = Math.max(radius - 10, 1);
+    const maxOffset = Math.max(radius - 11, 1);
     const dist = Math.hypot(dx, dy);
     const scale = dist > maxOffset ? maxOffset / dist : 1;
     const clampedX = dx * scale;
@@ -2190,7 +2217,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     const eng = engineRef.current;
     if (!eng) return;
     eng.dialImpulse.azimuth = 0;
-    eng.dialImpulse.zoomLog = 0;
+    eng.dialImpulse.forward = 0;
+    eng.dialImpulse.panX = 0;
     setDialResetFlash(true);
     if (dialFlashTimerRef.current !== null) {
       window.clearTimeout(dialFlashTimerRef.current);
@@ -2202,7 +2230,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
     if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
       const c = eng.gridBounds.center;
-      eng.controls.maxDistance = Math.max(4.5, eng.gridBounds.fitDist * 1.75);
+      eng.controls.maxDistance = Math.max(40, eng.gridBounds.fitDist * 2.2);
       focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
     } else {
       focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
@@ -2238,6 +2266,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         radius,
         startX: e.clientX,
         startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
         lastAngle: Math.atan2(dy, dx),
         lastDist: Math.hypot(dx, dy),
         moved: false,
@@ -2245,7 +2275,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
       updateDialTouchDot(dx, dy, radius);
       setDialRotateDir(null);
-      setDialZoomDir(null);
+      setDialMoveDir(null);
 
       const eng = engineRef.current;
       if (eng) {
@@ -2268,6 +2298,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
       const dx = e.clientX - g.cx;
       const dy = e.clientY - g.cy;
+      const mx = e.clientX - g.lastX;
+      const my = e.clientY - g.lastY;
       const dist = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx);
 
@@ -2277,19 +2309,35 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         g.moved = true;
       }
 
-      // 1-finger circular rotation around dial center via Math.atan2
-      if (dist >= 10 && g.lastDist >= 10) {
+      const targetDist = eng.camera.position.distanceTo(eng.controls.target);
+      const minFloor = stateRef.current.explodeAmount >= 0.85 ? 1.15 : 0.65;
+      const speedScale = THREE.MathUtils.clamp(targetDist * 0.85, minFloor, 5.2);
+
+      let isCircularTrace = false;
+      if (dist >= g.radius * 0.45 && g.lastDist >= g.radius * 0.45) {
+        const rx = dx / dist;
+        const ry = dy / dist;
+        const tx = -ry;
+        const ty = rx;
+        const tangentStep = mx * tx + my * ty;
+        const radialStep = mx * rx + my * ry;
+        if (Math.abs(tangentStep) > Math.abs(radialStep) * 1.15 && Math.abs(tangentStep) > 0.35) {
+          isCircularTrace = true;
+        }
+      }
+
+      if (isCircularTrace) {
         let dAngle = angle - g.lastAngle;
         if (dAngle > Math.PI) dAngle -= Math.PI * 2;
         if (dAngle < -Math.PI) dAngle += Math.PI * 2;
         dAngle = THREE.MathUtils.clamp(dAngle, -0.6, 0.6);
         eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
-          eng.dialImpulse.azimuth - dAngle * 1.15,
-          -1.6,
-          1.6
+          eng.dialImpulse.azimuth - dAngle * 1.25,
+          -1.8,
+          1.8
         );
 
-        if (Math.abs(dAngle) > 0.008) {
+        if (Math.abs(dAngle) > 0.006) {
           const nextRotDir = dAngle > 0 ? 'cw' : 'ccw';
           setDialRotateDir((cur) => (cur === nextRotDir ? cur : nextRotDir));
           if (dialRotateTimerRef.current !== null) {
@@ -2300,33 +2348,63 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             dialRotateTimerRef.current = null;
           }, 180);
         }
-      }
-
-      // Radial inward (zoom in) / outward (zoom out)
-      const maxR = g.radius * 1.2;
-      const clampedDist = Math.min(dist, maxR);
-      const clampedLastDist = Math.min(g.lastDist, maxR);
-      const deltaDist = clampedDist - clampedLastDist;
-      if (Math.abs(deltaDist) > 0.05) {
-        eng.dialImpulse.zoomLog = THREE.MathUtils.clamp(
-          eng.dialImpulse.zoomLog + (deltaDist / g.radius) * 1.65,
-          -0.9,
-          0.9
-        );
-
-        if (Math.abs(deltaDist) > 0.45) {
-          const nextZoomDir = deltaDist < 0 ? 'in' : 'out';
-          setDialZoomDir((cur) => (cur === nextZoomDir ? cur : nextZoomDir));
-          if (dialZoomTimerRef.current !== null) {
-            window.clearTimeout(dialZoomTimerRef.current);
+      } else {
+        // Screen-relative Up/Down -> Forward/Backward dolly along camera view vector
+        if (Math.abs(my) > 0.2) {
+          const fwdStep = (-my / g.radius) * speedScale * 1.45;
+          eng.dialImpulse.forward = THREE.MathUtils.clamp(
+            eng.dialImpulse.forward + fwdStep,
+            -4.5,
+            4.5
+          );
+          if (Math.abs(my) > 0.5) {
+            const nextMoveDir = my < 0 ? 'forward' : 'backward';
+            setDialMoveDir((cur) => (cur === nextMoveDir ? cur : nextMoveDir));
+            if (dialMoveTimerRef.current !== null) {
+              window.clearTimeout(dialMoveTimerRef.current);
+            }
+            dialMoveTimerRef.current = window.setTimeout(() => {
+              setDialMoveDir(null);
+              dialMoveTimerRef.current = null;
+            }, 180);
           }
-          dialZoomTimerRef.current = window.setTimeout(() => {
-            setDialZoomDir(null);
-            dialZoomTimerRef.current = null;
-          }, 180);
+        }
+
+        // Horizontal slide -> Screen-space horizontal pan in inner zone / grid, or horizontal rotate
+        if (Math.abs(mx) > 0.25) {
+          const isInnerZone = dist < g.radius * 0.45;
+          if (isInnerZone || (stateRef.current.explodeAmount >= 0.85 && Math.abs(mx) > Math.abs(my))) {
+            const panStep = (mx / g.radius) * speedScale * 1.25;
+            eng.dialImpulse.panX = THREE.MathUtils.clamp(
+              eng.dialImpulse.panX + panStep,
+              -4.5,
+              4.5
+            );
+          }
+          if (!isInnerZone || stateRef.current.explodeAmount < 0.85) {
+            const azStep = -(mx / g.radius) * 1.35;
+            eng.dialImpulse.azimuth = THREE.MathUtils.clamp(
+              eng.dialImpulse.azimuth + azStep,
+              -1.8,
+              1.8
+            );
+            if (Math.abs(mx) > 0.65) {
+              const nextRotDir = mx > 0 ? 'cw' : 'ccw';
+              setDialRotateDir((cur) => (cur === nextRotDir ? cur : nextRotDir));
+              if (dialRotateTimerRef.current !== null) {
+                window.clearTimeout(dialRotateTimerRef.current);
+              }
+              dialRotateTimerRef.current = window.setTimeout(() => {
+                setDialRotateDir(null);
+                dialRotateTimerRef.current = null;
+              }, 180);
+            }
+          }
         }
       }
 
+      g.lastX = e.clientX;
+      g.lastY = e.clientY;
       g.lastAngle = angle;
       g.lastDist = dist;
       eng.requestRender();
@@ -2339,13 +2417,13 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       window.clearTimeout(dialRotateTimerRef.current);
       dialRotateTimerRef.current = null;
     }
-    if (dialZoomTimerRef.current !== null) {
-      window.clearTimeout(dialZoomTimerRef.current);
-      dialZoomTimerRef.current = null;
+    if (dialMoveTimerRef.current !== null) {
+      window.clearTimeout(dialMoveTimerRef.current);
+      dialMoveTimerRef.current = null;
     }
     setDialActive(false);
     setDialRotateDir(null);
-    setDialZoomDir(null);
+    setDialMoveDir(null);
   }, []);
 
   const handleDialPointerUp = useCallback(
@@ -2837,11 +2915,11 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onSubmitSaveView={handleSaveCurrentView}
       />
 
-      {/* Minimal Top-Right Circular Touch Dial (~145px) with Live Touch Feedback */}
+      {/* Minimal Top-Right Circular Touch Dial (~170px) with Free Screen-Relative Navigation */}
       <div
         ref={dialRef}
         role="application"
-        aria-label="Circular touch dial: drag around to rotate, drag inward to zoom in, drag outward to zoom out, double-tap center to reset camera"
+        aria-label="Free-navigation touch dial: slide up to move forward, slide down to move backward, slide left/right or circularly to pan and rotate, double-tap center to reset camera"
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handleDialPointerDown}
         onPointerMove={handleDialPointerMove}
@@ -2849,14 +2927,14 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onPointerCancel={handleDialPointerCancel}
         onLostPointerCapture={handleDialPointerCancel}
         style={{ top: `${Math.max(58, topBarHeight + 20)}px` }}
-        className={`absolute z-20 w-[145px] h-[145px] rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center transition-[right,border-color,background-color,box-shadow] duration-200 ${
+        className={`absolute z-20 w-[170px] h-[170px] rounded-full touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center transition-[right,border-color,background-color,box-shadow] duration-200 ${
           activeDrawer !== 'none'
             ? 'right-3 sm:right-[calc(min(410px,calc(100vw-24px))+1.25rem)]'
             : 'right-3 sm:right-5'
         } ${
           dialActive
-            ? 'bg-zinc-950/60 border border-teal-400/75 shadow-[0_0_26px_rgba(45,212,191,0.28),inset_0_0_20px_rgba(34,211,238,0.14)]'
-            : 'bg-zinc-950/45 border border-white/20 shadow-[0_4px_20px_rgba(0,0,0,0.45),inset_0_0_14px_rgba(255,255,255,0.04)] hover:border-white/30'
+            ? 'bg-zinc-950/60 border border-teal-400/75 shadow-[0_0_28px_rgba(45,212,191,0.3),inset_0_0_22px_rgba(34,211,238,0.14)]'
+            : 'bg-zinc-950/45 border border-white/20 shadow-[0_4px_22px_rgba(0,0,0,0.45),inset_0_0_16px_rgba(255,255,255,0.04)] hover:border-white/30'
         }`}
       >
         {/* Minimal Center Dot (Always Present) */}
@@ -2884,37 +2962,39 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
             className="absolute top-1/2 left-1/2 -ml-2 -mt-2 w-4 h-4 rounded-full bg-teal-300/90 shadow-[0_0_14px_rgba(45,212,191,0.95)] ring-2 ring-cyan-200/50"
           />
 
-          {/* Circular Rotation Arrow Indicator (↻ / ↺) */}
+          {/* ↑ Forward Indicator */}
           <span
-            className={`absolute top-2.5 left-1/2 -translate-x-1/2 text-sm font-semibold leading-none transition-all duration-150 ${
+            className={`absolute top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap leading-none transition-all duration-150 ${
+              dialMoveDir === 'forward'
+                ? 'opacity-100 scale-105 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_12px_rgba(45,212,191,0.7)]'
+                : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
+            }`}
+          >
+            {dialMoveDir === 'forward' ? '↑ Forward' : '↑'}
+          </span>
+
+          {/* ↻ / ↺ Rotate Indicator */}
+          <span
+            className={`absolute top-1/2 left-1/2 -translate-x-1/2 translate-y-[20px] px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap leading-none transition-all duration-150 ${
               dialRotateDir
-                ? 'text-teal-300 opacity-100 scale-125 drop-shadow-[0_0_8px_rgba(45,212,191,0.85)]'
-                : 'text-teal-200/40 opacity-60 scale-100'
-            }`}
-          >
-            {dialRotateDir === 'ccw' ? '↺' : '↻'}
-          </span>
-
-          {/* + Zoom In Badge Near Center */}
-          <span
-            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[27px] px-1.5 py-0.5 rounded-full border text-[11px] font-mono font-bold leading-none transition-all duration-150 ${
-              dialZoomDir === 'in'
-                ? 'opacity-100 scale-110 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_10px_rgba(45,212,191,0.65)]'
+                ? 'opacity-100 scale-105 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_12px_rgba(45,212,191,0.7)]'
                 : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
             }`}
           >
-            +
+            {dialRotateDir
+              ? `${dialRotateDir === 'ccw' ? '↺' : '↻'} Rotate`
+              : '↻'}
           </span>
 
-          {/* - Zoom Out Badge Near Outer Rim */}
+          {/* ↓ Backward Indicator */}
           <span
-            className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full border text-[11px] font-mono font-bold leading-none transition-all duration-150 ${
-              dialZoomDir === 'out'
-                ? 'opacity-100 scale-110 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_10px_rgba(45,212,191,0.65)]'
+            className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap leading-none transition-all duration-150 ${
+              dialMoveDir === 'backward'
+                ? 'opacity-100 scale-105 text-cyan-100 bg-teal-500/35 border-teal-300/80 shadow-[0_0_12px_rgba(45,212,191,0.7)]'
                 : 'opacity-40 scale-100 text-zinc-300 bg-zinc-900/40 border-white/15'
             }`}
           >
-            -
+            {dialMoveDir === 'backward' ? '↓ Backward' : '↓'}
           </span>
         </div>
       </div>
