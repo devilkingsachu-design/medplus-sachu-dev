@@ -13,6 +13,7 @@ import {
 import {
   buildMedicalRefusal,
   buildMedicalWelcome,
+  fetchWikimediaMedicalImages,
   formatMedicalAiUserError,
   MedicalAiModelMode,
   MedicalChatMessage,
@@ -54,6 +55,8 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const mountedRef = useRef(true);
+  const activeAbortRef = useRef<AbortController | null>(null);
 
   const triggerSpeech = useCallback(
     (messageId: string, textToSpeak: string, isRoast = false) => {
@@ -69,10 +72,14 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
     []
   );
 
-  // Automatically speak the welcome message on open and stop speech on unmount
+  // Automatically speak the welcome message on open and stop speech / pending requests on unmount
   useEffect(() => {
+    mountedRef.current = true;
     triggerSpeech('welcome-msg', welcomeText);
     return () => {
+      mountedRef.current = false;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
       stopMedicalSpeech();
     };
   }, [triggerSpeech, welcomeText]);
@@ -132,7 +139,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
 
     const historyPayload = messages
       .filter((m) => !m.isWelcome && !m.isError)
-      .slice(-8)
+      .slice(-6)
       .map((m) => ({
         role: m.role,
         text:
@@ -144,12 +151,23 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
     setMessages((prev) => [...prev, userMsg]);
     setLoading(true);
 
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    let didTimeout = false;
+    const timeoutId = window.setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, 8000);
+
     try {
       const data = await queryMedicalAiDirect({
         message: trimmed,
         modelMode,
         history: historyPayload,
+        signal: controller.signal,
       });
+
+      if (!mountedRef.current) return;
 
       if (!data.isMedical) {
         const refusalText = data.refusalMessage || buildMedicalRefusal(undefined, trimmed);
@@ -169,8 +187,9 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
         return;
       }
 
+      const answerId = `ai-${Date.now()}`;
       const answerMsg: MedicalChatMessage = {
-        id: `ai-${Date.now()}`,
+        id: answerId,
         role: 'assistant',
         text: trimmed,
         modelUsed: data.modelUsed,
@@ -182,12 +201,30 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
         svgDiagram: data.svgDiagram,
       };
 
+      // Display the AI text reply immediately without waiting for any external image search
       setMessages((prev) => [...prev, answerMsg]);
       if (data.spokenText) {
-        triggerSpeech(answerMsg.id, data.spokenText);
+        triggerSpeech(answerId, data.spokenText);
+      }
+
+      // Load optional Wikimedia medical reference illustration asynchronously in the background
+      if (data.imageSearchQuery) {
+        void fetchWikimediaMedicalImages(data.imageSearchQuery, trimmed)
+          .then((imgs) => {
+            if (!mountedRef.current || imgs.length === 0) return;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === answerId ? { ...m, referenceImages: imgs } : m))
+            );
+          })
+          .catch(() => {
+            // Keep local SVG schematic smoothly without blocking or surfacing image fetch errors
+          });
       }
     } catch (err) {
-      const errText = formatMedicalAiUserError(err);
+      if (!mountedRef.current) return;
+      const errText = didTimeout
+        ? 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.'
+        : formatMedicalAiUserError(err);
       const errMsg: MedicalChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
@@ -196,6 +233,10 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
       };
       setMessages((prev) => [...prev, errMsg]);
     } finally {
+      window.clearTimeout(timeoutId);
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
       setLoading(false);
     }
   };
@@ -299,7 +340,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
               >
                 <div className="text-sm font-medium">Fast / High-Quota</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.8-flash with automatic retry and seamless fallback to gemini-3.5-flash-lite.
+                  Uses gemini-3.5-flash-lite (max 700 tokens, 8s timeout) for 1–2s replies with fallback to gemini-3.8-flash.
                 </div>
               </button>
 
@@ -315,9 +356,9 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
                     : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
                 }`}
               >
-                <div className="text-sm font-medium">Deep Reasoning</div>
+                <div className="text-sm font-medium">Balanced Clinical</div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  Uses gemini-3.8-flash with automatic retry and seamless fallback to gemini-3.5-flash-lite.
+                  Uses gemini-3.5-flash-lite with strict 8-second timeout and fallback to gemini-3.8-flash.
                 </div>
               </button>
             </div>
@@ -459,7 +500,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
 
                 <div className="pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-slate-400">
-                    <span>{msg.modelUsed || 'gemini-3.8-flash'}</span>
+                    <span>{msg.modelUsed || 'gemini-3.5-flash-lite'}</span>
                     {msg.fallbackUsed && (
                       <>
                         <span className="mx-1.5">·</span>
@@ -512,7 +553,7 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
           {loading && (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 flex items-center gap-3 text-sm text-slate-300">
               <Loader2 className="w-4 h-4 text-teal-400 animate-spin shrink-0" />
-              <span>Preparing clinical concepts and medical reference illustration...</span>
+              <span>Getting medical answer...</span>
             </div>
           )}
 

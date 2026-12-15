@@ -17,8 +17,8 @@ export enum GeminiSchemaType {
 }
 
 export const GEMINI_MODEL_CASCADE = [
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
 ] as const;
 
 export type GeminiModelName = (typeof GEMINI_MODEL_CASCADE)[number];
@@ -30,6 +30,10 @@ export interface GeminiClientCallOptions {
   models?: readonly string[];
   retryDelayMs?: number;
   maxRetriesPerModel?: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  temperature?: number;
+  signal?: AbortSignal;
 }
 
 export interface GeminiClientJsonResult<T> {
@@ -165,6 +169,21 @@ export function extractGeminiErrorInfo(err: unknown): GeminiErrorInfo {
   }
 
   if (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError') ||
+    /timed out|aborted/i.test(combined)
+  ) {
+    return {
+      status: 408,
+      message:
+        cleanMessage && /timed out/i.test(cleanMessage)
+          ? cleanMessage
+          : 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.',
+      kind: 'network',
+    };
+  }
+
+  if (
     err instanceof TypeError ||
     /Failed to fetch|NetworkError|Load failed|ERR_INTERNET_DISCONNECTED|network request failed/i.test(
       combined
@@ -249,8 +268,21 @@ export function formatGeminiClientError(err: unknown): string {
   return info.message || 'Unable to complete Gemini request.';
 }
 
-function delayMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error('MedPlus AI request timed out after 8 seconds.'));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('MedPlus AI request timed out after 8 seconds.'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function normalizePromptContents(contents: unknown): string {
@@ -377,7 +409,10 @@ async function callGeminiRestOnce(
   model: string,
   apiKey: string,
   promptText: string,
-  systemInstruction: string
+  systemInstruction: string,
+  signal: AbortSignal,
+  maxOutputTokens: number,
+  temperature: number
 ): Promise<string> {
   const cleanModel = model.replace(/^models\//i, '').trim();
   const safeEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -390,6 +425,7 @@ async function callGeminiRestOnce(
     headers: {
       'Content-Type': 'application/json',
     },
+    signal,
     body: JSON.stringify({
       systemInstruction: {
         parts: [{ text: systemInstruction }],
@@ -400,6 +436,10 @@ async function callGeminiRestOnce(
           parts: [{ text: promptText }],
         },
       ],
+      generationConfig: {
+        maxOutputTokens,
+        temperature,
+      },
     }),
   });
 
@@ -478,61 +518,112 @@ export async function generateGeminiJson<T>(
 
   const cascade =
     options.models && options.models.length > 0 ? options.models : GEMINI_MODEL_CASCADE;
-  const retryDelayMs = options.retryDelayMs ?? 1500;
-  const maxRetriesPerModel = options.maxRetriesPerModel ?? 2;
+  const retryDelayMs = options.retryDelayMs ?? 500;
+  const maxRetriesPerModel = options.maxRetriesPerModel ?? 1;
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const maxOutputTokens = options.maxOutputTokens ?? 700;
+  const temperature = options.temperature ?? 0.7;
+
+  const masterController = new AbortController();
+  let timedOut = false;
+  const deadline = Date.now() + timeoutMs;
+
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    masterController.abort(new Error('MedPlus AI request timed out after 8 seconds.'));
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    masterController.abort(
+      options.signal?.reason ?? new Error('MedPlus AI request was cancelled.')
+    );
+  };
+
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timeoutId);
+      throw new Error('MedPlus AI request timed out after 8 seconds.');
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
 
   let lastError: unknown = null;
 
-  for (let i = 0; i < cascade.length; i++) {
-    const candidateModel = cascade[i];
-    const maxAttempts = 1 + maxRetriesPerModel;
+  try {
+    for (let i = 0; i < cascade.length; i++) {
+      const candidateModel = cascade[i];
+      const maxAttempts = 1 + maxRetriesPerModel;
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      try {
-        const rawText = await callGeminiRestOnce(
-          candidateModel,
-          apiKey,
-          promptText,
-          effectiveSystemInstruction
-        );
-        const parsed = extractJsonText<T>(rawText);
-        return {
-          data: parsed,
-          modelUsed: candidateModel,
-          fallbackUsed: i > 0 || attempt > 0,
-        };
-      } catch (err) {
-        lastError = err;
-        const info = extractGeminiErrorInfo(err);
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (masterController.signal.aborted) {
+          throw new Error(
+            timedOut
+              ? 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.'
+              : 'MedPlus AI request was cancelled.'
+          );
+        }
 
-        console.warn('[GeminiClient] Attempt failed', {
-          model: candidateModel,
-          attempt: attempt + 1,
-          maxAttempts,
-          kind: info.kind,
-          status: info.status,
-          message: info.message,
-        });
+        try {
+          const rawText = await callGeminiRestOnce(
+            candidateModel,
+            apiKey,
+            promptText,
+            effectiveSystemInstruction,
+            masterController.signal,
+            maxOutputTokens,
+            temperature
+          );
+          const parsed = extractJsonText<T>(rawText);
+          return {
+            data: parsed,
+            modelUsed: candidateModel,
+            fallbackUsed: i > 0 || attempt > 0,
+          };
+        } catch (err) {
+          lastError = err;
 
-        // Automatically retry up to 2 times (waiting 1.5s) on network "Failed to fetch" or 429/503
-        if (info.kind === 'network' || info.kind === 'busy') {
-          if (attempt < maxAttempts - 1) {
-            await delayMs(retryDelayMs);
-            continue;
+          if (masterController.signal.aborted) {
+            throw new Error(
+              timedOut
+                ? 'MedPlus AI request timed out after 8 seconds. Please check your connection and try again.'
+                : 'MedPlus AI request was cancelled.'
+            );
           }
-          break;
-        }
 
-        // Fall back immediately to next model on 404 NOT_FOUND
-        if (info.kind === 'not_found') {
-          break;
-        }
+          const info = extractGeminiErrorInfo(err);
 
-        // For 400, 401, 403, or JSON format errors, throw the exact error message immediately
-        throw new Error(formatGeminiClientError(err));
+          console.warn('[GeminiClient] Attempt failed', {
+            model: candidateModel,
+            attempt: attempt + 1,
+            maxAttempts,
+            kind: info.kind,
+            status: info.status,
+            message: info.message,
+          });
+
+          const remainingMs = deadline - Date.now();
+          if (info.kind === 'network' || info.kind === 'busy') {
+            if (attempt < maxAttempts - 1 && remainingMs > retryDelayMs + 1500) {
+              await delayMs(retryDelayMs, masterController.signal);
+              continue;
+            }
+            break;
+          }
+
+          if (info.kind === 'not_found') {
+            break;
+          }
+
+          throw new Error(formatGeminiClientError(err));
+        }
       }
     }
-  }
 
-  throw new Error(formatGeminiClientError(lastError));
+    throw new Error(formatGeminiClientError(lastError));
+  } finally {
+    clearTimeout(timeoutId);
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }

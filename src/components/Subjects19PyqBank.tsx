@@ -287,6 +287,8 @@ async function generateStructuredJson<T>(
     contents: prompt,
     systemInstruction,
     responseSchema,
+    maxOutputTokens: 2800,
+    temperature: 0.6,
   });
   return data;
 }

@@ -321,6 +321,8 @@ Each item must have:
         systemInstruction:
           'You are a senior MBBS & NEET PG / INI-CET / USMLE medical exam question author. Output accurate, unambiguous, peer-reviewed clinical vignette MCQs in strict JSON.',
         responseSchema,
+        maxOutputTokens: 2800,
+        temperature: 0.6,
       });
 
       const generatedItems: UnifiedPyqItem[] = [];
@@ -737,6 +739,8 @@ Output requirements for EVERY item:
         systemInstruction:
           'You are a senior medical exam board author for USMLE (1992-2025), NEET PG (2013-2025), and INI-CET (2020-2025). Always return unique, medically accurate, peer-reviewed clinical vignettes in valid JSON.',
         responseSchema,
+        maxOutputTokens: 2800,
+        temperature: 0.6,
       });
 
       const ts = Date.now();
