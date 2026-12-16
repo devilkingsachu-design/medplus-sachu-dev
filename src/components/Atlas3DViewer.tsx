@@ -992,9 +992,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.15;
     renderer.localClippingEnabled = true;
     renderer.shadowMap.enabled = false;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1021,17 +1022,15 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     scene.background = new THREE.Color('#000000');
 
     let envTexture: THREE.Texture | null = null;
-    if (!isMobileDevice) {
-      try {
-        const pmremGenerator = new THREE.PMREMGenerator(renderer);
-        const roomEnv = new RoomEnvironment();
-        envTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-        scene.environment = envTexture;
-        roomEnv.dispose();
-        pmremGenerator.dispose();
-      } catch {
-        envTexture = null;
-      }
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+      scene.environment = envTexture;
+      roomEnv.dispose();
+      pmremGenerator.dispose();
+    } catch {
+      envTexture = null;
     }
 
     const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.015, 90);
@@ -1713,7 +1712,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       eng.renderer.setSize(w, h);
       eng.composer?.setPixelRatio(targetRatio);
       eng.composer?.setSize(w, h);
-      eng.renderer.shadowMap.enabled = false;
+      const stageActive =
+        stateRef.current.isolatedSystemId !== null && stateRef.current.isolatedId === null;
+      eng.renderer.shadowMap.enabled = stageActive && !eng.isSoftwareGl;
+      eng.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       setLiveResolution(`${eng.renderer.domElement.width}×${eng.renderer.domElement.height}`);
     }
     eng.requestRender();
@@ -2223,6 +2225,16 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       cutawayEnabled,
       isLightweight: isMobileDevice || stateRef.current.performanceProfile === 'battery-saver',
     });
+    if (!eng.isSoftwareGl) {
+      const wantShadows = stageInfo.active;
+      if (eng.renderer.shadowMap.enabled !== wantShadows) {
+        eng.renderer.shadowMap.enabled = wantShadows;
+        eng.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        eng.renderer.shadowMap.needsUpdate = true;
+      } else if (wantShadows && stageInfo.changed) {
+        eng.renderer.shadowMap.needsUpdate = true;
+      }
+    }
     setStageSupportsCutaway(stageInfo.supportsCutaway);
 
     if (stageInfo.active) {

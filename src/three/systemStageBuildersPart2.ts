@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   createCurveParticleStream,
+  organicNoise3D,
   sculptGeometry,
   StageBuildContext,
   StageBuildResult,
@@ -21,21 +22,26 @@ export function buildLymphaticStage(ctx: StageBuildContext): StageBuildResult {
   const interiorGroups: THREE.Object3D[] = [];
 
   const nodeCapsuleMat = createWetPhysicalMaterial(tracker, {
-    color: 0x3b8c5a,
-    roughness: 0.26,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.14,
-    sheen: 0.45,
-    sheenColor: 0x86efac,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0024,
+    triplet: textures.getTriplet('mucosa'),
+    color: 0x6ac488,
+    normalScale: 0.95,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const follicleMat = createWetPhysicalMaterial(tracker, {
-    color: 0x22c55e,
-    roughness: 0.22,
-    clearcoat: 0.88,
+    triplet: textures.getTriplet('mucosa'),
+    color: 0x4ade80,
+    normalScale: 0.85,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     emissive: 0x15803d,
     emissiveIntensity: 0.28,
   });
@@ -54,7 +60,11 @@ export function buildLymphaticStage(ctx: StageBuildContext): StageBuildResult {
   const valveMat = createWetPhysicalMaterial(tracker, {
     color: 0xdcfce7,
     roughness: 0.22,
-    clearcoat: 0.85,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     transparent: true,
     opacity: 0.92,
     side: THREE.DoubleSide,
@@ -77,6 +87,9 @@ export function buildLymphaticStage(ctx: StageBuildContext): StageBuildResult {
       if (v.x > 0.01) {
         v.x -= Math.exp(-(v.y * v.y) / 0.003) * 0.025;
       }
+      const n = organicNoise3D(v.x, v.y, v.z, 0.002);
+      v.x += n;
+      v.z += n * 0.8;
     });
     return new THREE.Mesh(g, nodeCapsuleMat);
   };
@@ -201,34 +214,38 @@ export function buildEndocrineStage(ctx: StageBuildContext): StageBuildResult {
   const interiorGroups: THREE.Object3D[] = [];
 
   const thyroidMat = createWetPhysicalMaterial(tracker, {
-    color: 0xc25450,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    triplet: textures.getTriplet('mucosa'),
+    color: 0xe68882,
+    normalScale: 1.0,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.48,
-    sheenColor: 0xffb4a2,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0028,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const adrenalMat = createWetPhysicalMaterial(tracker, {
-    color: 0xd99b38,
-    roughness: 0.24,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.14,
-    sheen: 0.45,
-    sheenColor: 0xfef08a,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0024,
+    triplet: textures.getTriplet('cortex'),
+    color: 0xecb956,
+    normalScale: 0.95,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const capillaryMat = createWetPhysicalMaterial(tracker, {
-    color: 0xdc2626,
-    roughness: 0.24,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.14,
+    triplet: textures.getTriplet('vessel_red'),
+    color: 0xffebeb,
+    normalScale: 0.85,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   // Top: Hypothalamus & Bilobed Pituitary Gland on Infundibulum Stalk
@@ -238,18 +255,29 @@ export function buildEndocrineStage(ctx: StageBuildContext): StageBuildResult {
 
   const stalk = new THREE.Mesh(
     trackGeo(tracker, new THREE.CylinderGeometry(0.011, 0.008, 0.045, 16)),
-    createWetPhysicalMaterial(tracker, { color: 0xf0d6c2, clearcoat: 0.82 })
+    createWetPhysicalMaterial(tracker, {
+      triplet: textures.getTriplet('cortex'),
+      color: 0xf7e1d0,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+    })
   );
   stalk.position.y = 0.025;
-  const antPit = new THREE.Mesh(
-    trackGeo(tracker, new THREE.SphereGeometry(0.022, 24, 20)),
-    thyroidMat
-  );
+  const antPitGeo = trackGeo(tracker, new THREE.SphereGeometry(0.022, 24, 20));
+  sculptGeometry(antPitGeo, (v) => {
+    v.addScaledVector(v.clone().normalize(), organicNoise3D(v.x, v.y, v.z, 0.001));
+  });
+  const antPit = new THREE.Mesh(antPitGeo, thyroidMat);
   antPit.position.set(0, -0.005, 0.008);
   antPit.scale.set(1.15, 0.9, 0.9);
   const postPit = new THREE.Mesh(
     trackGeo(tracker, new THREE.SphereGeometry(0.017, 20, 16)),
-    createWetPhysicalMaterial(tracker, { color: 0xf3e4c8, clearcoat: 0.82 })
+    createWetPhysicalMaterial(tracker, {
+      triplet: textures.getTriplet('cortex'),
+      color: 0xf7ead2,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+    })
   );
   postPit.position.set(0, -0.005, -0.012);
   pitGroup.add(stalk, antPit, postPit);
@@ -268,11 +296,14 @@ export function buildEndocrineStage(ctx: StageBuildContext): StageBuildResult {
   thyroidGroup.add(isthmus);
 
   for (const s of [-1, 1] as const) {
-    const lobeGeo = trackGeo(tracker, new THREE.SphereGeometry(0.036, 28, 22));
+    const lobeGeo = trackGeo(tracker, new THREE.SphereGeometry(0.036, 32, 24));
     sculptGeometry(lobeGeo, (v) => {
       v.x *= 0.82;
       v.y *= 1.55;
       v.z *= 0.78;
+      const n = organicNoise3D(v.x, v.y, v.z, 0.0018);
+      v.x += n;
+      v.z += n;
     });
     const lobe = new THREE.Mesh(lobeGeo, thyroidMat);
     lobe.position.set(s * 0.042, 0.002, 0.005);
@@ -285,20 +316,33 @@ export function buildEndocrineStage(ctx: StageBuildContext): StageBuildResult {
   adrenalGroup.position.set(0, -0.105, 0);
   root.add(adrenalGroup);
 
-  const adrBack = new THREE.Mesh(
-    trackGeo(tracker, new THREE.ConeGeometry(0.068, 0.092, 24, 1, false, Math.PI * 0.85, Math.PI * 1.3)),
-    adrenalMat
+  const adrBackGeo = trackGeo(
+    tracker,
+    new THREE.ConeGeometry(0.068, 0.092, 32, 10, false, Math.PI * 0.85, Math.PI * 1.3)
   );
-  const adrFront = new THREE.Mesh(
-    trackGeo(tracker, new THREE.ConeGeometry(0.069, 0.092, 24, 1, false, -Math.PI * 0.15, Math.PI * 1.0)),
-    adrenalMat
+  sculptGeometry(adrBackGeo, (v) => {
+    const n = organicNoise3D(v.x, v.y, v.z, 0.002);
+    v.x += n;
+    v.z += n;
+  });
+  const adrBack = new THREE.Mesh(adrBackGeo, adrenalMat);
+  const adrFrontGeo = trackGeo(
+    tracker,
+    new THREE.ConeGeometry(0.069, 0.092, 32, 10, false, -Math.PI * 0.15, Math.PI * 1.0)
   );
+  sculptGeometry(adrFrontGeo, (v) => {
+    const n = organicNoise3D(v.x, v.y, v.z, 0.002);
+    v.x += n;
+    v.z += n;
+  });
+  const adrFront = new THREE.Mesh(adrFrontGeo, adrenalMat);
   const adrMedulla = new THREE.Mesh(
     trackGeo(tracker, new THREE.ConeGeometry(0.034, 0.058, 18)),
     createWetPhysicalMaterial(tracker, {
-      color: 0x7c2d12,
-      roughness: 0.24,
-      clearcoat: 0.88,
+      triplet: textures.getTriplet('endocardium'),
+      color: 0xa6411c,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
       emissive: 0xb45309,
       emissiveIntensity: 0.25,
     })
@@ -383,26 +427,26 @@ export function buildReproductiveStage(ctx: StageBuildContext): StageBuildResult
   const interiorGroups: THREE.Object3D[] = [];
 
   const myometriumMat = createWetPhysicalMaterial(tracker, {
-    color: 0xb95367,
-    roughness: 0.25,
-    clearcoat: 0.88,
+    triplet: textures.getTriplet('muscle'),
+    color: 0xe38496,
+    normalScale: 1.0,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.52,
-    sheenColor: 0xffb3c6,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.0024,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const endometriumMat = createWetPhysicalMaterial(tracker, {
-    color: 0x8f2438,
-    roughness: 0.2,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.1,
-    sheen: 0.45,
-    sheenColor: 0xfca5a5,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.003,
+    triplet: textures.getTriplet('endocardium'),
+    color: 0xd96678,
+    normalScale: 1.05,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
@@ -419,6 +463,9 @@ export function buildReproductiveStage(ctx: StageBuildContext): StageBuildResult
         v.x *= taper;
         v.z *= taper * 0.72;
         v.y *= 1.35;
+        const n = organicNoise3D(v.x, v.y, v.z, 0.002);
+        v.x += n;
+        v.z += n * 0.8;
       });
       return new THREE.Mesh(g, mat);
     };
@@ -445,14 +492,22 @@ export function buildReproductiveStage(ctx: StageBuildContext): StageBuildResult
           myometriumMat
         )
       );
+      const ovaryGeo = trackGeo(tracker, new THREE.SphereGeometry(0.026, 24, 20));
+      sculptGeometry(ovaryGeo, (v) => {
+        const follicle = Math.max(0, Math.sin(v.x * 110) * Math.cos(v.y * 110)) * 0.0028;
+        v.addScaledVector(v.clone().normalize(), follicle + organicNoise3D(v.x, v.y, v.z, 0.0014));
+      });
       const ovary = new THREE.Mesh(
-        trackGeo(tracker, new THREE.SphereGeometry(0.026, 22, 18)),
+        ovaryGeo,
         createWetPhysicalMaterial(tracker, {
-          color: 0xe6c7b4,
-          roughness: 0.28,
-          clearcoat: 0.85,
-          bumpMap: textures.serosalBump,
-          bumpScale: 0.0032,
+          triplet: textures.getTriplet('cortex'),
+          color: 0xf4dac9,
+          normalScale: 1.0,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.12,
+          sheen: 0.6,
+          sheenRoughness: 0.4,
+          sheenColor: 0xff5a5f,
         })
       );
       ovary.position.set(s * 0.125, 0.038, -0.008);
@@ -487,15 +542,34 @@ export function buildReproductiveStage(ctx: StageBuildContext): StageBuildResult
   }
 
   // Male Reproductive: Cutaway Testis with Seminiferous Lobules + Epididymis + Vas Deferens + Prostate
-  const testisBack = new THREE.Mesh(
-    trackGeo(tracker, new THREE.SphereGeometry(0.056, 28, 24, Math.PI * 0.9, Math.PI * 1.2)),
-    endometriumMat
+  const testisBackGeo = trackGeo(
+    tracker,
+    new THREE.SphereGeometry(0.056, 32, 26, Math.PI * 0.9, Math.PI * 1.2)
   );
+  sculptGeometry(testisBackGeo, (v) => {
+    v.addScaledVector(v.clone().normalize(), organicNoise3D(v.x, v.y, v.z, 0.0014));
+  });
+  const testisBack = new THREE.Mesh(testisBackGeo, endometriumMat);
   testisBack.position.set(-0.045, -0.065, 0);
   testisBack.scale.set(0.88, 1.25, 0.85);
+  const testisFrontGeo = trackGeo(
+    tracker,
+    new THREE.SphereGeometry(0.057, 32, 26, -Math.PI * 0.1, Math.PI * 1.0)
+  );
+  sculptGeometry(testisFrontGeo, (v) => {
+    v.addScaledVector(v.clone().normalize(), organicNoise3D(v.x, v.y, v.z, 0.0014));
+  });
   const testisFront = new THREE.Mesh(
-    trackGeo(tracker, new THREE.SphereGeometry(0.057, 28, 24, -Math.PI * 0.1, Math.PI * 1.0)),
-    createWetPhysicalMaterial(tracker, { color: 0xe2c0b2, clearcoat: 0.85, roughness: 0.26 })
+    testisFrontGeo,
+    createWetPhysicalMaterial(tracker, {
+      triplet: textures.getTriplet('tendon'),
+      color: 0xf4dfd4,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+      sheen: 0.6,
+      sheenRoughness: 0.4,
+      sheenColor: 0xff5a5f,
+    })
   );
   testisFront.position.copy(testisBack.position);
   testisFront.scale.copy(testisBack.scale);
@@ -505,7 +579,12 @@ export function buildReproductiveStage(ctx: StageBuildContext): StageBuildResult
   // Coiled Seminiferous Tubules inside Testis
   const tubuleKnot = new THREE.Mesh(
     trackGeo(tracker, new THREE.TorusKnotGeometry(0.026, 0.0042, 64, 10, 3, 5)),
-    createWetPhysicalMaterial(tracker, { color: 0xf4e3cf, clearcoat: 0.82 })
+    createWetPhysicalMaterial(tracker, {
+      triplet: textures.getTriplet('cortex'),
+      color: 0xf6e6d4,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+    })
   );
   tubuleKnot.position.set(-0.045, -0.065, 0.005);
   root.add(tubuleKnot);
@@ -569,41 +648,46 @@ export function buildIntegumentaryStage(ctx: StageBuildContext): StageBuildResul
   const interiorGroups: THREE.Object3D[] = [];
 
   const epidermisMat = createWetPhysicalMaterial(tracker, {
-    color: 0xdba487,
-    roughness: 0.34,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.28,
-    sheen: 0.42,
-    sheenColor: 0xfde2d6,
-    bumpMap: textures.corticalBump,
-    bumpScale: 0.0018,
+    triplet: textures.getTriplet('skin'),
+    color: 0xffffff,
+    normalScale: 0.95,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.2,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const dermisMat = createWetPhysicalMaterial(tracker, {
-    color: 0xd97378,
-    roughness: 0.26,
-    clearcoat: 0.84,
-    clearcoatRoughness: 0.14,
-    sheen: 0.48,
-    sheenColor: 0xffb3c1,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0024,
+    triplet: textures.getTriplet('mucosa'),
+    color: 0xf09fa5,
+    normalScale: 1.0,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const adiposeMat = createWetPhysicalMaterial(tracker, {
-    color: 0xeacb6b,
-    roughness: 0.22,
-    clearcoat: 0.86,
+    triplet: textures.getTriplet('cortex'),
+    color: 0xf6d56e,
+    normalScale: 0.9,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.32,
-    sheenColor: 0xfef9c3,
+    sheen: 0.5,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   // Layered Tissue Block (Epidermis + Dermis + Adipose Hypodermis Lobules)
-  const epiBlock = new THREE.Mesh(
-    trackGeo(tracker, new THREE.BoxGeometry(0.24, 0.026, 0.18, 24, 4, 18)),
-    epidermisMat
-  );
+  const epiGeo = trackGeo(tracker, new THREE.BoxGeometry(0.24, 0.026, 0.18, 28, 4, 22));
+  sculptGeometry(epiGeo, (v) => {
+    if (v.y > 0.005) {
+      v.y += Math.sin(v.x * 160) * Math.sin(v.z * 160) * 0.0014;
+    }
+  });
+  const epiBlock = new THREE.Mesh(epiGeo, epidermisMat);
   epiBlock.position.set(0, 0.095, 0);
 
   const dermisBlock = new THREE.Mesh(
@@ -615,7 +699,10 @@ export function buildIntegumentaryStage(ctx: StageBuildContext): StageBuildResul
   root.add(epiBlock, dermisBlock);
 
   // Lobulated Hypodermis Fat Cells
-  const fatGeo = trackGeo(tracker, new THREE.SphereGeometry(0.022, 16, 14));
+  const fatGeo = trackGeo(tracker, new THREE.SphereGeometry(0.022, 18, 16));
+  sculptGeometry(fatGeo, (v) => {
+    v.addScaledVector(v.clone().normalize(), organicNoise3D(v.x, v.y, v.z, 0.0016));
+  });
   for (let ix = -3; ix <= 3; ix++) {
     for (let iz = -2; iz <= 2; iz++) {
       const fat = new THREE.Mesh(fatGeo, adiposeMat);
@@ -743,20 +830,26 @@ export function buildSensoryStage(ctx: StageBuildContext): StageBuildResult {
   const interiorGroups: THREE.Object3D[] = [];
 
   const scleraMat = createWetPhysicalMaterial(tracker, {
-    color: 0xf4efe9,
-    roughness: 0.16,
-    clearcoat: 0.94,
-    clearcoatRoughness: 0.08,
-    sheen: 0.3,
-    sheenColor: 0xffffff,
+    triplet: textures.getTriplet('tendon'),
+    color: 0xfcf9f5,
+    normalScale: 0.45,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.1,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const retinaMat = createWetPhysicalMaterial(tracker, {
-    color: 0xd97736,
-    roughness: 0.22,
-    clearcoat: 0.88,
+    triplet: textures.getTriplet('mucosa'),
+    color: 0xf59e56,
+    normalScale: 0.95,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     emissive: 0x9a3412,
     emissiveIntensity: 0.22,
     side: THREE.DoubleSide,
@@ -774,11 +867,14 @@ export function buildSensoryStage(ctx: StageBuildContext): StageBuildResult {
   });
 
   const irisMat = createWetPhysicalMaterial(tracker, {
-    color: 0x2563eb,
-    roughness: 0.24,
-    clearcoat: 0.82,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.0025,
+    triplet: textures.getTriplet('muscle'),
+    color: 0x4f8eff,
+    normalScale: 1.05,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 

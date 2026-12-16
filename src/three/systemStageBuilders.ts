@@ -30,6 +30,16 @@ export function trackGeo<T extends THREE.BufferGeometry>(
 }
 
 /**
+ * Multi-frequency organic 3D displacement so biological surfaces never look like smooth primitives.
+ */
+export function organicNoise3D(x: number, y: number, z: number, amp = 0.0022): number {
+  const n1 = Math.sin(x * 38 + y * 29) * Math.cos(z * 41 - x * 23);
+  const n2 = Math.sin(y * 74 - z * 63) * Math.cos(x * 68 + y * 31) * 0.5;
+  const n3 = Math.sin(z * 125 + x * 97 - y * 83) * 0.25;
+  return (n1 + n2 + n3) * amp;
+}
+
+/**
  * Helper to displace sphere/capsule vertices smoothly with an organic formula and recompute normals.
  */
 export function sculptGeometry(
@@ -138,70 +148,76 @@ export function buildCardiovascularStage(ctx: StageBuildContext): StageBuildResu
   const heartRig = new THREE.Group();
   root.add(heartRig);
 
+  const myocardiumTriplet = textures.getTriplet('myocardium');
+  const endocardiumTriplet = textures.getTriplet('endocardium');
+  const redVesselTriplet = textures.getTriplet('vessel_red');
+  const blueVesselTriplet = textures.getTriplet('vessel_blue');
+
   const myocardiumMat = createWetPhysicalMaterial(tracker, {
-    color: 0xa12630,
-    roughness: 0.25,
-    clearcoat: 0.88,
+    color: 0xf7eaea,
+    triplet: myocardiumTriplet,
+    normalScale: 1.05,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.55,
-    sheenColor: 0xff9eaa,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.0024,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const endocardiumMat = createWetPhysicalMaterial(tracker, {
-    color: 0x721620,
-    roughness: 0.2,
+    color: 0xf5e2e4,
+    triplet: endocardiumTriplet,
+    normalScale: 1.15,
     clearcoat: 0.92,
     clearcoatRoughness: 0.1,
-    sheen: 0.45,
-    sheenColor: 0xff8093,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0032,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const septumMat = createWetPhysicalMaterial(tracker, {
-    color: 0x8f1d28,
-    roughness: 0.24,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
-    sheen: 0.48,
-    sheenColor: 0xff96a4,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.0022,
+    color: 0xf2dede,
+    triplet: myocardiumTriplet,
+    normalScale: 0.95,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.13,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const aortaMat = createWetPhysicalMaterial(tracker, {
-    color: 0xc2383d,
-    roughness: 0.26,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.13,
-    sheen: 0.42,
-    sheenColor: 0xffb3b3,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0018,
+    color: 0xfaf0f0,
+    triplet: redVesselTriplet,
+    normalScale: 0.85,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const veinMat = createWetPhysicalMaterial(tracker, {
-    color: 0x4b558f,
-    roughness: 0.28,
-    clearcoat: 0.84,
-    clearcoatRoughness: 0.15,
-    sheen: 0.38,
-    sheenColor: 0x93c5fd,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0018,
+    color: 0xedf2ff,
+    triplet: blueVesselTriplet,
+    normalScale: 0.85,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.13,
+    sheen: 0.55,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const valveLeafletMat = createWetPhysicalMaterial(tracker, {
     color: 0xf4e8e6,
-    roughness: 0.2,
-    clearcoat: 0.9,
+    roughness: 0.18,
+    clearcoat: 0.92,
     clearcoatRoughness: 0.1,
-    sheen: 0.4,
-    sheenColor: 0xffffff,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.95,
@@ -209,32 +225,39 @@ export function buildCardiovascularStage(ctx: StageBuildContext): StageBuildResu
 
   const chordaeMat = createWetPhysicalMaterial(tracker, {
     color: 0xf8f0ee,
-    roughness: 0.28,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.18,
+    triplet: textures.getTriplet('tendon'),
+    normalScale: 0.55,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
   });
 
-  const segHi = lightweight ? 28 : 48;
+  const segHi = lightweight ? 32 : 56;
 
   // --- Ventricular Sculpted Group (pulses with ventricular systole/diastole) ---
   const ventricleGroup = new THREE.Group();
   heartRig.add(ventricleGroup);
+
+  const sculptHeartVentricle = (v: THREE.Vector3, radiusBoost = 1.0) => {
+    const tY = THREE.MathUtils.clamp((0.12 - v.y) / 0.24, 0, 1);
+    const taper = (1.08 * radiusBoost) - 0.56 * Math.pow(tY, 1.35);
+    v.x *= taper * 1.05;
+    v.z *= taper * 0.88;
+    // Slight leftward cardiac apex tilt + interventricular sulcus groove
+    v.x += tY * 0.036;
+    v.z += tY * 0.022;
+    v.y = v.y * 1.18 - 0.025;
+    const sulcus = Math.exp(-Math.pow((v.x - 0.012) / 0.018, 2)) * 0.005;
+    const disp = 1 + organicNoise3D(v.x, v.y, v.z, 0.0024) / 0.11;
+    v.x = (v.x - sulcus * Math.sign(v.x || 1) * 0.25) * disp;
+    v.z *= disp;
+  };
 
   // Posterior ventricular shell (open anteriorly for surgical 4-chamber cutaway)
   const postShellGeo = trackGeo(
     tracker,
     new THREE.SphereGeometry(0.118, segHi, segHi, Math.PI * 0.92, Math.PI * 1.16, 0.15, Math.PI * 0.82)
   );
-  sculptGeometry(postShellGeo, (v) => {
-    const tY = THREE.MathUtils.clamp((0.12 - v.y) / 0.24, 0, 1);
-    const taper = 1.08 - 0.56 * Math.pow(tY, 1.35);
-    v.x *= taper * 1.05;
-    v.z *= taper * 0.88;
-    // Slight leftward cardiac apex tilt
-    v.x += tY * 0.036;
-    v.z += tY * 0.022;
-    v.y = v.y * 1.18 - 0.025;
-  });
+  sculptGeometry(postShellGeo, (v) => sculptHeartVentricle(v, 1.0));
   const postVentMesh = new THREE.Mesh(postShellGeo, myocardiumMat);
   ventricleGroup.add(postVentMesh);
 
@@ -243,15 +266,7 @@ export function buildCardiovascularStage(ctx: StageBuildContext): StageBuildResu
     tracker,
     new THREE.SphereGeometry(0.12, segHi, segHi, -Math.PI * 0.09, Math.PI * 1.02, 0.16, Math.PI * 0.82)
   );
-  sculptGeometry(antShellGeo, (v) => {
-    const tY = THREE.MathUtils.clamp((0.12 - v.y) / 0.24, 0, 1);
-    const taper = 1.09 - 0.56 * Math.pow(tY, 1.35);
-    v.x *= taper * 1.05;
-    v.z *= taper * 0.89;
-    v.x += tY * 0.036;
-    v.z += tY * 0.022;
-    v.y = v.y * 1.18 - 0.025;
-  });
+  sculptGeometry(antShellGeo, (v) => sculptHeartVentricle(v, 1.01));
   const antVentMesh = new THREE.Mesh(antShellGeo, myocardiumMat);
   ventricleGroup.add(antVentMesh);
   cutawayWalls.push(antVentMesh);
@@ -689,59 +704,64 @@ export function buildRespiratoryStage(ctx: StageBuildContext): StageBuildResult 
   const cutawayWalls: THREE.Object3D[] = [];
   const interiorGroups: THREE.Object3D[] = [];
 
+  const lungTriplet = textures.getTriplet('lung');
+  const boneTriplet = textures.getTriplet('bone');
+  const muscleTriplet = textures.getTriplet('muscle');
+
   const pleuraMat = createWetPhysicalMaterial(tracker, {
-    color: 0xe38b96,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    color: 0xfbecef,
+    triplet: lungTriplet,
+    normalScale: 0.92,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.52,
-    sheenColor: 0xffd1dc,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0022,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
     side: THREE.DoubleSide,
   });
 
   const cartilageMat = createWetPhysicalMaterial(tracker, {
     color: 0xd9e8f2,
-    roughness: 0.22,
-    clearcoat: 0.82,
-    clearcoatRoughness: 0.15,
-    sheen: 0.35,
+    roughness: 0.2,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.12,
+    sheen: 0.45,
     sheenColor: 0xffffff,
   });
 
   const ribMat = createWetPhysicalMaterial(tracker, {
-    color: 0xe7dec8,
-    roughness: 0.36,
+    color: 0xf5efe2,
+    triplet: boneTriplet,
+    normalScale: 0.45,
     clearcoat: 0.35,
     clearcoatRoughness: 0.28,
-    bumpMap: textures.boneBump,
-    bumpScale: 0.0018,
     transparent: true,
     opacity: 0.34,
     depthWrite: false,
   });
 
   const bronchusMat = createWetPhysicalMaterial(tracker, {
-    color: 0xd97585,
-    roughness: 0.26,
-    clearcoat: 0.82,
-    clearcoatRoughness: 0.14,
-    sheen: 0.45,
-    sheenColor: 0xffc2d1,
+    color: 0xf5d9de,
+    triplet: textures.getTriplet('mucosa'),
+    normalScale: 0.75,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const diaphragmMat = createWetPhysicalMaterial(tracker, {
-    color: 0x9f2c34,
-    roughness: 0.28,
-    clearcoat: 0.84,
-    clearcoatRoughness: 0.14,
-    sheen: 0.55,
-    sheenColor: 0xffa6b3,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.003,
+    color: 0xf5dada,
+    triplet: muscleTriplet,
+    normalScale: 1.0,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
@@ -776,7 +796,7 @@ export function buildRespiratoryStage(ctx: StageBuildContext): StageBuildResult 
     lungHost.position.set(side * 0.095, 0.025, 0);
     root.add(lungHost);
 
-    const segs = lightweight ? 32 : 52;
+    const segs = lightweight ? 32 : 56;
     const makeLungGeo = (phiStart: number, phiLen: number) => {
       const g = trackGeo(
         tracker,
@@ -784,27 +804,27 @@ export function buildRespiratoryStage(ctx: StageBuildContext): StageBuildResult 
       );
       return sculptGeometry(g, (v) => {
         const yNorm = THREE.MathUtils.clamp((v.y + 0.09) / 0.18, 0, 1);
-        // Taper apex smoothly, widen diaphragmatic base
         const taper = 0.52 + 0.62 * Math.sin((1 - yNorm * 0.72) * Math.PI * 0.5);
         v.x *= taper * 0.82;
         v.z *= taper * 1.15;
         v.y *= 1.48;
-        // Concave diaphragmatic base
         if (v.y < -0.075) {
           const r2 = Math.min(1, (v.x * v.x + v.z * v.z) / 0.008);
           v.y += (1 - r2) * 0.024;
         }
-        // Subtle oblique fissure indentation
         const fissureDist = Math.abs(v.y - (v.z * 0.45 - 0.01));
         if (fissureDist < 0.012) {
-          const indent = 1 - (1 - fissureDist / 0.012) * 0.055;
+          const indent = 1 - (1 - fissureDist / 0.012) * 0.065;
           v.x *= indent;
           v.z *= indent;
         }
-        // Medial cardiac notch on Left lung (+X anatomical left)
         if (side === 1 && v.x < -0.02 && v.y < 0.02) {
           v.x += 0.022 * Math.max(0, 1 - Math.abs(v.y + 0.03) / 0.08);
         }
+        // Subtle lobular undulation
+        const lobule = 1 + organicNoise3D(v.x + side * 0.1, v.y, v.z, 0.0018) / 0.08;
+        v.x *= lobule;
+        v.z *= lobule;
       });
     };
 
@@ -1011,34 +1031,34 @@ export function buildNervousStage(ctx: StageBuildContext): StageBuildResult {
   const interiorGroups: THREE.Object3D[] = [];
 
   const cortexMat = createWetPhysicalMaterial(tracker, {
-    color: 0xe6b5a5,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    color: 0xf7ebe6,
+    triplet: textures.getTriplet('cortex'),
+    normalScale: 1.25,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.48,
-    sheenColor: 0xffcdd2,
-    bumpMap: textures.corticalBump,
-    bumpScale: 0.0045,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   const whiteMatterMat = createWetPhysicalMaterial(tracker, {
     color: 0xf7efe4,
-    roughness: 0.28,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.16,
-    sheen: 0.35,
-    sheenColor: 0xfef08a,
+    triplet: textures.getTriplet('tendon'),
+    normalScale: 0.65,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.14,
+    sheen: 0.5,
+    sheenColor: 0xff5a5f,
   });
 
   const spinalCordMat = createWetPhysicalMaterial(tracker, {
     color: 0xf3e4c8,
-    roughness: 0.26,
-    clearcoat: 0.84,
-    clearcoatRoughness: 0.14,
-    sheen: 0.4,
-    sheenColor: 0xfde047,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0018,
+    triplet: textures.getTriplet('tendon'),
+    normalScale: 0.75,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.12,
+    sheen: 0.55,
+    sheenColor: 0xff5a5f,
   });
 
   const segs = lightweight ? 36 : 64;
@@ -1214,39 +1234,40 @@ export function buildDigestiveStage(ctx: StageBuildContext): StageBuildResult {
   const cutawayWalls: THREE.Object3D[] = [];
   const interiorGroups: THREE.Object3D[] = [];
 
+  const serosaTriplet = textures.getTriplet('mucosa');
   const serosaMat = createWetPhysicalMaterial(tracker, {
-    color: 0xd98a76,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    color: 0xf5d6cc,
+    triplet: serosaTriplet,
+    normalScale: 0.9,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.45,
-    sheenColor: 0xffc4b8,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0026,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const mucosaMat = createWetPhysicalMaterial(tracker, {
-    color: 0xb54b56,
-    roughness: 0.2,
+    color: 0xf0cdd0,
+    triplet: textures.getTriplet('endocardium'),
+    normalScale: 1.2,
     clearcoat: 0.92,
     clearcoatRoughness: 0.1,
-    sheen: 0.5,
-    sheenColor: 0xff9eaa,
-    bumpMap: textures.corticalBump,
-    bumpScale: 0.004,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const liverMat = createWetPhysicalMaterial(tracker, {
-    color: 0x7c292b,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    color: 0xd9a8a8,
+    triplet: textures.getTriplet('myocardium'),
+    normalScale: 0.85,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.4,
-    sheenColor: 0xea8c90,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.002,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
   });
 
   // Esophagus descending into J-shaped Stomach
@@ -1265,14 +1286,16 @@ export function buildDigestiveStage(ctx: StageBuildContext): StageBuildResult {
   const makeStomachHalf = (phiStart: number, phiLen: number, mat: THREE.Material) => {
     const g = trackGeo(
       tracker,
-      new THREE.SphereGeometry(0.072, lightweight ? 28 : 44, 32, phiStart, phiLen)
+      new THREE.SphereGeometry(0.072, lightweight ? 28 : 48, 36, phiStart, phiLen)
     );
     sculptGeometry(g, (v) => {
-      // Curve into J-shape from fundus (+X/+Y) down to pylorus (-X/-Y)
       const u = THREE.MathUtils.clamp((0.072 - v.y) / 0.144, 0, 1);
       v.x = v.x * (0.95 - 0.35 * u) + Math.pow(u, 1.4) * -0.055 + 0.052;
       v.y = v.y * 1.28 + 0.065;
       v.z *= 0.72;
+      const disp = 1 + organicNoise3D(v.x, v.y, v.z, 0.0018) / 0.07;
+      v.x *= disp;
+      v.z *= disp;
     });
     return new THREE.Mesh(g, mat);
   };
@@ -1282,12 +1305,14 @@ export function buildDigestiveStage(ctx: StageBuildContext): StageBuildResult {
   cutawayWalls.push(stomachFront);
 
   // Accessory Liver tucked to anatomical right (-X)
-  const liverGeo = trackGeo(tracker, new THREE.SphereGeometry(0.078, 32, 24));
+  const liverGeo = trackGeo(tracker, new THREE.SphereGeometry(0.078, 36, 28));
   sculptGeometry(liverGeo, (v) => {
     v.x *= 1.18;
     v.y *= 0.62;
     v.z *= 0.84;
     if (v.x > 0) v.y += v.x * 0.35;
+    const disp = 1 + organicNoise3D(v.x, v.y, v.z, 0.0016) / 0.075;
+    v.multiplyScalar(disp);
   });
   const liverMesh = new THREE.Mesh(liverGeo, liverMat);
   liverMesh.position.set(-0.072, 0.108, 0.014);
@@ -1394,40 +1419,42 @@ export function buildUrinaryStage(ctx: StageBuildContext): StageBuildResult {
   const interiorGroups: THREE.Object3D[] = [];
 
   const cortexMat = createWetPhysicalMaterial(tracker, {
-    color: 0x9c3631,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    color: 0xf2d9d4,
+    triplet: textures.getTriplet('myocardium'),
+    normalScale: 0.95,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
-    sheen: 0.45,
-    sheenColor: 0xffa6b0,
-    bumpMap: textures.serosalBump,
-    bumpScale: 0.0024,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const pyramidMat = createWetPhysicalMaterial(tracker, {
-    color: 0x6f1e25,
-    roughness: 0.26,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.0025,
+    color: 0xe6c8cc,
+    triplet: textures.getTriplet('endocardium'),
+    normalScale: 1.0,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.6,
+    sheenColor: 0xff5a5f,
   });
 
   const ureterMat = createWetPhysicalMaterial(tracker, {
-    color: 0xdf9f88,
-    roughness: 0.24,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.14,
-    sheen: 0.35,
-    sheenColor: 0xfef08a,
+    color: 0xf7e3d4,
+    triplet: textures.getTriplet('mucosa'),
+    normalScale: 0.75,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    sheen: 0.55,
+    sheenColor: 0xff5a5f,
   });
 
   const nephronCapMat = createWetPhysicalMaterial(tracker, {
     color: 0xe6c16c,
-    roughness: 0.22,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.12,
+    roughness: 0.2,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.1,
     transparent: true,
     opacity: 0.72,
   });
@@ -1440,17 +1467,18 @@ export function buildUrinaryStage(ctx: StageBuildContext): StageBuildResult {
     const makeBeanHalf = (phiStart: number, phiLen: number) => {
       const g = trackGeo(
         tracker,
-        new THREE.SphereGeometry(0.068, lightweight ? 24 : 40, 32, phiStart, phiLen)
+        new THREE.SphereGeometry(0.068, lightweight ? 24 : 44, 34, phiStart, phiLen)
       );
       sculptGeometry(g, (v) => {
         v.x *= 0.82;
         v.y *= 1.38;
         v.z *= 0.62;
-        // Indent medial hilum concavity
         if ((side === 1 && v.x < -0.01) || (side === -1 && v.x > 0.01)) {
           const yBell = Math.exp(-(v.y * v.y) / 0.0022);
           v.x -= side * yBell * 0.022;
         }
+        const disp = 1 + organicNoise3D(v.x, v.y, v.z, 0.0014) / 0.065;
+        v.multiplyScalar(disp);
       });
       return new THREE.Mesh(g, cortexMat);
     };
@@ -1599,26 +1627,25 @@ export function buildMuscularStage(ctx: StageBuildContext): StageBuildResult {
   const interiorGroups: THREE.Object3D[] = [];
 
   const muscleMat = createWetPhysicalMaterial(tracker, {
-    color: 0xa82d36,
-    roughness: 0.28,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.18,
-    sheen: 0.68,
-    sheenColor: 0xff9e9e,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.004,
+    color: 0xf5e2e2,
+    triplet: textures.getTriplet('muscle'),
+    normalScale: 1.15,
+    clearcoat: 0.86,
+    clearcoatRoughness: 0.14,
+    sheen: 0.6,
+    sheenRoughness: 0.4,
+    sheenColor: 0xff5a5f,
     side: THREE.DoubleSide,
   });
 
   const tendonMat = createWetPhysicalMaterial(tracker, {
-    color: 0xf2ece4,
-    roughness: 0.28,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.2,
-    sheen: 0.75,
+    color: 0xfaf6f0,
+    triplet: textures.getTriplet('tendon'),
+    normalScale: 0.65,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.18,
+    sheen: 0.65,
     sheenColor: 0xffffff,
-    bumpMap: textures.muscleBump,
-    bumpScale: 0.002,
   });
 
   // Top & Bottom Tendon Anchors
@@ -1638,15 +1665,14 @@ export function buildMuscularStage(ctx: StageBuildContext): StageBuildResult {
   const makeBellyHalf = (phiStart: number, phiLen: number) => {
     const g = trackGeo(
       tracker,
-      new THREE.SphereGeometry(0.092, lightweight ? 28 : 48, 36, phiStart, phiLen)
+      new THREE.SphereGeometry(0.092, lightweight ? 28 : 52, 40, phiStart, phiLen)
     );
     sculptGeometry(g, (v) => {
       v.y *= 1.58;
       v.x *= 0.85;
       v.z *= 0.88;
-      // Longitudinal fascicle grooves
       const ang = Math.atan2(v.z, v.x);
-      const ridge = Math.sin(ang * 18) * 0.0026;
+      const ridge = Math.sin(ang * 18) * 0.0028 + organicNoise3D(v.x, v.y, v.z, 0.0014);
       v.x += Math.cos(ang) * ridge;
       v.z += Math.sin(ang) * ridge;
     });
@@ -1748,33 +1774,33 @@ export function buildSkeletalStage(ctx: StageBuildContext): StageBuildResult {
   const cutawayWalls: THREE.Object3D[] = [];
   const interiorGroups: THREE.Object3D[] = [];
 
+  const boneTriplet = textures.getTriplet('bone');
   const boneMat = createWetPhysicalMaterial(tracker, {
-    color: 0xeae1cb,
-    roughness: 0.38,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.3,
-    sheen: 0.2,
+    color: 0xf7f2e6,
+    triplet: boneTriplet,
+    normalScale: 0.85,
+    clearcoat: 0.34,
+    clearcoatRoughness: 0.26,
+    sheen: 0.25,
     sheenColor: 0xfef3c7,
-    bumpMap: textures.boneBump,
-    bumpScale: 0.0028,
     side: THREE.DoubleSide,
   });
 
   const cartilageMat = createWetPhysicalMaterial(tracker, {
     color: 0xdbeafe,
-    roughness: 0.18,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.1,
-    sheen: 0.4,
+    roughness: 0.16,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.08,
+    sheen: 0.5,
     sheenColor: 0xffffff,
   });
 
   const osteonMat = createWetPhysicalMaterial(tracker, {
-    color: 0xd8c8a8,
-    roughness: 0.34,
-    clearcoat: 0.45,
-    bumpMap: textures.boneBump,
-    bumpScale: 0.0025,
+    color: 0xebdcb8,
+    triplet: boneTriplet,
+    normalScale: 0.95,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.2,
   });
 
   // Left: Articulating Synovial Hinge Joint (Distal Femur + Hyaline Condyles + Tibia)

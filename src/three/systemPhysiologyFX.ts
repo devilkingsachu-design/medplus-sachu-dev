@@ -220,9 +220,22 @@ export class SystemPhysiologyController {
     };
 
     const build = this.buildForSystem(isolatedSystemId, ctx);
-    attachDedicatedStudioLights(build.root);
+    attachDedicatedStudioLights(build.root, tracker, isLightweight);
     build.root.traverse((obj) => {
       obj.userData.isStageHelper = true;
+      if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh)) {
+        // Keep the contact-shadow pedestal disc as receiveShadow-only
+        if (obj.castShadow === false && obj.receiveShadow === true) {
+          return;
+        }
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const opacity = (mat as THREE.Material & { opacity?: number })?.opacity;
+        const isTransparent = Boolean(
+          mat && mat.transparent && opacity !== undefined && opacity < 0.95
+        );
+        obj.castShadow = !isTransparent && !isLightweight;
+        obj.receiveShadow = !isLightweight;
+      }
     });
 
     for (const w of build.cutawayWalls) {
