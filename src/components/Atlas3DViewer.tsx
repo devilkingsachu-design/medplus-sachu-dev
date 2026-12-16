@@ -60,6 +60,10 @@ import {
   ProceduralMicroTextures,
 } from '../three/anatomyMaterials';
 import {
+  getSystemPhysiologyLegend,
+  SystemPhysiologyController,
+} from '../three/systemPhysiologyFX';
+import {
   AnatomicalCatalogEntry,
   AnatomicalLayerId,
   AnatomicalSex,
@@ -253,6 +257,7 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     packManager: AnatomyPackManager | null;
     clipPlaneObj: THREE.Plane;
     sliceRing: THREE.Mesh;
+    physiologyFx: SystemPhysiologyController;
     isSoftwareGl: boolean;
     requestRender: () => void;
     cameraAnimating: boolean;
@@ -788,6 +793,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
         const eng = engineRef.current;
         if (eng?.packManager) {
+          eng.physiologyFx?.clear();
           eng.packManager.resetForSexSwitch(sex, data);
         }
 
@@ -1098,6 +1104,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     sliceRing.visible = false;
     sliceRing.userData.isStageHelper = true;
     scene.add(sliceRing);
+
+    const physiologyFx = new SystemPhysiologyController(scene);
 
     let composer: EffectComposer | null = null;
     let renderPass: RenderPass | null = null;
@@ -1418,6 +1426,11 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
               }
             }
           });
+
+          if (eng.physiologyFx.hasActiveAnimation) {
+            eng.physiologyFx.update(now * 0.001, eng.explodeCurrent, camera.position);
+            needsAnotherFrame = true;
+          }
         }
 
         const didDamp = controls.update();
@@ -1486,6 +1499,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       packManager: null,
       clipPlaneObj,
       sliceRing,
+      physiologyFx,
       isSoftwareGl,
       requestRender,
       cameraAnimating: false,
@@ -1625,6 +1639,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
+      physiologyFx.dispose();
       engineRef.current?.packManager?.dispose();
       textures.dispose();
       floorGeo.dispose();
@@ -2231,6 +2246,17 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       eng.gridBounds = null;
     }
 
+    eng.physiologyFx.sync(pm.recordsById, {
+      isolatedSystemId,
+      isolatedSubCategory,
+      isolatedId,
+      selectedId,
+      hiddenIds,
+      clipPlane,
+      renderBump,
+      isLightweight: isMobileDevice || stateRef.current.performanceProfile === 'battery-saver',
+    });
+
     eng.requestRender();
   }, [
     renderBump,
@@ -2613,6 +2639,14 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       organFocus === 'none' &&
       SYSTEM_LAYER_GROUPS.every((g) => systemVisibility[g.id]),
     [isolatedId, isolatedSystemId, organFocus, systemVisibility]
+  );
+
+  const systemLegend = useMemo(
+    () =>
+      isolatedId === null && isolatedSystemId !== null && explodeAmount < 0.14
+        ? getSystemPhysiologyLegend(isolatedSystemId, isolatedSubCategory)
+        : null,
+    [isolatedId, isolatedSystemId, isolatedSubCategory, explodeAmount]
   );
 
   const handleToggleSystemBar = useCallback((groupId: SystemBarGroupId) => {
@@ -3204,6 +3238,36 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
           </div>
         )}
       </div>
+
+      {/* Subtle System Physiology & Flow Marker Legend (only during 12-System Isolation) */}
+      {systemLegend && !quizActive && (
+        <div
+          style={{ top: `${Math.max(58, topBarHeight + 14)}px` }}
+          className="pointer-events-none absolute left-3 z-20 max-w-[min(320px,calc(100vw-88px))] rounded-xl bg-zinc-950/85 border border-white/15 px-3 py-2 shadow-2xl space-y-1"
+        >
+          <div className="text-[11px] font-semibold text-white leading-tight">
+            {systemLegend.title}
+          </div>
+          <div className="text-[10px] text-zinc-300 leading-tight">
+            {systemLegend.subtitle}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+            {systemLegend.items.map((item) => (
+              <span
+                key={item.label}
+                className="inline-flex items-center gap-1.5 text-[10px] font-medium text-zinc-200"
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: item.color }}
+                  aria-hidden="true"
+                />
+                {item.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Top-Left 3D Structure Identification Quiz HUD */}
       {quizActive && currentQuizTarget && (
