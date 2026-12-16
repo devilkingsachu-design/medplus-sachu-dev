@@ -67,6 +67,7 @@ import {
   CrossSectionPlane,
   DissectionLayerId,
   MBBSInspectorField,
+  MBBSSystemKey,
   MobilePerformanceProfile,
   OrganExplorationId,
   SavedModelView,
@@ -205,6 +206,8 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const [organFocus, setOrganFocus] = useState<OrganExplorationId>('none');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isolatedId, setIsolatedId] = useState<string | null>(null);
+  const [isolatedSystemId, setIsolatedSystemId] = useState<MBBSSystemKey | null>(null);
+  const [isolatedSubCategory, setIsolatedSubCategory] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const [explodeAmount, setExplodeAmount] = useState<number>(0);
   const [clipPlane, setClipPlane] = useState<CrossSectionPlane>(
@@ -270,6 +273,9 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const stateRef = useRef({
     selectedId,
     isolatedId,
+    isolatedSystemId,
+    isolatedSubCategory,
+    hiddenIds,
     explodeAmount,
     showLabels,
     dissectOnClick,
@@ -281,6 +287,10 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   });
 
   const pendingIsolateFocusRef = useRef<string | null>(null);
+  const pendingSystemFocusRef = useRef<{
+    sysId: MBBSSystemKey;
+    subName: string | null;
+  } | null>(null);
   const [enrichedMap, setEnrichedMap] = useState<
     Record<string, { latinName: string; fields: MBBSInspectorField[]; modelUsed: string }>
   >(() => {
@@ -468,6 +478,9 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     stateRef.current = {
       selectedId,
       isolatedId,
+      isolatedSystemId,
+      isolatedSubCategory,
+      hiddenIds,
       explodeAmount,
       showLabels,
       dissectOnClick,
@@ -480,6 +493,9 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   }, [
     selectedId,
     isolatedId,
+    isolatedSystemId,
+    isolatedSubCategory,
+    hiddenIds,
     explodeAmount,
     showLabels,
     dissectOnClick,
@@ -574,6 +590,69 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     [focusCameraOn]
   );
 
+  const focusOnSystemBounds = useCallback(
+    (sysId: MBBSSystemKey, subName: string | null): boolean => {
+      const eng = engineRef.current;
+      const pm = eng?.packManager;
+      if (!eng || !pm) return false;
+
+      if (stateRef.current.explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
+        const c = eng.gridBounds.center;
+        focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
+        return true;
+      }
+
+      const sysBox = new THREE.Box3();
+      let matchedCount = 0;
+
+      pm.recordsById.forEach((rec) => {
+        if (rec.entry.sys !== sysId) return;
+        if (subName !== null && (rec.entry.sub || 'General') !== subName) return;
+        if (stateRef.current.hiddenIds.has(rec.id)) return;
+        rec.mesh.updateMatrixWorld(true);
+        sysBox.expandByObject(rec.mesh);
+        for (const sub of rec.extraPrimitives) {
+          sub.mesh.updateMatrixWorld(true);
+          sysBox.expandByObject(sub.mesh);
+        }
+        matchedCount += 1;
+      });
+
+      if (matchedCount === 0 || sysBox.isEmpty()) {
+        return false;
+      }
+
+      sysBox.getCenter(_centerTmp);
+      sysBox.getSize(_boxSizeTmp);
+      if (!Number.isFinite(_centerTmp.x) || !Number.isFinite(_boxSizeTmp.length())) {
+        return false;
+      }
+
+      const diag = Math.max(_boxSizeTmp.length(), 0.05);
+      const vFov = THREE.MathUtils.degToRad(eng.camera.fov || 38);
+      const halfV = Math.max(0.12, Math.tan(vFov * 0.5));
+      const aspect = Math.max(eng.camera.aspect || 1, 0.45);
+      const distV = (_boxSizeTmp.y * 0.56) / halfV;
+      const distH = (_boxSizeTmp.x * 0.56) / (halfV * aspect);
+      const fitDist = THREE.MathUtils.clamp(
+        Math.max(distV, distH, diag * 0.9) * 1.18 + _boxSizeTmp.z * 0.45,
+        0.14,
+        4.2
+      );
+
+      focusCameraOn(
+        [
+          _centerTmp.x + fitDist * 0.22,
+          _centerTmp.y + fitDist * 0.08,
+          _centerTmp.z + fitDist,
+        ],
+        [_centerTmp.x, _centerTmp.y, _centerTmp.z]
+      );
+      return true;
+    },
+    [focusCameraOn]
+  );
+
   const handleZoomStep = useCallback((factor: number) => {
     const eng = engineRef.current;
     if (!eng) return;
@@ -613,6 +692,19 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     }
 
     if (selectedEntry) pushEntry(selectedEntry);
+
+    if (isolatedSystemId !== null) {
+      const sysList = catalog
+        .filter(
+          (c) =>
+            c.sys === isolatedSystemId &&
+            (isolatedSubCategory === null || (c.sub || 'General') === isolatedSubCategory) &&
+            !hiddenIds.has(c.id)
+        )
+        .sort((a, b) => b.mm - a.mm);
+      for (const item of sysList.slice(0, 10)) pushEntry(item);
+      return chosen;
+    }
 
     if (organFocus !== 'none') {
       const orgList = catalog.filter(
@@ -662,7 +754,19 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       pushEntry(found);
     }
     return chosen;
-  }, [catalog, showLabels, quizActive, selectedEntry, isolatedId, organFocus, hiddenIds, layerVisibility, sex]);
+  }, [
+    catalog,
+    showLabels,
+    quizActive,
+    selectedEntry,
+    isolatedId,
+    isolatedSystemId,
+    isolatedSubCategory,
+    organFocus,
+    hiddenIds,
+    layerVisibility,
+    sex,
+  ]);
 
   // Load Male or Female catalog JSON whenever `sex` or Retry token changes
   useEffect(() => {
@@ -719,8 +823,16 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   const handleSexSwitch = useCallback(
     (nextSex: AnatomicalSex) => {
       if (nextSex === sex) return;
+      pendingIsolateFocusRef.current = null;
+      stateRef.current.isolatedId = null;
       setIsolatedId(null);
       setHiddenIds(new Set());
+      if (isolatedSystemId !== null) {
+        const nextSub = isolatedSystemId === 'reproductive' ? null : isolatedSubCategory;
+        stateRef.current.isolatedSubCategory = nextSub;
+        setIsolatedSubCategory(nextSub);
+        pendingSystemFocusRef.current = { sysId: isolatedSystemId, subName: nextSub };
+      }
       if (nextSex === 'male' && (organFocus === 'female-pelvis' || organFocus === 'mammary')) {
         setOrganFocus('urinary-male');
       } else if (nextSex === 'female' && organFocus === 'urinary-male') {
@@ -728,7 +840,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
       setSex(nextSex);
     },
-    [sex, organFocus]
+    [sex, organFocus, isolatedSystemId, isolatedSubCategory]
   );
 
   // Quiz Answer Handler
@@ -1444,11 +1556,15 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         (m) => getMeshLayer(m) !== 'skin'
       );
 
-      // Ignore outer Skin unless Skin is isolated (or all non-skin anatomical layers are hidden)
-      const raycastTargets =
-        hasVisibleInternalStructures && stateRef.current.isolatedId === null
-          ? visibleClickables.filter((m) => getMeshLayer(m) !== 'skin')
-          : visibleClickables;
+      // Ignore outer Skin unless Skin/Sensory is isolated or all non-skin layers are hidden
+      const allowSkinRaycast =
+        !hasVisibleInternalStructures ||
+        stateRef.current.isolatedId !== null ||
+        stateRef.current.isolatedSystemId === 'integumentary' ||
+        stateRef.current.isolatedSystemId === 'sensory';
+      const raycastTargets = allowSkinRaycast
+        ? visibleClickables
+        : visibleClickables.filter((m) => getMeshLayer(m) !== 'skin');
 
       const hits = raycaster.intersectObjects(raycastTargets, false);
       if (hits.length > 0) {
@@ -1585,32 +1701,138 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     let cancelled = false;
     setLoadError(null);
 
-    const enforceStrictIsolateMask = (activeIsoId: string | null) => {
-      if (activeIsoId === null) return;
-      const isoRec = pm.recordsById.get(activeIsoId);
-      const isolatedObjects = new Set<THREE.Object3D>();
-      if (isoRec) {
-        isoRec.mesh.traverse((desc) => isolatedObjects.add(desc));
-        for (const sub of isoRec.extraPrimitives) {
-          sub.mesh.traverse((desc) => isolatedObjects.add(desc));
-        }
-      }
-      eng.scene.traverse((obj) => {
-        if (obj.userData?.isStageHelper) return;
-        if (obj instanceof THREE.Mesh) {
-          const belongs =
-            isolatedObjects.has(obj) || obj.userData?.structureId === activeIsoId;
-          obj.visible = belongs;
-          if (belongs) {
-            let p: THREE.Object3D | null = obj.parent;
-            while (p && p !== eng.scene) {
-              p.visible = true;
-              p = p.parent;
-            }
+    const enforceStrictIsolateMask = (
+      activeIsoId: string | null,
+      activeSysId: MBBSSystemKey | null,
+      activeSubName: string | null
+    ) => {
+      if (activeIsoId !== null) {
+        const isoRec = pm.recordsById.get(activeIsoId);
+        const isolatedObjects = new Set<THREE.Object3D>();
+        if (isoRec) {
+          isoRec.mesh.traverse((desc) => isolatedObjects.add(desc));
+          for (const sub of isoRec.extraPrimitives) {
+            sub.mesh.traverse((desc) => isolatedObjects.add(desc));
           }
         }
-      });
+        eng.scene.traverse((obj) => {
+          if (obj.userData?.isStageHelper) return;
+          if (obj instanceof THREE.Mesh) {
+            const belongs =
+              isolatedObjects.has(obj) || obj.userData?.structureId === activeIsoId;
+            obj.visible = belongs;
+            if (belongs) {
+              let p: THREE.Object3D | null = obj.parent;
+              while (p && p !== eng.scene) {
+                p.visible = true;
+                p = p.parent;
+              }
+            }
+          }
+        });
+        return;
+      }
+
+      if (activeSysId !== null) {
+        const sysObjects = new Set<THREE.Object3D>();
+        pm.recordsById.forEach((rec) => {
+          if (rec.entry.sys !== activeSysId) return;
+          if (activeSubName !== null && (rec.entry.sub || 'General') !== activeSubName) return;
+          if (stateRef.current.hiddenIds.has(rec.id)) return;
+          rec.mesh.traverse((desc) => sysObjects.add(desc));
+          for (const sub of rec.extraPrimitives) {
+            sub.mesh.traverse((desc) => sysObjects.add(desc));
+          }
+        });
+        eng.scene.traverse((obj) => {
+          if (obj.userData?.isStageHelper) return;
+          if (obj instanceof THREE.Mesh) {
+            const recId = obj.userData?.structureId as string | undefined;
+            const rec = recId ? pm.recordsById.get(recId) : undefined;
+            const objSys = (rec?.entry.sys ?? obj.userData?.sys) as MBBSSystemKey | undefined;
+            const objSub = (rec?.entry.sub ?? obj.userData?.sub ?? 'General') as string;
+            const isHidden = recId ? stateRef.current.hiddenIds.has(recId) : false;
+            const belongs =
+              sysObjects.has(obj) ||
+              (objSys === activeSysId &&
+                (activeSubName === null || objSub === activeSubName) &&
+                !isHidden);
+            obj.visible = belongs;
+            if (belongs) {
+              let p: THREE.Object3D | null = obj.parent;
+              while (p && p !== eng.scene) {
+                p.visible = true;
+                p = p.parent;
+              }
+            }
+          }
+        });
+      }
     };
+
+    const runMaskNow = () =>
+      enforceStrictIsolateMask(
+        stateRef.current.isolatedId,
+        stateRef.current.isolatedSystemId,
+        stateRef.current.isolatedSubCategory
+      );
+
+    if (isolatedSystemId !== null) {
+      const neededFiles = new Set<string>();
+      for (const entry of catalog) {
+        if (
+          entry.sys === isolatedSystemId &&
+          entry.file &&
+          entry.file !== '3d_scene' &&
+          !entry.file.startsWith('custom_')
+        ) {
+          neededFiles.add(entry.file);
+        }
+      }
+      if (extraRequestedFile) {
+        neededFiles.add(extraRequestedFile);
+      }
+
+      if (lightweight) {
+        pm.disposeUnneededFiles(neededFiles);
+      }
+      runMaskNow();
+      setLoadedPackCount(pm.loadedFiles.size);
+      setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+
+      const missingFiles = Array.from(neededFiles).filter((f) => !pm.loadedFiles.has(f));
+      if (missingFiles.length === 0) {
+        setLoadingProgress(null);
+        setRenderBump((b) => b + 1);
+        eng.requestRender();
+        return () => {
+          cancelled = true;
+        };
+      }
+
+      pm.ensureFilesLoaded(
+        Array.from(neededFiles),
+        (info) => {
+          if (!cancelled) setLoadingProgress(info);
+        },
+        () => cancelled
+      ).then((res) => {
+        if (cancelled) return;
+        setLoadingProgress(null);
+        setLoadedPackCount(pm.loadedFiles.size);
+        setLoadedFilesSnapshot(new Set(pm.loadedFiles));
+        if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
+          setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
+        }
+        runMaskNow();
+        setRenderBump((b) => b + 1);
+        eng.requestRender();
+      });
+
+      return () => {
+        cancelled = true;
+      };
+    }
 
     if (organFocus !== 'none') {
       const neededFiles = new Set<string>(getOrganPresetRequiredFiles(organFocus, sex));
@@ -1635,7 +1857,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
           setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
         }
-        enforceStrictIsolateMask(stateRef.current.isolatedId);
+        runMaskNow();
         setRenderBump((b) => b + 1);
         eng.requestRender();
       });
@@ -1658,7 +1880,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
     if (batches.length === 0) {
       setLoadingProgress(null);
-      enforceStrictIsolateMask(stateRef.current.isolatedId);
+      runMaskNow();
       setRenderBump((b) => b + 1);
       eng.requestRender();
       return () => {
@@ -1674,7 +1896,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       },
       () => {
         if (cancelled) return;
-        enforceStrictIsolateMask(stateRef.current.isolatedId);
+        runMaskNow();
         setLoadedPackCount(pm.loadedFiles.size);
         setLoadedFilesSnapshot(new Set(pm.loadedFiles));
         setRenderBump((b) => b + 1);
@@ -1689,7 +1911,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
         setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
       }
-      enforceStrictIsolateMask(stateRef.current.isolatedId);
+      runMaskNow();
       setRenderBump((b) => b + 1);
       eng.requestRender();
     });
@@ -1697,7 +1919,19 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     return () => {
       cancelled = true;
     };
-  }, [catalogReady, sex, layerVisibility, organFocus, performanceProfile, packReloadToken, isMobileDevice, extraRequestedFile, viewportResetToken]);
+  }, [
+    catalogReady,
+    catalog,
+    sex,
+    layerVisibility,
+    organFocus,
+    isolatedSystemId,
+    performanceProfile,
+    packReloadToken,
+    isMobileDevice,
+    extraRequestedFile,
+    viewportResetToken,
+  ]);
 
   // Auto-focus newly mounted structure once its pack finishes streaming during Isolate mode
   useEffect(() => {
@@ -1707,6 +1941,37 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     pendingIsolateFocusRef.current = null;
     focusOnCatalogEntry(rec.entry);
   }, [renderBump, isolatedId, focusOnCatalogEntry]);
+
+  // Auto-focus isolated system or sub-category bounding box once its packs are mounted
+  useEffect(() => {
+    const pending = pendingSystemFocusRef.current;
+    if (isolatedId !== null || !isolatedSystemId || !pending) return;
+    if (pending.sysId !== isolatedSystemId || pending.subName !== isolatedSubCategory) return;
+    const pm = engineRef.current?.packManager;
+    if (!pm) return;
+
+    const requiredForTarget = new Set<string>();
+    for (const entry of catalog) {
+      if (entry.sys !== isolatedSystemId) continue;
+      if (isolatedSubCategory !== null && (entry.sub || 'General') !== isolatedSubCategory) {
+        continue;
+      }
+      if (entry.file && entry.file !== '3d_scene' && !entry.file.startsWith('custom_')) {
+        requiredForTarget.add(entry.file);
+      }
+    }
+
+    const allTargetFilesLoaded = Array.from(requiredForTarget).every((f) => pm.loadedFiles.has(f));
+    if (!allTargetFilesLoaded && pm.loadingFiles.size > 0) {
+      // Frame partial bounds if already mounted, keep pending until full system packs finish
+      focusOnSystemBounds(isolatedSystemId, isolatedSubCategory);
+      return;
+    }
+
+    if (focusOnSystemBounds(isolatedSystemId, isolatedSubCategory)) {
+      pendingSystemFocusRef.current = null;
+    }
+  }, [renderBump, isolatedId, isolatedSystemId, isolatedSubCategory, catalog, focusOnSystemBounds]);
 
   // Apply Clipping Plane, Shared Material Pool Opacity, Per-Structure Isolation, Hidden & Selection Highlight
   useEffect(() => {
@@ -1752,6 +2017,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
     }
 
+    const allowedSystemObjects = new Set<THREE.Object3D>();
     pm.recordsById.forEach((rec, id) => {
       const { entry } = rec;
       const isHidden = hiddenIds.has(id);
@@ -1759,6 +2025,17 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       let vis = false;
       if (isolatedId !== null) {
         vis = id === isolatedId && !isHidden;
+      } else if (isolatedSystemId !== null) {
+        const matchesSystem = entry.sys === isolatedSystemId;
+        const matchesSub =
+          isolatedSubCategory === null || (entry.sub || 'General') === isolatedSubCategory;
+        vis = matchesSystem && matchesSub && !isHidden;
+        if (vis) {
+          rec.mesh.traverse((desc) => allowedSystemObjects.add(desc));
+          for (const sub of rec.extraPrimitives) {
+            sub.mesh.traverse((desc) => allowedSystemObjects.add(desc));
+          }
+        }
       } else if (organFocus !== 'none') {
         vis = doesEntryMatchOrganFocus(entry, organFocus) && !isHidden;
       } else {
@@ -1808,8 +2085,9 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       }
     });
 
-    // Traverse entire Three.js scene across all anatomical layer groups when Isolate mode is active
-    // so NO extra/sub-mesh or layer group mesh can remain visible or get unhidden by layer effects
+    // Traverse entire Three.js scene across all anatomical layer groups when Isolate mode
+    // (single-structure OR full 12-system / sub-category) is active so NO other system or
+    // layer-toggle effect can unhide meshes outside the isolated target.
     if (isolatedId !== null) {
       const allowIsolatedVisible = !hiddenIds.has(isolatedId);
       eng.scene.traverse((obj) => {
@@ -1818,6 +2096,30 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
           const belongsToIsolated =
             isolatedObjects.has(obj) || obj.userData?.structureId === isolatedId;
           const shouldShow = belongsToIsolated && allowIsolatedVisible;
+          obj.visible = shouldShow;
+          if (shouldShow) {
+            let parentObj: THREE.Object3D | null = obj.parent;
+            while (parentObj && parentObj !== eng.scene) {
+              parentObj.visible = true;
+              parentObj = parentObj.parent;
+            }
+          }
+        }
+      });
+    } else if (isolatedSystemId !== null) {
+      eng.scene.traverse((obj) => {
+        if (obj.userData?.isStageHelper) return;
+        if (obj instanceof THREE.Mesh) {
+          const recId = obj.userData?.structureId as string | undefined;
+          const rec = recId ? pm.recordsById.get(recId) : undefined;
+          const objSys = (rec?.entry.sys ?? obj.userData?.sys) as MBBSSystemKey | undefined;
+          const objSub = (rec?.entry.sub ?? obj.userData?.sub ?? 'General') as string;
+          const isHidden = recId ? hiddenIds.has(recId) : false;
+          const shouldShow =
+            allowedSystemObjects.has(obj) ||
+            (objSys === isolatedSystemId &&
+              (isolatedSubCategory === null || objSub === isolatedSubCategory) &&
+              !isHidden);
           obj.visible = shouldShow;
           if (shouldShow) {
             let parentObj: THREE.Object3D | null = obj.parent;
@@ -1936,6 +2238,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     visceralFilters,
     organFocus,
     isolatedId,
+    isolatedSystemId,
+    isolatedSubCategory,
     hiddenIds,
     selectedId,
     clipPlane,
@@ -1956,10 +2260,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         _gridPreCtrlPos.copy(eng.controls.target);
         eng.hasSavedPreGridCam = true;
         eng.wasGridAutoFramed = true;
-        eng.controls.maxDistance = Math.max(40, eng.gridBounds.fitDist * 2.2);
-        const c = eng.gridBounds.center;
-        focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
       }
+      eng.controls.maxDistance = Math.max(40, eng.gridBounds.fitDist * 2.2);
+      const c = eng.gridBounds.center;
+      focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
     } else if (explodeAmount < 0.85 && eng.wasGridAutoFramed) {
       eng.controls.maxDistance = 40;
       eng.wasGridAutoFramed = false;
@@ -1972,7 +2276,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     }
 
     eng.requestRender();
-  }, [explodeAmount, renderBump, focusCameraOn]);
+  }, [explodeAmount, renderBump, isolatedSystemId, isolatedSubCategory, isolatedId, focusCameraOn]);
 
   // Apply Curriculum Deep-Link Target when navigated from Curriculum / Library / OSCE
   useEffect(() => {
@@ -1986,6 +2290,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
     if (mapped) {
       setOrganFocus(mapped.organFocus);
+      setIsolatedSystemId(null);
+      setIsolatedSubCategory(null);
       setIsolatedId(null);
       setHiddenIds(new Set());
       const q = mapped.query.toLowerCase();
@@ -1999,6 +2305,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       if (mapped.fallbackNote) showToast(mapped.fallbackNote);
     } else {
       setLayerVisibility(mapLegacyLayersToDissection(initialTarget.layerFocus));
+      setIsolatedSystemId(null);
+      setIsolatedSubCategory(null);
       setOrganFocus('none');
     }
 
@@ -2028,6 +2336,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     if (pendingSavedView.visceralFilters) {
       setVisceralFilters(pendingSavedView.visceralFilters);
     }
+    setIsolatedSystemId(null);
+    setIsolatedSubCategory(null);
     setOrganFocus(pendingSavedView.organFocus ?? 'none');
     setHiddenIds(new Set(pendingSavedView.hiddenStructureIds));
     setIsolatedId(pendingSavedView.isolatedStructureId);
@@ -2046,6 +2356,18 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       stateRef.current.isolatedId = null;
       setSelectedId(entry.id);
       setIsolatedId(null);
+
+      if (isolatedSystemId !== null) {
+        const matchesActiveSys =
+          entry.sys === isolatedSystemId &&
+          (isolatedSubCategory === null || (entry.sub || 'General') === isolatedSubCategory);
+        if (!matchesActiveSys) {
+          stateRef.current.isolatedSystemId = null;
+          stateRef.current.isolatedSubCategory = null;
+          setIsolatedSystemId(null);
+          setIsolatedSubCategory(null);
+        }
+      }
 
       if (organFocus !== 'none' && !doesEntryMatchOrganFocus(entry, organFocus)) {
         setOrganFocus('none');
@@ -2083,7 +2405,18 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         focusOnCatalogEntry(entry);
       }
     },
-    [organFocus, layerVisibility, visceralFilters, hiddenIds, focusOnCatalogEntry, isMobileDevice, performanceProfile, sex]
+    [
+      isolatedSystemId,
+      isolatedSubCategory,
+      organFocus,
+      layerVisibility,
+      visceralFilters,
+      hiddenIds,
+      focusOnCatalogEntry,
+      isMobileDevice,
+      performanceProfile,
+      sex,
+    ]
   );
 
   const handleToggleIsolate = useCallback(
@@ -2092,6 +2425,16 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         pendingIsolateFocusRef.current = null;
         stateRef.current.isolatedId = null;
         setIsolatedId(null);
+        if (stateRef.current.isolatedSystemId !== null) {
+          pendingSystemFocusRef.current = {
+            sysId: stateRef.current.isolatedSystemId,
+            subName: stateRef.current.isolatedSubCategory,
+          };
+          focusOnSystemBounds(
+            stateRef.current.isolatedSystemId,
+            stateRef.current.isolatedSubCategory
+          );
+        }
         return;
       }
 
@@ -2134,11 +2477,63 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         pendingIsolateFocusRef.current = id;
       }
     },
-    [isolatedId, catalog, selectedFallbackEntry, organFocus, focusOnCatalogEntry]
+    [isolatedId, catalog, selectedFallbackEntry, organFocus, focusOnCatalogEntry, focusOnSystemBounds]
+  );
+
+  // Full 12-System & Sub-Category Isolation from the "12 Systems" Drawer
+  const handleSelectSystemIsolation = useCallback(
+    (sysId: MBBSSystemKey | null) => {
+      pendingIsolateFocusRef.current = null;
+      stateRef.current.isolatedId = null;
+      setIsolatedId(null);
+      setOrganFocus('none');
+      setExtraRequestedFile(null);
+
+      stateRef.current.isolatedSubCategory = null;
+      setIsolatedSubCategory(null);
+      stateRef.current.isolatedSystemId = sysId;
+      setIsolatedSystemId(sysId);
+
+      if (sysId === null) {
+        pendingSystemFocusRef.current = null;
+        if (stateRef.current.explodeAmount < 0.99) {
+          focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
+        }
+        return;
+      }
+
+      pendingSystemFocusRef.current = { sysId, subName: null };
+      focusOnSystemBounds(sysId, null);
+    },
+    [focusCameraOn, focusOnSystemBounds]
+  );
+
+  const handleSelectSubCategoryIsolation = useCallback(
+    (sysId: MBBSSystemKey, subName: string | null) => {
+      pendingIsolateFocusRef.current = null;
+      stateRef.current.isolatedId = null;
+      setIsolatedId(null);
+      setOrganFocus('none');
+      setExtraRequestedFile(null);
+
+      stateRef.current.isolatedSystemId = sysId;
+      stateRef.current.isolatedSubCategory = subName;
+      setIsolatedSystemId(sysId);
+      setIsolatedSubCategory(subName);
+
+      pendingSystemFocusRef.current = { sysId, subName };
+      focusOnSystemBounds(sysId, subName);
+    },
+    [focusOnSystemBounds]
   );
 
   // Actions
   const handleSelectOrganFocus = (nextFocus: OrganExplorationId) => {
+    pendingSystemFocusRef.current = null;
+    stateRef.current.isolatedSystemId = null;
+    stateRef.current.isolatedSubCategory = null;
+    setIsolatedSystemId(null);
+    setIsolatedSubCategory(null);
     setOrganFocus(nextFocus);
     setIsolatedId(null);
     setHiddenIds(new Set());
@@ -2156,6 +2551,11 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   };
 
   const handleApplyHeartSubPreset = (mode: 'full' | 'valves-chambers' | 'coronaries') => {
+    pendingSystemFocusRef.current = null;
+    stateRef.current.isolatedSystemId = null;
+    stateRef.current.isolatedSubCategory = null;
+    setIsolatedSystemId(null);
+    setIsolatedSubCategory(null);
     setOrganFocus('heart');
     setIsolatedId(null);
     const heartItems = catalog.filter((c) => c.focus === 'heart');
@@ -2187,12 +2587,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     }
   };
 
-  // Independent multi-layer toggle (never turns off any other system)
+  // Independent multi-layer toggle (never overrides active system or single-structure isolation)
   const handleToggleLayer = useCallback((id: DissectionLayerId) => {
-    pendingIsolateFocusRef.current = null;
-    stateRef.current.isolatedId = null;
-    setIsolatedId(null);
-    setOrganFocus('none');
     setLayerVisibility((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
@@ -2205,25 +2601,31 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
   }, [layerVisibility]);
 
   const isolatedSystemGroup = useMemo<SystemBarGroupId | null>(() => {
-    if (isolatedId !== null || organFocus !== 'none') return null;
+    if (isolatedId !== null || isolatedSystemId !== null || organFocus !== 'none') return null;
     const active = SYSTEM_LAYER_GROUPS.filter((g) => systemVisibility[g.id]);
     return active.length === 1 ? active[0].id : null;
-  }, [isolatedId, organFocus, systemVisibility]);
+  }, [isolatedId, isolatedSystemId, organFocus, systemVisibility]);
 
   const allSystemsVisible = useMemo(
     () =>
       isolatedId === null &&
+      isolatedSystemId === null &&
       organFocus === 'none' &&
       SYSTEM_LAYER_GROUPS.every((g) => systemVisibility[g.id]),
-    [isolatedId, organFocus, systemVisibility]
+    [isolatedId, isolatedSystemId, organFocus, systemVisibility]
   );
 
   const handleToggleSystemBar = useCallback((groupId: SystemBarGroupId) => {
     const grp = SYSTEM_LAYER_GROUPS.find((g) => g.id === groupId);
     if (!grp) return;
     pendingIsolateFocusRef.current = null;
+    pendingSystemFocusRef.current = null;
     stateRef.current.isolatedId = null;
+    stateRef.current.isolatedSystemId = null;
+    stateRef.current.isolatedSubCategory = null;
     setIsolatedId(null);
+    setIsolatedSystemId(null);
+    setIsolatedSubCategory(null);
     setOrganFocus('none');
     setLayerVisibility((prev) => {
       const currentlyOn = grp.layerIds.some((lid) => prev[lid]);
@@ -2246,8 +2648,13 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       const grp = SYSTEM_LAYER_GROUPS.find((g) => g.id === groupId);
       if (!grp) return;
       pendingIsolateFocusRef.current = null;
+      pendingSystemFocusRef.current = null;
       stateRef.current.isolatedId = null;
+      stateRef.current.isolatedSystemId = null;
+      stateRef.current.isolatedSubCategory = null;
       setIsolatedId(null);
+      setIsolatedSystemId(null);
+      setIsolatedSubCategory(null);
       setOrganFocus('none');
       setExtraRequestedFile(null);
       if (isolatedSystemGroup === groupId) {
@@ -2280,21 +2687,34 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
   const handleShowAllSystems = useCallback(() => {
     pendingIsolateFocusRef.current = null;
+    pendingSystemFocusRef.current = null;
     stateRef.current.isolatedId = null;
+    stateRef.current.isolatedSystemId = null;
+    stateRef.current.isolatedSubCategory = null;
     setLayerVisibility(buildDefaultDissectionVis());
     setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
     setOrganFocus('none');
+    setIsolatedSystemId(null);
+    setIsolatedSubCategory(null);
     setIsolatedId(null);
     setHiddenIds(new Set());
     setExtraRequestedFile(null);
-  }, []);
+    if (stateRef.current.explodeAmount < 0.99) {
+      focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
+    }
+  }, [focusCameraOn]);
 
   const handleResetView = () => {
     pendingIsolateFocusRef.current = null;
+    pendingSystemFocusRef.current = null;
     stateRef.current.isolatedId = null;
+    stateRef.current.isolatedSystemId = null;
+    stateRef.current.isolatedSubCategory = null;
     setLayerVisibility(buildDefaultDissectionVis());
     setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
     setOrganFocus('none');
+    setIsolatedSystemId(null);
+    setIsolatedSubCategory(null);
     setExtraRequestedFile(null);
     setHiddenIds(new Set());
     setIsolatedId(null);
@@ -2864,6 +3284,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         onSelectEntry={handleSelectCatalogEntry}
         isolatedStructureId={isolatedId}
         onToggleIsolate={handleToggleIsolate}
+        isolatedSystemId={isolatedSystemId}
+        isolatedSubCategory={isolatedSubCategory}
+        onSelectSystemIsolation={handleSelectSystemIsolation}
+        onSelectSubCategoryIsolation={handleSelectSubCategoryIsolation}
         onFocusStructure={(entry) => focusOnCatalogEntry(entry)}
         hiddenIds={hiddenIds}
         onToggleHideStructure={(id) =>
@@ -3225,7 +3649,9 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
                   activeDrawer === 'systems'
                     ? 'bg-sky-500 text-zinc-950 font-semibold'
-                    : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
+                    : isolatedSystemId !== null
+                      ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                      : 'bg-zinc-900 border border-zinc-800 text-zinc-200 hover:border-zinc-600'
                 }`}
               >
                 <FolderTree className="w-3.5 h-3.5" />

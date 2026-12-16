@@ -832,6 +832,8 @@ export class AnatomyPackManager {
       child.receiveShadow = false;
       child.userData.structureId = catEntry.id;
       child.userData.layer = catEntry.layer;
+      child.userData.sys = catEntry.sys;
+      child.userData.sub = catEntry.sub;
 
       const existingRec = this.recordsById.get(catEntry.id);
       if (existingRec) {
@@ -1118,6 +1120,9 @@ export class AnatomyPackManager {
         child.castShadow = false;
         child.receiveShadow = false;
         child.userData.structureId = id;
+        child.userData.layer = 'viscera';
+        child.userData.sys = 'custom';
+        child.userData.sub = 'Custom Uploaded GLB';
 
         worldBox.setFromObject(child);
         if (!worldBox.isEmpty()) {
