@@ -12,10 +12,14 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import {
+  adaptTanglishForTamilSpeech,
+  buildAiChallengeComeback,
   buildMedicalRefusal,
+  buildMedicalSystemInstruction,
   buildMedicalWelcome,
   fetchWikimediaMedicalImages,
   formatMedicalAiUserError,
+  isAiChallengePrompt,
   MedicalAiModelMode,
   MedicalChatMessage,
   queryMedicalAiDirect,
@@ -157,6 +161,25 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       }));
 
     setMessages((prev) => [...prev, userMsg]);
+
+    if (isAiChallengePrompt(trimmed)) {
+      const comebackText = buildAiChallengeComeback(studentFirstName);
+      const spokenRoast = adaptTanglishForTamilSpeech(comebackText);
+      const instantRefusalMsg: MedicalChatMessage = {
+        id: `ai-${Date.now()}`,
+        role: 'assistant',
+        text: comebackText,
+        spokenText: spokenRoast,
+        isRefusal: true,
+        isRoast: true,
+        modelUsed: 'instant-local',
+        fallbackUsed: false,
+      };
+      setMessages((prev) => [...prev, instantRefusalMsg]);
+      triggerSpeech(instantRefusalMsg.id, spokenRoast, true);
+      return;
+    }
+
     setLoading(true);
 
     const controller = new AbortController();
@@ -173,6 +196,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
         modelMode,
         history: historyPayload,
         username: studentFirstName,
+        systemInstruction: buildMedicalSystemInstruction(studentFirstName),
         signal: controller.signal,
       });
 
