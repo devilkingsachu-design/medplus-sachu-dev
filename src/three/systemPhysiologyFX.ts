@@ -13,6 +13,7 @@ export interface SystemLegendInfo {
 
 type SurfaceKind =
   | 'heart'
+  | 'valve'
   | 'artery'
   | 'vein'
   | 'lung'
@@ -26,7 +27,7 @@ type SurfaceKind =
   | 'ocular_cornea'
   | 'skin_surface';
 
-type PulseKind = 'none' | 'cardiac' | 'neural' | 'muscle' | 'endocrine' | 'lymph';
+type PulseKind = 'none' | 'cardiac' | 'valve' | 'neural' | 'muscle' | 'endocrine' | 'lymph';
 
 interface PooledPhysicalEntry {
   material: THREE.MeshPhysicalMaterial;
@@ -49,13 +50,29 @@ interface UpgradedPrimitiveBinding {
   pooledEntry: PooledPhysicalEntry;
 }
 
+type OrganRole =
+  | 'heart_atrium'
+  | 'heart_ventricle'
+  | 'great_vessel'
+  | 'valve_tricuspid'
+  | 'valve_mitral'
+  | 'valve_aortic'
+  | 'valve_pulmonary'
+  | 'lung_thoracic'
+  | 'diaphragm'
+  | 'gi_tract'
+  | 'ureter'
+  | 'muscle';
+
 interface AnimatedOrganTarget {
   prim: PrimitiveHost;
   rec: LoadedMeshRecord;
-  role: 'heart_chamber' | 'great_vessel' | 'lung_left' | 'lung_right' | 'diaphragm' | 'gi_tract' | 'ureter' | 'muscle';
+  role: OrganRole;
   phaseOffset: number;
   pivotWorld: THREE.Vector3;
   originWorld: THREE.Vector3;
+  radialOutDir: THREE.Vector3;
+  flowAxisDir: THREE.Vector3;
 }
 
 interface FlowMarkerInstance {
@@ -67,7 +84,7 @@ interface FlowMarkerInstance {
 interface FlowPathTrack {
   curve: THREE.CatmullRomCurve3;
   speed: number;
-  pulseMode: 'steady' | 'systolic' | 'inspiratory' | 'peristaltic';
+  pulseMode: 'steady' | 'systolic' | 'diastolic_av' | 'inspiratory' | 'peristaltic';
   colorHex: number;
   markers: FlowMarkerInstance[];
   lineObj: THREE.Line | null;
@@ -81,13 +98,29 @@ interface RadialPulseNode {
   maxRadius: number;
 }
 
+interface OrganicTexturePair {
+  bumpMap: THREE.DataTexture;
+  normalMap: THREE.DataTexture;
+  dispose: () => void;
+}
+
+const VALVE_LEAFLET_RE =
+  /\b(atrioventricular valve|tricuspid|bicuspid|mitral|semilunar leaflet|coronary leaflet|non-coronary leaflet|pulmonary valve|aortic valve)\b/i;
+const TRICUSPID_RE = /\b(right atrioventricular|tricuspid)\b/i;
+const MITRAL_RE = /\b(left atrioventricular|mitral|bicuspid)\b/i;
+const AORTIC_LEAFLET_RE = /\b(left coronary leaflet|right coronary leaflet|non-coronary leaflet|aortic valve)\b/i;
+const PULMONARY_LEAFLET_RE = /\bpulmonary valve\b/i;
+
+const ATRIUM_RE = /\b(atrium|auricle)\b/i;
+const VENTRICLE_RE = /\b(ventricle|papillary|chordae|septum|myocard|heart)\b/i;
 const HEART_MESH_RE =
-  /\b(heart|myocardium|ventricle|ventricular|atrium|atrial|auricle|septum|papillary|chordae|mitral|tricuspid|aortic valve|pulmonary valve|coronary sinus|endocard|epicard|pericard)\b/i;
+  /\b(heart|myocardium|ventricle|ventricular|atrium|atrial|auricle|septum|papillary|chordae|mitral|tricuspid|bicuspid|atrioventricular valve|semilunar leaflet|coronary leaflet|non-coronary leaflet|aortic valve|pulmonary valve|coronary sinus|endocard|epicard|pericard)\b/i;
 const ARTERY_MESH_RE =
   /\b(artery|arterial|arteries|aorta|aortic|carotid|subclavian|brachial|radial|ulnar|iliac|femoral|popliteal|tibial|coronary|celiac|mesenteric|renal artery|pulmonary vein)\b/i;
 const VEIN_MESH_RE =
   /\b(vein|venous|veins|vena cava|jugular|basilic|cephalic|saphenous|azygos|portal|sinus|pulmonary trunk|pulmonary artery)\b/i;
-const LUNG_MESH_RE = /\b(lung|lobe|pleura|pulmonary parenchyma|apex of lung|base of lung)\b/i;
+const LUNG_THORACIC_RE =
+  /\b(lung|lobe|pleura|pulmonary parenchyma|apex of lung|base of lung|bronchus|bronchial)\b/i;
 const DIAPHRAGM_RE = /\bdiaphragm\b/i;
 const GI_TRACT_RE =
   /\b(esophagus|oesophagus|stomach|duodenum|jejunum|ileum|colon|cecum|caecum|rectum|sigmoid|intestin)\b/i;
@@ -97,15 +130,101 @@ const TENDON_RE =
 const CARTILAGE_RE = /\b(cartilage|meniscus|disc|labrum|costal|xiphoid)\b/i;
 const EYE_CORNEA_RE = /\b(cornea|lens|eye|eyeball|sclera|iris|vitreous)\b/i;
 
+function createProceduralOrganicTexturePair(
+  kind: 'lobular_serosa' | 'striated_fiber',
+  size = 128
+): OrganicTexturePair {
+  const height = new Float32Array(size * size);
+  const twoPi = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      let h = 0.5;
+      if (kind === 'striated_fiber') {
+        // Muscle / myocardial striated fascicles + micro-vascular capillaries
+        const fiber = Math.sin(v * twoPi * 18 + Math.sin(u * twoPi * 3) * 0.8) * 0.24;
+        const fine = Math.sin(v * twoPi * 42 + u * twoPi * 4) * 0.1;
+        const cross = Math.cos(u * twoPi * 6 + Math.sin(v * twoPi * 5) * 0.6) * 0.08;
+        h = 0.5 + fiber + fine + cross;
+      } else {
+        // Alveolar / lobular serosal grain + fine vessel ripples
+        const lob1 = Math.sin(u * twoPi * 7) * Math.cos(v * twoPi * 7) * 0.2;
+        const lob2 = Math.sin((u + v) * twoPi * 13) * Math.sin((u - v) * twoPi * 11) * 0.14;
+        const micro = Math.cos(u * twoPi * 29 + Math.sin(v * twoPi * 17)) * 0.08;
+        h = 0.5 + lob1 + lob2 + micro;
+      }
+      height[y * size + x] = THREE.MathUtils.clamp(h, 0, 1);
+    }
+  }
+
+  const bumpData = new Uint8Array(size * size * 4);
+  const normalData = new Uint8Array(size * size * 4);
+  const strength = kind === 'striated_fiber' ? 2.4 : 2.1;
+
+  for (let y = 0; y < size; y++) {
+    const ym1 = (y - 1 + size) % size;
+    const yp1 = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm1 = (x - 1 + size) % size;
+      const xp1 = (x + 1) % size;
+
+      const idx = (y * size + x) * 4;
+      const hv = Math.round(height[y * size + x] * 255);
+      bumpData[idx] = hv;
+      bumpData[idx + 1] = hv;
+      bumpData[idx + 2] = hv;
+      bumpData[idx + 3] = 255;
+
+      const dX = (height[y * size + xp1] - height[y * size + xm1]) * strength;
+      const dY = (height[yp1 * size + x] - height[ym1 * size + x]) * strength;
+      const invLen = 1 / Math.sqrt(dX * dX + dY * dY + 1);
+      const nx = -dX * invLen;
+      const ny = -dY * invLen;
+      const nz = invLen;
+
+      normalData[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalData[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalData[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalData[idx + 3] = 255;
+    }
+  }
+
+  const bumpMap = new THREE.DataTexture(bumpData, size, size, THREE.RGBAFormat);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(6, 6);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.needsUpdate = true;
+
+  const normalMap = new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(6, 6);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  normalMap.needsUpdate = true;
+
+  return {
+    bumpMap,
+    normalMap,
+    dispose: () => {
+      bumpMap.dispose();
+      normalMap.dispose();
+    },
+  };
+}
+
 function classifySurfaceKind(sysId: MBBSSystemKey, layer: DissectionLayerId, rawName: string): SurfaceKind {
   const nl = rawName.toLowerCase();
   if (sysId === 'cardiovascular') {
+    if (VALVE_LEAFLET_RE.test(nl)) return 'valve';
     if (HEART_MESH_RE.test(nl)) return 'heart';
     if (layer === 'veins' || (VEIN_MESH_RE.test(nl) && !ARTERY_MESH_RE.test(nl))) return 'vein';
     return 'artery';
   }
   if (sysId === 'respiratory') {
-    if (LUNG_MESH_RE.test(nl)) return 'lung';
+    if (LUNG_THORACIC_RE.test(nl) && /lung|lobe|pleura/i.test(nl)) return 'lung';
     return 'airway';
   }
   if (sysId === 'muscular') {
@@ -138,165 +257,237 @@ function getPhysicalParamsForSurface(
   sheen: number;
   sheenRoughness: number;
   sheenColorHex: number;
+  baseEmissiveHex: number;
+  baseEmissiveIntensity: number;
   envMapIntensity: number;
+  normalScale: number;
+  textureType: 'lobular_serosa' | 'striated_fiber' | 'none';
   pulseKind: PulseKind;
 } {
   switch (kind) {
     case 'heart':
       return {
-        roughness: 0.29,
-        clearcoat: 0.56,
-        clearcoatRoughness: 0.21,
-        ior: 1.43,
-        sheen: 0.24,
-        sheenRoughness: 0.45,
+        roughness: 0.26,
+        clearcoat: 0.78,
+        clearcoatRoughness: 0.16,
+        ior: 1.44,
+        sheen: 0.44,
+        sheenRoughness: 0.36,
         sheenColorHex: 0xffb3b3,
-        envMapIntensity: 1.32,
+        baseEmissiveHex: 0x450a0a,
+        baseEmissiveIntensity: 0.11,
+        envMapIntensity: 1.42,
+        normalScale: 0.32,
+        textureType: 'striated_fiber',
         pulseKind: 'cardiac',
+      };
+    case 'valve':
+      return {
+        roughness: 0.22,
+        clearcoat: 0.82,
+        clearcoatRoughness: 0.14,
+        ior: 1.45,
+        sheen: 0.55,
+        sheenRoughness: 0.32,
+        sheenColorHex: 0xfef2f2,
+        baseEmissiveHex: 0x521820,
+        baseEmissiveIntensity: 0.14,
+        envMapIntensity: 1.48,
+        normalScale: 0.22,
+        textureType: 'lobular_serosa',
+        pulseKind: 'valve',
       };
     case 'artery':
       return {
-        roughness: 0.31,
-        clearcoat: 0.5,
-        clearcoatRoughness: 0.23,
-        ior: 1.42,
-        sheen: 0.16,
-        sheenRoughness: 0.48,
-        sheenColorHex: 0xff8a8a,
-        envMapIntensity: 1.26,
+        roughness: 0.28,
+        clearcoat: 0.75,
+        clearcoatRoughness: 0.18,
+        ior: 1.43,
+        sheen: 0.32,
+        sheenRoughness: 0.4,
+        sheenColorHex: 0xff9e9e,
+        baseEmissiveHex: 0x3f0b0b,
+        baseEmissiveIntensity: 0.09,
+        envMapIntensity: 1.36,
+        normalScale: 0.26,
+        textureType: 'striated_fiber',
         pulseKind: 'none',
       };
     case 'vein':
       return {
-        roughness: 0.34,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.25,
-        ior: 1.41,
-        sheen: 0.16,
-        sheenRoughness: 0.5,
+        roughness: 0.3,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.19,
+        ior: 1.42,
+        sheen: 0.32,
+        sheenRoughness: 0.42,
         sheenColorHex: 0x93c5fd,
-        envMapIntensity: 1.22,
+        baseEmissiveHex: 0x0c1b3a,
+        baseEmissiveIntensity: 0.09,
+        envMapIntensity: 1.32,
+        normalScale: 0.24,
+        textureType: 'striated_fiber',
         pulseKind: 'none',
       };
     case 'lung':
       return {
-        roughness: 0.34,
-        clearcoat: 0.52,
-        clearcoatRoughness: 0.24,
-        ior: 1.41,
-        sheen: 0.22,
-        sheenRoughness: 0.48,
+        roughness: 0.3,
+        clearcoat: 0.76,
+        clearcoatRoughness: 0.18,
+        ior: 1.42,
+        sheen: 0.38,
+        sheenRoughness: 0.38,
         sheenColorHex: 0xfbcfe8,
-        envMapIntensity: 1.25,
+        baseEmissiveHex: 0x3b1220,
+        baseEmissiveIntensity: 0.09,
+        envMapIntensity: 1.36,
+        normalScale: 0.34,
+        textureType: 'lobular_serosa',
         pulseKind: 'none',
       };
     case 'airway':
       return {
-        roughness: 0.36,
-        clearcoat: 0.44,
-        clearcoatRoughness: 0.26,
-        ior: 1.42,
-        sheen: 0.15,
-        sheenRoughness: 0.52,
+        roughness: 0.32,
+        clearcoat: 0.7,
+        clearcoatRoughness: 0.2,
+        ior: 1.43,
+        sheen: 0.3,
+        sheenRoughness: 0.42,
         sheenColorHex: 0xe0f2fe,
-        envMapIntensity: 1.2,
+        baseEmissiveHex: 0x162436,
+        baseEmissiveIntensity: 0.07,
+        envMapIntensity: 1.28,
+        normalScale: 0.24,
+        textureType: 'lobular_serosa',
         pulseKind: 'none',
       };
     case 'tendon_fascia':
       return {
-        roughness: 0.36,
-        clearcoat: 0.36,
-        clearcoatRoughness: 0.28,
+        roughness: 0.34,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.24,
         ior: 1.44,
-        sheen: 0.65,
-        sheenRoughness: 0.42,
+        sheen: 0.7,
+        sheenRoughness: 0.38,
         sheenColorHex: 0xf8fafc,
-        envMapIntensity: 1.18,
+        baseEmissiveHex: 0x1e293b,
+        baseEmissiveIntensity: 0.05,
+        envMapIntensity: 1.24,
+        normalScale: 0.26,
+        textureType: 'striated_fiber',
         pulseKind: 'none',
       };
     case 'muscle_belly':
       return {
-        roughness: 0.4,
-        clearcoat: 0.3,
-        clearcoatRoughness: 0.3,
-        ior: 1.42,
-        sheen: 0.52,
-        sheenRoughness: 0.52,
+        roughness: 0.36,
+        clearcoat: 0.46,
+        clearcoatRoughness: 0.25,
+        ior: 1.43,
+        sheen: 0.62,
+        sheenRoughness: 0.46,
         sheenColorHex: 0xffb4a8,
-        envMapIntensity: 1.2,
+        baseEmissiveHex: 0x3b0b0c,
+        baseEmissiveIntensity: 0.08,
+        envMapIntensity: 1.28,
+        normalScale: 0.35,
+        textureType: 'striated_fiber',
         pulseKind: 'muscle',
       };
     case 'cartilage':
       return {
-        roughness: 0.32,
-        clearcoat: 0.42,
-        clearcoatRoughness: 0.22,
-        ior: 1.44,
-        sheen: 0.2,
-        sheenRoughness: 0.45,
+        roughness: 0.28,
+        clearcoat: 0.56,
+        clearcoatRoughness: 0.18,
+        ior: 1.45,
+        sheen: 0.28,
+        sheenRoughness: 0.38,
         sheenColorHex: 0xe0f2fe,
-        envMapIntensity: 1.22,
+        baseEmissiveHex: 0x0f172a,
+        baseEmissiveIntensity: 0.04,
+        envMapIntensity: 1.28,
+        normalScale: 0.18,
+        textureType: 'lobular_serosa',
         pulseKind: 'none',
       };
     case 'bone_ivory':
       return {
         roughness: 0.44,
-        clearcoat: 0.16,
-        clearcoatRoughness: 0.38,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.36,
         ior: 1.48,
-        sheen: 0.08,
-        sheenRoughness: 0.65,
+        sheen: 0.12,
+        sheenRoughness: 0.6,
         sheenColorHex: 0xfef3c7,
-        envMapIntensity: 1.15,
+        baseEmissiveHex: 0x1c1710,
+        baseEmissiveIntensity: 0.04,
+        envMapIntensity: 1.18,
+        normalScale: 0.2,
+        textureType: 'none',
         pulseKind: 'none',
       };
     case 'nerve_tissue':
       return {
-        roughness: 0.3,
-        clearcoat: 0.5,
-        clearcoatRoughness: 0.22,
-        ior: 1.42,
-        sheen: 0.22,
-        sheenRoughness: 0.42,
+        roughness: 0.28,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.18,
+        ior: 1.43,
+        sheen: 0.34,
+        sheenRoughness: 0.36,
         sheenColorHex: 0xfef08a,
-        envMapIntensity: 1.26,
+        baseEmissiveHex: 0x2b2206,
+        baseEmissiveIntensity: 0.09,
+        envMapIntensity: 1.34,
+        normalScale: 0.22,
+        textureType: 'striated_fiber',
         pulseKind: 'neural',
       };
     case 'ocular_cornea':
       return {
-        roughness: 0.18,
-        clearcoat: 0.78,
-        clearcoatRoughness: 0.1,
-        ior: 1.45,
-        sheen: 0.1,
-        sheenRoughness: 0.3,
+        roughness: 0.14,
+        clearcoat: 0.88,
+        clearcoatRoughness: 0.08,
+        ior: 1.46,
+        sheen: 0.16,
+        sheenRoughness: 0.26,
         sheenColorHex: 0xe0f2fe,
-        envMapIntensity: 1.38,
+        baseEmissiveHex: 0x082f49,
+        baseEmissiveIntensity: 0.08,
+        envMapIntensity: 1.45,
+        normalScale: 0.12,
+        textureType: 'none',
         pulseKind: 'neural',
       };
     case 'skin_surface':
       return {
-        roughness: 0.45,
-        clearcoat: 0.2,
-        clearcoatRoughness: 0.4,
+        roughness: 0.44,
+        clearcoat: 0.24,
+        clearcoatRoughness: 0.38,
         ior: 1.4,
-        sheen: 0.34,
-        sheenRoughness: 0.62,
+        sheen: 0.36,
+        sheenRoughness: 0.6,
         sheenColorHex: 0xfde2d6,
-        envMapIntensity: 1.12,
+        baseEmissiveHex: 0x24120d,
+        baseEmissiveIntensity: 0.04,
+        envMapIntensity: 1.14,
+        normalScale: 0.15,
+        textureType: 'lobular_serosa',
         pulseKind: 'none',
       };
     case 'viscera_wet':
     default:
       return {
-        roughness: 0.31,
-        clearcoat: 0.54,
-        clearcoatRoughness: 0.22,
-        ior: 1.42,
-        sheen: 0.2,
-        sheenRoughness: 0.46,
+        roughness: 0.28,
+        clearcoat: 0.75,
+        clearcoatRoughness: 0.18,
+        ior: 1.43,
+        sheen: 0.35,
+        sheenRoughness: 0.4,
         sheenColorHex: 0xfecdd3,
-        envMapIntensity: 1.28,
+        baseEmissiveHex: 0x361116,
+        baseEmissiveIntensity: 0.09,
+        envMapIntensity: 1.38,
+        normalScale: 0.3,
+        textureType: 'lobular_serosa',
         pulseKind:
           sysId === 'endocrine'
             ? 'endocrine'
@@ -316,8 +507,8 @@ export function getSystemPhysiologyLegend(
   switch (sysId) {
     case 'cardiovascular':
       return {
-        title: `72 BPM Cardiac Cycle${subSuffix}`,
-        subtitle: 'Systole / Diastole • Arterial vs Venous Flow',
+        title: `72 BPM Lub-Dub Cycle${subSuffix}`,
+        subtitle: 'Atrial & Ventricular Systole • Tricuspid / Mitral Valves',
         items: [
           { label: 'Oxygenated Arterial', color: '#ef4444' },
           { label: 'Deoxygenated Venous', color: '#3b82f6' },
@@ -326,7 +517,7 @@ export function getSystemPhysiologyLegend(
     case 'respiratory':
       return {
         title: `15 BPM Tidal Breathing${subSuffix}`,
-        subtitle: 'Pleural Expansion • Tracheobronchial Airflow',
+        subtitle: 'Cohesive Thoracic Expansion • Tracheobronchial Airflow',
         items: [{ label: 'Inspired Airflow', color: '#22d3ee' }],
       };
     case 'nervous':
@@ -399,14 +590,18 @@ export function getSystemPhysiologyLegend(
 
 export class SystemPhysiologyController {
   private readonly markerGroup: THREE.Group;
+  private readonly studioLightRig: THREE.Group;
   private readonly physicalPool = new Map<string, PooledPhysicalEntry>();
   private upgradedPrims: UpgradedPrimitiveBinding[] = [];
   private animatedOrgans: AnimatedOrganTarget[] = [];
   private tracks: FlowPathTrack[] = [];
   private radialPulses: RadialPulseNode[] = [];
   private sharedResources: Array<{ dispose: () => void }> = [];
+  private lobularTextures: OrganicTexturePair | null = null;
+  private striatedTextures: OrganicTexturePair | null = null;
   private activeKey = '';
   private isActive = false;
+  private lastExplodeCurrent = 0;
 
   private readonly _tmpVecA = new THREE.Vector3();
   private readonly _tmpVecB = new THREE.Vector3();
@@ -421,6 +616,12 @@ export class SystemPhysiologyController {
     this.markerGroup.userData.isStageHelper = true;
     this.markerGroup.visible = false;
     scene.add(this.markerGroup);
+
+    this.studioLightRig = new THREE.Group();
+    this.studioLightRig.name = 'system_physiology_studio_lights';
+    this.studioLightRig.userData.isStageHelper = true;
+    this.studioLightRig.visible = false;
+    scene.add(this.studioLightRig);
   }
 
   public get hasActiveAnimation(): boolean {
@@ -483,38 +684,115 @@ export class SystemPhysiologyController {
     this.activeKey = nextKey;
     this.isActive = true;
 
-    // 1. Upgrade isolated system's visible meshes to pooled MeshPhysicalMaterial
+    // Generate procedural organic normal & micro-bump CanvasTextures/DataTextures only while isolated
+    const texSize = isLightweight ? 96 : 128;
+    this.lobularTextures = createProceduralOrganicTexturePair('lobular_serosa', texSize);
+    this.striatedTextures = createProceduralOrganicTexturePair('striated_fiber', texSize);
+
+    // 1. Setup dedicated studio Key/Rim/Fill lighting rig around isolated system bounds
+    this.setupStudioLightRig(isolatedSystemId, visibleSystemRecords);
+
+    // 2. Upgrade isolated system's visible meshes to pooled MeshPhysicalMaterial + organic textures
     this.upgradeMaterialsAndCollectTargets(isolatedSystemId, visibleSystemRecords, selectedId);
 
-    // 2. Build dynamic anatomical pathways & glowing directional markers
+    // 3. Build dynamic anatomical pathways & glowing directional markers
     this.buildSystemFlowPaths(isolatedSystemId, visibleSystemRecords, isLightweight);
     this.markerGroup.visible = true;
+  }
+
+  private setupStudioLightRig(sysId: MBBSSystemKey, records: LoadedMeshRecord[]): void {
+    const sysBox = new THREE.Box3();
+    const recBox = new THREE.Box3();
+    for (const r of records) {
+      recBox.setFromCenterAndSize(r.restWorldCenter, r.restWorldSize);
+      sysBox.union(recBox);
+    }
+    const center = new THREE.Vector3(0, 1.0, 0);
+    const size = new THREE.Vector3(0.5, 0.8, 0.4);
+    if (!sysBox.isEmpty()) {
+      sysBox.getCenter(center);
+      sysBox.getSize(size);
+    }
+    const span = Math.max(0.35, size.length());
+
+    // Specular Key Light (front-right-superior to ignite wet serosal clearcoat highlights)
+    const keyLight = new THREE.DirectionalLight(0xfffaf2, 1.65);
+    keyLight.position.set(center.x + span * 1.1, center.y + span * 1.25, center.z + span * 1.35);
+    keyLight.target.position.copy(center);
+    keyLight.userData.isStageHelper = true;
+    keyLight.target.userData.isStageHelper = true;
+    this.studioLightRig.add(keyLight);
+    this.studioLightRig.add(keyLight.target);
+
+    // Cool Rim Light (back-left to carve crisp translucent-feeling wet edges on #000000 backdrop)
+    const rimColor =
+      sysId === 'cardiovascular' || sysId === 'muscular'
+        ? 0x7dd3fc
+        : sysId === 'respiratory'
+          ? 0xa5f3fc
+          : 0xbae6fd;
+    const rimLight = new THREE.DirectionalLight(rimColor, 1.45);
+    rimLight.position.set(center.x - span * 1.2, center.y + span * 0.8, center.z - span * 1.4);
+    rimLight.target.position.copy(center);
+    rimLight.userData.isStageHelper = true;
+    rimLight.target.userData.isStageHelper = true;
+    this.studioLightRig.add(rimLight);
+    this.studioLightRig.add(rimLight.target);
+
+    // Subsurface-style Warm Fill Light (front-left-inferior to illuminate heart valves & visceral folds)
+    const fillColor =
+      sysId === 'skeletal'
+        ? 0xfef3c7
+        : sysId === 'nervous'
+          ? 0xfde68a
+          : 0xffc7bd;
+    const fillLight = new THREE.DirectionalLight(fillColor, 0.92);
+    fillLight.position.set(center.x - span * 1.0, center.y - span * 0.55, center.z + span * 1.15);
+    fillLight.target.position.copy(center);
+    fillLight.userData.isStageHelper = true;
+    fillLight.target.userData.isStageHelper = true;
+    this.studioLightRig.add(fillLight);
+    this.studioLightRig.add(fillLight.target);
+
+    this.studioLightRig.visible = true;
+    this.sharedResources.push(keyLight, rimLight, fillLight);
   }
 
   private getOrCreatePhysicalMaterial(
     sharedMat: THREE.MeshStandardMaterial,
     sysId: MBBSSystemKey,
-    surfaceKind: SurfaceKind
+    surfaceKind: SurfaceKind,
+    hasUv: boolean
   ): PooledPhysicalEntry {
-    const key = `${sharedMat.uuid}|${sysId}|${surfaceKind}`;
+    const key = `${sharedMat.uuid}|${sysId}|${surfaceKind}|${hasUv ? 'uv' : 'nouv'}`;
     const existing = this.physicalPool.get(key);
     if (existing) return existing;
 
     const params = getPhysicalParamsForSurface(sysId, surfaceKind);
+    const procTex =
+      hasUv && params.textureType === 'striated_fiber'
+        ? this.striatedTextures
+        : hasUv && params.textureType === 'lobular_serosa'
+          ? this.lobularTextures
+          : null;
+
     const phys = new THREE.MeshPhysicalMaterial({
       color: sharedMat.color.clone(),
       map: sharedMat.map,
-      bumpMap: sharedMat.bumpMap,
-      bumpScale: sharedMat.bumpScale,
-      normalMap: sharedMat.normalMap,
+      bumpMap: procTex ? procTex.bumpMap : sharedMat.bumpMap,
+      bumpScale: procTex ? 0.0028 : sharedMat.bumpScale,
+      normalMap: procTex ? procTex.normalMap : sharedMat.normalMap,
+      normalScale: new THREE.Vector2(params.normalScale, params.normalScale),
       roughness: params.roughness,
-      metalness: Math.min(sharedMat.metalness ?? 0.02, 0.06),
+      metalness: Math.min(sharedMat.metalness ?? 0.02, 0.05),
       clearcoat: params.clearcoat,
       clearcoatRoughness: params.clearcoatRoughness,
       ior: params.ior,
       sheen: params.sheen,
       sheenRoughness: params.sheenRoughness,
       sheenColor: new THREE.Color(params.sheenColorHex),
+      emissive: new THREE.Color(params.baseEmissiveHex),
+      emissiveIntensity: params.baseEmissiveIntensity,
       envMapIntensity: params.envMapIntensity,
       side: sharedMat.side,
       transparent: sharedMat.transparent,
@@ -526,12 +804,35 @@ export class SystemPhysiologyController {
 
     const entry: PooledPhysicalEntry = {
       material: phys,
-      baseEmissiveHex: 0x000000,
-      baseEmissiveIntensity: 0,
+      baseEmissiveHex: params.baseEmissiveHex,
+      baseEmissiveIntensity: params.baseEmissiveIntensity,
       pulseKind: params.pulseKind,
     };
     this.physicalPool.set(key, entry);
     return entry;
+  }
+
+  private computeGroupBoundingCenter(
+    records: LoadedMeshRecord[],
+    predicate: (r: LoadedMeshRecord) => boolean
+  ): THREE.Vector3 {
+    const unionBox = new THREE.Box3();
+    const recBox = new THREE.Box3();
+    for (const r of records) {
+      if (!predicate(r)) continue;
+      recBox.setFromCenterAndSize(r.restWorldCenter, r.restWorldSize);
+      unionBox.union(recBox);
+    }
+    if (!unionBox.isEmpty()) {
+      return unionBox.getCenter(new THREE.Vector3());
+    }
+    for (const r of records) {
+      recBox.setFromCenterAndSize(r.restWorldCenter, r.restWorldSize);
+      unionBox.union(recBox);
+    }
+    return unionBox.isEmpty()
+      ? new THREE.Vector3(0, 1.25, 0)
+      : unionBox.getCenter(new THREE.Vector3());
   }
 
   private upgradeMaterialsAndCollectTargets(
@@ -539,68 +840,148 @@ export class SystemPhysiologyController {
     records: LoadedMeshRecord[],
     selectedId: string | null
   ): void {
-    // Compute anatomical pivots from mounted visible records
-    const heartPivot = this.computeCentroid(records, (r) => HEART_MESH_RE.test(r.entry.raw));
-    const leftLungPivot = this.computeCentroid(
-      records,
-      (r) => LUNG_MESH_RE.test(r.entry.raw) && (r.entry.side === 'left' || r.restWorldCenter.x > 0.02)
+    // Shared Bounding-Box Centers computed ONCE on selection (never world origin 0,0,0)
+    const heartCenter = this.computeGroupBoundingCenter(records, (r) =>
+      HEART_MESH_RE.test(r.entry.raw)
     );
-    const rightLungPivot = this.computeCentroid(
+    const thoracicCenter = this.computeGroupBoundingCenter(
       records,
-      (r) => LUNG_MESH_RE.test(r.entry.raw) && (r.entry.side === 'right' || r.restWorldCenter.x < -0.02)
+      (r) => LUNG_THORACIC_RE.test(r.entry.raw) || DIAPHRAGM_RE.test(r.entry.raw)
     );
-    const diaphragmPivot = this.computeCentroid(records, (r) => DIAPHRAGM_RE.test(r.entry.raw));
+
+    const atriumCenter = this.computeGroupBoundingCenter(records, (r) => ATRIUM_RE.test(r.entry.raw));
+    const ventricleCenter = this.computeGroupBoundingCenter(records, (r) =>
+      /\b(left ventricle|right ventricle)\b/i.test(r.entry.raw)
+    );
+    const avFlowAxis = new THREE.Vector3()
+      .subVectors(ventricleCenter, atriumCenter);
+    if (avFlowAxis.lengthSq() < 1e-6) {
+      avFlowAxis.set(0.02, -0.95, 0.25);
+    }
+    avFlowAxis.normalize();
+
+    const tricuspidCenter = this.computeGroupBoundingCenter(records, (r) =>
+      TRICUSPID_RE.test(r.entry.raw)
+    );
+    const mitralCenter = this.computeGroupBoundingCenter(records, (r) =>
+      MITRAL_RE.test(r.entry.raw)
+    );
+    const aorticValveCenter = this.computeGroupBoundingCenter(records, (r) =>
+      AORTIC_LEAFLET_RE.test(r.entry.raw)
+    );
+    const pulmonaryValveCenter = this.computeGroupBoundingCenter(records, (r) =>
+      PULMONARY_LEAFLET_RE.test(r.entry.raw)
+    );
 
     const bindPrimitive = (rec: LoadedMeshRecord, prim: PrimitiveHost, surfaceKind: SurfaceKind) => {
-      const pooledEntry = this.getOrCreatePhysicalMaterial(prim.sharedMaterial, sysId, surfaceKind);
-      // Keep cyan selection override untouched if this record is currently selected
+      const hasUv = Boolean(prim.mesh.geometry?.attributes?.uv);
+      const pooledEntry = this.getOrCreatePhysicalMaterial(
+        prim.sharedMaterial,
+        sysId,
+        surfaceKind,
+        hasUv
+      );
       if (rec.id !== selectedId && !prim.overrideMaterial) {
         prim.mesh.material = pooledEntry.material;
       }
       this.upgradedPrims.push({ prim, rec, pooledEntry });
 
+      const nl = rec.entry.raw.toLowerCase();
+
       if (sysId === 'cardiovascular') {
-        if (surfaceKind === 'heart') {
+        if (VALVE_LEAFLET_RE.test(nl)) {
+          let role: OrganRole = 'valve_tricuspid';
+          let valveCenter = tricuspidCenter;
+          let flowDir = avFlowAxis.clone();
+          if (MITRAL_RE.test(nl)) {
+            role = 'valve_mitral';
+            valveCenter = mitralCenter;
+          } else if (AORTIC_LEAFLET_RE.test(nl)) {
+            role = 'valve_aortic';
+            valveCenter = aorticValveCenter;
+            flowDir = avFlowAxis.clone().negate(); // ventricular ejection upward into aorta
+          } else if (PULMONARY_LEAFLET_RE.test(nl)) {
+            role = 'valve_pulmonary';
+            valveCenter = pulmonaryValveCenter;
+            flowDir = avFlowAxis.clone().negate();
+          }
+
+          const radial = new THREE.Vector3().subVectors(rec.restWorldCenter, valveCenter);
+          if (radial.lengthSq() < 1e-7) {
+            radial.set(0.5, 0, 0.5);
+          }
+          radial.normalize();
+
           this.animatedOrgans.push({
             prim,
             rec,
-            role: 'heart_chamber',
-            phaseOffset: /atrium|auricle/i.test(rec.entry.raw) ? 0.14 : 0,
-            pivotWorld: heartPivot.clone(),
+            role,
+            phaseOffset: 0,
+            pivotWorld: heartCenter.clone(),
             originWorld: this.getMeshLocalOriginWorld(prim),
+            radialOutDir: radial,
+            flowAxisDir: flowDir,
           });
-        } else if (/\b(ascending aorta|arch of aorta|aortic arch|pulmonary trunk)\b/i.test(rec.entry.raw)) {
+        } else if (ATRIUM_RE.test(nl)) {
+          this.animatedOrgans.push({
+            prim,
+            rec,
+            role: 'heart_atrium',
+            phaseOffset: 0,
+            pivotWorld: heartCenter.clone(),
+            originWorld: this.getMeshLocalOriginWorld(prim),
+            radialOutDir: new THREE.Vector3(),
+            flowAxisDir: avFlowAxis.clone(),
+          });
+        } else if (VENTRICLE_RE.test(nl)) {
+          this.animatedOrgans.push({
+            prim,
+            rec,
+            role: 'heart_ventricle',
+            phaseOffset: 0,
+            pivotWorld: heartCenter.clone(),
+            originWorld: this.getMeshLocalOriginWorld(prim),
+            radialOutDir: new THREE.Vector3(),
+            flowAxisDir: avFlowAxis.clone(),
+          });
+        } else if (/\b(ascending aorta|arch of aorta|aortic arch|pulmonary trunk)\b/i.test(nl)) {
           this.animatedOrgans.push({
             prim,
             rec,
             role: 'great_vessel',
             phaseOffset: 0.06,
-            pivotWorld: heartPivot.clone(),
+            pivotWorld: heartCenter.clone(),
             originWorld: this.getMeshLocalOriginWorld(prim),
+            radialOutDir: new THREE.Vector3(),
+            flowAxisDir: new THREE.Vector3(0, 1, 0),
           });
         }
       } else if (sysId === 'respiratory') {
-        if (DIAPHRAGM_RE.test(rec.entry.raw)) {
+        if (DIAPHRAGM_RE.test(nl)) {
           this.animatedOrgans.push({
             prim,
             rec,
             role: 'diaphragm',
             phaseOffset: 0,
-            pivotWorld: diaphragmPivot.clone(),
+            pivotWorld: thoracicCenter.clone(),
             originWorld: this.getMeshLocalOriginWorld(prim),
+            radialOutDir: new THREE.Vector3(),
+            flowAxisDir: new THREE.Vector3(0, -1, 0),
           });
-        } else if (surfaceKind === 'lung') {
-          const isLeft = rec.entry.side === 'left' || rec.restWorldCenter.x >= 0;
+        } else if (LUNG_THORACIC_RE.test(nl)) {
+          // ALL lung lobes, pleura & intrapulmonary bronchi expand uniformly around the SINGLE shared thoracicCenter
           this.animatedOrgans.push({
             prim,
             rec,
-            role: isLeft ? 'lung_left' : 'lung_right',
+            role: 'lung_thoracic',
             phaseOffset: 0,
-            pivotWorld: (isLeft ? leftLungPivot : rightLungPivot).clone(),
+            pivotWorld: thoracicCenter.clone(),
             originWorld: this.getMeshLocalOriginWorld(prim),
+            radialOutDir: new THREE.Vector3(),
+            flowAxisDir: new THREE.Vector3(0, 1, 0),
           });
         }
-      } else if (sysId === 'digestive' && GI_TRACT_RE.test(rec.entry.raw)) {
+      } else if (sysId === 'digestive' && GI_TRACT_RE.test(nl)) {
         const yNorm = THREE.MathUtils.clamp((1.42 - rec.restWorldCenter.y) / 0.65, 0, 1);
         this.animatedOrgans.push({
           prim,
@@ -609,8 +990,10 @@ export class SystemPhysiologyController {
           phaseOffset: yNorm * Math.PI * 2,
           pivotWorld: rec.restWorldCenter.clone(),
           originWorld: this.getMeshLocalOriginWorld(prim),
+          radialOutDir: new THREE.Vector3(),
+          flowAxisDir: new THREE.Vector3(0, -1, 0),
         });
-      } else if (sysId === 'urinary' && URETER_RE.test(rec.entry.raw)) {
+      } else if (sysId === 'urinary' && URETER_RE.test(nl)) {
         this.animatedOrgans.push({
           prim,
           rec,
@@ -618,6 +1001,8 @@ export class SystemPhysiologyController {
           phaseOffset: rec.entry.side === 'left' ? 0 : 0.45,
           pivotWorld: rec.restWorldCenter.clone(),
           originWorld: this.getMeshLocalOriginWorld(prim),
+          radialOutDir: new THREE.Vector3(),
+          flowAxisDir: new THREE.Vector3(0, -1, 0),
         });
       } else if (sysId === 'muscular' && surfaceKind === 'muscle_belly') {
         const yNorm = THREE.MathUtils.clamp((1.6 - rec.restWorldCenter.y) / 1.5, 0, 1);
@@ -628,6 +1013,8 @@ export class SystemPhysiologyController {
           phaseOffset: yNorm * Math.PI * 1.5 + (rec.restWorldCenter.x >= 0 ? 0 : 0.5),
           pivotWorld: rec.restWorldCenter.clone(),
           originWorld: this.getMeshLocalOriginWorld(prim),
+          radialOutDir: new THREE.Vector3(),
+          flowAxisDir: new THREE.Vector3(0, 1, 0),
         });
       }
     };
@@ -781,7 +1168,7 @@ export class SystemPhysiologyController {
     for (const p of rawPoints) {
       if (!p) continue;
       const prev = cleanPts[cleanPts.length - 1];
-      if (!prev || prev.distanceTo(p) > 0.018) {
+      if (!prev || prev.distanceTo(p) > 0.014) {
         cleanPts.push(p.clone());
       }
     }
@@ -789,7 +1176,7 @@ export class SystemPhysiologyController {
 
     const curve = new THREE.CatmullRomCurve3(cleanPts, false, 'catmullrom', 0.45);
     const totalLen = curve.getLength();
-    if (totalLen < 0.025) return;
+    if (totalLen < 0.02) return;
 
     let lineObj: THREE.Line | null = null;
     if (opts.showRibbon !== false) {
@@ -798,7 +1185,7 @@ export class SystemPhysiologyController {
       const lineMat = new THREE.LineBasicMaterial({
         color: opts.colorHex,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.34,
         depthWrite: false,
       });
       lineObj = new THREE.Line(lineGeo, lineMat);
@@ -835,7 +1222,12 @@ export class SystemPhysiologyController {
     });
   }
 
-  private addRadialPulse(center: THREE.Vector3 | null, colorHex: number, maxRadius = 0.038, phaseOffset = 0): void {
+  private addRadialPulse(
+    center: THREE.Vector3 | null,
+    colorHex: number,
+    maxRadius = 0.038,
+    phaseOffset = 0
+  ): void {
     if (!center) return;
     const ringGeo = new THREE.RingGeometry(0.011, 0.016, 28);
     const ringMat = new THREE.MeshBasicMaterial({
@@ -875,9 +1267,9 @@ export class SystemPhysiologyController {
 
   private createMarkerResources(colorHex: number, isLightweight: boolean) {
     const segs = isLightweight ? 8 : 12;
-    const sphereGeo = new THREE.SphereGeometry(0.0075, segs, segs);
-    const coneGeo = new THREE.ConeGeometry(0.0068, 0.015, segs);
-    const haloGeo = new THREE.SphereGeometry(0.0145, segs, segs);
+    const sphereGeo = new THREE.SphereGeometry(0.0072, segs, segs);
+    const coneGeo = new THREE.ConeGeometry(0.0064, 0.0145, segs);
+    const haloGeo = new THREE.SphereGeometry(0.014, segs, segs);
     const coreMat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
@@ -887,7 +1279,7 @@ export class SystemPhysiologyController {
     const haloMat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.3,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -904,11 +1296,45 @@ export class SystemPhysiologyController {
       const redRes = this.createMarkerResources(0xef4444, isLightweight);
       const blueRes = this.createMarkerResources(0x3b82f6, isLightweight);
 
-      const heartCenter = this.pickPoint(records, [/left ventricle|ventricle|heart/i]);
-      const ascAorta = this.pickPoint(records, [/ascending aorta/i, /aortic valve/i]);
+      const leftAtrium = this.pickPoint(records, [/left atrium/i]);
+      const rightAtrium = this.pickPoint(records, [/right atrium/i, /right auricle/i]);
+      const leftVentricle = this.pickPoint(records, [/left ventricle/i]);
+      const rightVentricle = this.pickPoint(records, [/right ventricle/i]);
+      const tricuspidPos = this.pickPoint(records, [/right atrioventricular|tricuspid/i]);
+      const mitralPos = this.pickPoint(records, [/left atrioventricular|mitral|bicuspid/i]);
+      const aorticValvePos = this.pickPoint(records, [/left coronary leaflet|non-coronary leaflet/i]);
+      const pulmValvePos = this.pickPoint(records, [/semilunar leaflet of pulmonary valve/i]);
+
+      const heartCenter = leftVentricle ?? rightVentricle ?? this.pickPoint(records, [/heart/i]);
+      const ascAorta = this.pickPoint(records, [/ascending aorta/i, /aortic arch|arch of aorta/i]);
       const archAorta = this.pickPoint(records, [/arch of aorta|aortic arch/i]);
       const descAorta = this.pickPoint(records, [/thoracic aorta|descending.*aorta/i]);
       const abdAorta = this.pickPoint(records, [/abdominal aorta/i]);
+
+      // Intracardiac Oxygenated Flow: LA -> Bicuspid/Mitral Valve -> LV -> Aortic Valve -> Ascending Aorta
+      if (leftAtrium && leftVentricle) {
+        this.addFlowTrack([leftAtrium, mitralPos, leftVentricle, aorticValvePos, ascAorta], {
+          colorHex: 0xef4444,
+          speed: 0.48,
+          pulseMode: 'diastolic_av',
+          markerCount: 3,
+          markerScale: 0.62,
+          ...redRes,
+        });
+      }
+
+      // Intracardiac Deoxygenated Flow: RA -> Tricuspid Valve -> RV -> Pulmonary Valve -> Pulmonary Trunk
+      const pulmTrunk = this.pickPoint(records, [/pulmonary trunk/i]);
+      if (rightAtrium && rightVentricle) {
+        this.addFlowTrack([rightAtrium, tricuspidPos, rightVentricle, pulmValvePos, pulmTrunk], {
+          colorHex: 0x3b82f6,
+          speed: 0.48,
+          pulseMode: 'diastolic_av',
+          markerCount: 3,
+          markerScale: 0.62,
+          ...blueRes,
+        });
+      }
 
       for (const side of ['left', 'right'] as const) {
         const comIliac = this.pickPoint(records, [/common iliac artery/i], { side });
@@ -917,17 +1343,25 @@ export class SystemPhysiologyController {
           side,
           yOrder: 'min',
         });
-        this.addFlowTrack([ascAorta ?? heartCenter, archAorta, descAorta, abdAorta, comIliac, femoralArt, poplitealArt], {
-          colorHex: 0xef4444,
-          speed: 0.24,
-          pulseMode: 'systolic',
-          markerCount: isLightweight ? 3 : 4,
-          ...redRes,
-        });
+        this.addFlowTrack(
+          [ascAorta ?? heartCenter, archAorta, descAorta, abdAorta, comIliac, femoralArt, poplitealArt],
+          {
+            colorHex: 0xef4444,
+            speed: 0.24,
+            pulseMode: 'systolic',
+            markerCount: isLightweight ? 3 : 4,
+            ...redRes,
+          }
+        );
 
-        // Carotid / cranial arterial flow
-        const carotid = this.pickPoint(records, [/common carotid artery|internal carotid/i], { side, yOrder: 'min' });
-        const cerebral = this.pickPoint(records, [/cerebral artery|internal carotid/i], { side, yOrder: 'max' });
+        const carotid = this.pickPoint(records, [/common carotid artery|internal carotid/i], {
+          side,
+          yOrder: 'min',
+        });
+        const cerebral = this.pickPoint(records, [/cerebral artery|internal carotid/i], {
+          side,
+          yOrder: 'max',
+        });
         this.addFlowTrack([archAorta ?? ascAorta, carotid, cerebral], {
           colorHex: 0xef4444,
           speed: 0.32,
@@ -937,10 +1371,12 @@ export class SystemPhysiologyController {
           ...redRes,
         });
 
-        // Subclavian -> Brachial -> Radial arterial flow
         const subclavianA = this.pickPoint(records, [/subclavian artery|axillary artery/i], { side });
         const brachialA = this.pickPoint(records, [/brachial artery/i], { side });
-        const radialA = this.pickPoint(records, [/radial artery|ulnar artery/i], { side, yOrder: 'min' });
+        const radialA = this.pickPoint(records, [/radial artery|ulnar artery/i], {
+          side,
+          yOrder: 'min',
+        });
         this.addFlowTrack([archAorta ?? ascAorta, subclavianA, brachialA, radialA], {
           colorHex: 0xef4444,
           speed: 0.26,
@@ -951,21 +1387,22 @@ export class SystemPhysiologyController {
         });
       }
 
-      // Coronary circulation flow if coronary arteries are visible
-      const coronaryPts = this.buildOrderedWaypoints(records, /coronary artery|interventricular branch/i, 'descY');
+      const coronaryPts = this.buildOrderedWaypoints(
+        records,
+        /coronary artery|interventricular branch/i,
+        'descY'
+      );
       if (coronaryPts.length >= 2) {
         this.addFlowTrack([ascAorta ?? heartCenter, ...coronaryPts.slice(0, 4)], {
           colorHex: 0xef4444,
           speed: 0.35,
           pulseMode: 'systolic',
           markerCount: 2,
-          markerScale: 0.65,
+          markerScale: 0.62,
           ...redRes,
         });
       }
 
-      // Venous Return (Deoxygenated Blue) -> IVC / SVC -> Right Atrium
-      const rightAtrium = this.pickPoint(records, [/right atrium/i, /right auricle/i]) ?? heartCenter;
       const ivc = this.pickPoint(records, [/inferior vena cava/i]);
       const svc = this.pickPoint(records, [/superior vena cava/i]);
 
@@ -976,7 +1413,7 @@ export class SystemPhysiologyController {
         });
         const femoralV = this.pickPoint(records, [/femoral vein/i], { side, yOrder: 'max' });
         const iliacV = this.pickPoint(records, [/common iliac vein|external iliac vein/i], { side });
-        this.addFlowTrack([tibialV, femoralV, iliacV, ivc, rightAtrium], {
+        this.addFlowTrack([tibialV, femoralV, iliacV, ivc, rightAtrium ?? heartCenter], {
           colorHex: 0x3b82f6,
           speed: 0.2,
           pulseMode: 'steady',
@@ -990,7 +1427,7 @@ export class SystemPhysiologyController {
         });
         const subclavianV = this.pickPoint(records, [/subclavian vein|brachiocephalic vein/i], { side });
         const jugularV = this.pickPoint(records, [/internal jugular vein/i], { side, yOrder: 'max' });
-        this.addFlowTrack([forearmV, subclavianV, svc, rightAtrium], {
+        this.addFlowTrack([forearmV, subclavianV, svc, rightAtrium ?? heartCenter], {
           colorHex: 0x3b82f6,
           speed: 0.22,
           pulseMode: 'steady',
@@ -998,7 +1435,7 @@ export class SystemPhysiologyController {
           markerScale: 0.8,
           ...blueRes,
         });
-        this.addFlowTrack([jugularV, subclavianV, svc, rightAtrium], {
+        this.addFlowTrack([jugularV, subclavianV, svc, rightAtrium ?? heartCenter], {
           colorHex: 0x3b82f6,
           speed: 0.24,
           pulseMode: 'steady',
@@ -1008,12 +1445,10 @@ export class SystemPhysiologyController {
         });
       }
 
-      // Pulmonary trunk (venous blue) & pulmonary veins (oxygenated red)
-      const pulmTrunk = this.pickPoint(records, [/pulmonary trunk/i]);
       for (const side of ['left', 'right'] as const) {
         const pulmArt = this.pickPoint(records, [/pulmonary artery/i], { side });
         const pulmVein = this.pickPoint(records, [/pulmonary vein/i], { side });
-        this.addFlowTrack([heartCenter, pulmTrunk, pulmArt], {
+        this.addFlowTrack([rightVentricle ?? heartCenter, pulmTrunk, pulmArt], {
           colorHex: 0x3b82f6,
           speed: 0.34,
           pulseMode: 'systolic',
@@ -1021,8 +1456,7 @@ export class SystemPhysiologyController {
           markerScale: 0.72,
           ...blueRes,
         });
-        const leftAtrium = this.pickPoint(records, [/left atrium/i]) ?? heartCenter;
-        this.addFlowTrack([pulmVein, leftAtrium], {
+        this.addFlowTrack([pulmVein, leftAtrium ?? heartCenter], {
           colorHex: 0xef4444,
           speed: 0.34,
           pulseMode: 'steady',
@@ -1294,7 +1728,10 @@ export class SystemPhysiologyController {
 
     if (sysId === 'integumentary') {
       const head = this.computeCentroid(records, (r) => r.restWorldCenter.y > 1.45);
-      const torso = this.computeCentroid(records, (r) => r.restWorldCenter.y > 0.85 && r.restWorldCenter.y <= 1.45);
+      const torso = this.computeCentroid(
+        records,
+        (r) => r.restWorldCenter.y > 0.85 && r.restWorldCenter.y <= 1.45
+      );
       const lower = this.computeCentroid(records, (r) => r.restWorldCenter.y <= 0.85);
       const skinRes = this.createMarkerResources(0xfb7185, isLightweight);
       this.addFlowTrack([head, torso, lower], {
@@ -1308,117 +1745,166 @@ export class SystemPhysiologyController {
     }
   }
 
-  private applyPivotScale(target: AnimatedOrganTarget, sx: number, sy: number, sz: number): void {
+  /**
+   * Uniform isotropic scaling strictly around a shared world pivot (invariant to mesh/parent rotation).
+   * Guarantees adjacent lung lobes and heart chambers stay tightly joined without tearing or splitting.
+   */
+  private applyUniformPivotScale(
+    target: AnimatedOrganTarget,
+    uniformScale: number,
+    extraWorldOffset?: THREE.Vector3
+  ): void {
     const { prim, pivotWorld, originWorld } = target;
-    prim.mesh.scale.set(
-      prim.originalScale.x * sx,
-      prim.originalScale.y * sy,
-      prim.originalScale.z * sz
-    );
-    this._tmpVecA.set(
-      (originWorld.x - pivotWorld.x) * (sx - 1),
-      (originWorld.y - pivotWorld.y) * (sy - 1),
-      (originWorld.z - pivotWorld.z) * (sz - 1)
-    );
-    computeWorldShiftToLocalPos(prim.mesh, prim.mesh.position, this._tmpVecA, this._tmpShift);
+    prim.mesh.scale.copy(prim.originalScale).multiplyScalar(uniformScale);
+    this._tmpVecA
+      .copy(originWorld)
+      .sub(pivotWorld)
+      .multiplyScalar(uniformScale - 1);
+    if (extraWorldOffset) {
+      this._tmpVecA.add(extraWorldOffset);
+    }
+    computeWorldShiftToLocalPos(prim.mesh, prim.originalPos, this._tmpVecA, this._tmpShift);
     prim.mesh.position.copy(this._tmpShift);
   }
 
   public update(elapsedSec: number, explodeCurrent: number, cameraPos?: THREE.Vector3): void {
     if (!this.isActive) return;
 
+    this.lastExplodeCurrent = explodeCurrent;
     const animFade = 1 - THREE.MathUtils.smoothstep(explodeCurrent, 0.015, 0.18);
     this.markerGroup.visible = explodeCurrent < 0.14;
 
-    // 72 BPM cardiac phase (1.2 Hz -> 0.8333s cycle)
+    // 72 BPM double-phase Lub-Dub Cardiac Cycle (1.2 Hz -> 0.8333s cycle)
     const cardiacPhase = (elapsedSec * 1.2) % 1;
-    // Systolic contraction envelope (sharp ventricular systole + elastic diastolic recoil)
-    const systole =
-      cardiacPhase < 0.28
-        ? Math.sin((cardiacPhase / 0.28) * Math.PI)
-        : 0;
+    // Atrial kick: p in [0.80, 1.00] or [0.00, 0.12]
     const atrialKick =
-      cardiacPhase > 0.84
-        ? Math.sin(((cardiacPhase - 0.84) / 0.16) * Math.PI)
+      cardiacPhase >= 0.8
+        ? Math.sin(((cardiacPhase - 0.8) / 0.2) * Math.PI)
+        : cardiacPhase < 0.12
+          ? Math.sin((1 - cardiacPhase / 0.12) * (Math.PI * 0.5)) * 0.45
+          : 0;
+    // Ventricular systole ("Lub"): p in [0.14, 0.46]
+    const ventSystole =
+      cardiacPhase >= 0.14 && cardiacPhase <= 0.46
+        ? Math.sin(((cardiacPhase - 0.14) / 0.32) * Math.PI)
         : 0;
+    // Ventricular diastole filling ("Dub" -> next atrial kick): p in [0.48, 0.96]
     const diastoleFill =
-      cardiacPhase >= 0.34 && cardiacPhase <= 0.82
-        ? Math.sin(((cardiacPhase - 0.34) / 0.48) * Math.PI) * 0.35
+      cardiacPhase >= 0.48 && cardiacPhase <= 0.96
+        ? Math.sin(((cardiacPhase - 0.48) / 0.48) * Math.PI)
         : 0;
 
-    // 15 breaths/min respiratory tidal phase (0.25 Hz -> 4.0s cycle)
+    // Tricuspid & Bicuspid (Mitral) AV valve openness: OPEN in diastole, SNAPPED SHUT in systole
+    let avValveOpen = 0;
+    if (cardiacPhase >= 0.48 && cardiacPhase <= 0.96) {
+      const t = (cardiacPhase - 0.48) / 0.48;
+      // Fast opening E-wave + atrial A-wave boost, then snap shut before systole
+      avValveOpen = Math.min(1, Math.sin(t * Math.PI) * 1.25 + atrialKick * 0.35);
+    } else if (cardiacPhase > 0.96 || cardiacPhase < 0.14) {
+      // Closing ramp snapping shut at S1 ("Lub")
+      const closeT = cardiacPhase >= 0.96 ? (cardiacPhase - 0.96) / 0.18 : (cardiacPhase + 0.04) / 0.18;
+      avValveOpen = Math.max(0, 1 - THREE.MathUtils.smoothstep(closeT, 0, 1));
+    } else {
+      avValveOpen = 0;
+    }
+
+    // Aortic & Pulmonary Semilunar valve openness: OPEN during ventricular ejection [0.17..0.44]
+    const semilunarOpen =
+      cardiacPhase >= 0.17 && cardiacPhase <= 0.44
+        ? Math.sin(((cardiacPhase - 0.17) / 0.27) * Math.PI)
+        : 0;
+
+    // 15 breaths/min Respiratory Tidal Cycle (0.25 Hz -> 4.0s cycle)
     const respPhase = (elapsedSec * 0.25) % 1;
     const respWave =
       respPhase < 0.42
         ? Math.sin((respPhase / 0.42) * (Math.PI * 0.5))
         : Math.cos(((respPhase - 0.42) / 0.58) * (Math.PI * 0.5));
 
-    // Update subtle physical material emissive pulses
+    // Update wet-tissue subsurface emissive pulses
     this.physicalPool.forEach((entry) => {
       if (entry.pulseKind === 'cardiac') {
-        entry.material.emissive.setHex(0x991b1b);
-        entry.material.emissiveIntensity = (0.04 + systole * 0.18) * animFade;
+        entry.material.emissive.setHex(entry.baseEmissiveHex);
+        entry.material.emissiveIntensity =
+          entry.baseEmissiveIntensity + ventSystole * 0.18 * animFade;
+      } else if (entry.pulseKind === 'valve') {
+        const valveActivity = Math.max(avValveOpen, semilunarOpen);
+        entry.material.emissive.setHex(entry.baseEmissiveHex);
+        entry.material.emissiveIntensity =
+          entry.baseEmissiveIntensity + valveActivity * 0.16 * animFade;
       } else if (entry.pulseKind === 'neural') {
         const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 4.2);
         entry.material.emissive.setHex(0xca8a04);
-        entry.material.emissiveIntensity = (0.03 + wave * 0.11) * animFade;
+        entry.material.emissiveIntensity = (0.04 + wave * 0.12) * animFade;
       } else if (entry.pulseKind === 'endocrine') {
         const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 2.4);
         entry.material.emissive.setHex(0xd97706);
-        entry.material.emissiveIntensity = (0.05 + wave * 0.14) * animFade;
+        entry.material.emissiveIntensity = (0.06 + wave * 0.15) * animFade;
       } else if (entry.pulseKind === 'lymph') {
         const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 2.1);
         entry.material.emissive.setHex(0x15803d);
-        entry.material.emissiveIntensity = (0.04 + wave * 0.12) * animFade;
+        entry.material.emissiveIntensity = (0.05 + wave * 0.13) * animFade;
       } else if (entry.pulseKind === 'muscle') {
         const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 2.2);
-        entry.material.emissive.setHex(0x991b1b);
-        entry.material.emissiveIntensity = (0.02 + wave * 0.08) * animFade;
+        entry.material.emissive.setHex(entry.baseEmissiveHex);
+        entry.material.emissiveIntensity =
+          entry.baseEmissiveIntensity + wave * 0.09 * animFade;
       }
     });
 
-    // Update anatomical organ & tissue deformations
+    // Update anatomical organ & valve kinematics
     for (const target of this.animatedOrgans) {
       if (animFade <= 0.001) {
         target.prim.mesh.scale.copy(target.prim.originalScale);
         continue;
       }
 
-      if (target.role === 'heart_chamber') {
-        const p = target.phaseOffset > 0 ? atrialKick : systole;
-        const deltaScale = (-0.068 * p + 0.018 * diastoleFill) * animFade;
-        const s = 1 + deltaScale;
-        this.applyPivotScale(target, s, 1 + deltaScale * 0.72, s);
+      if (target.role === 'heart_atrium') {
+        const s = 1 + (-0.055 * atrialKick + 0.02 * ventSystole) * animFade;
+        this.applyUniformPivotScale(target, s);
+      } else if (target.role === 'heart_ventricle') {
+        const s = 1 + (-0.072 * ventSystole + 0.022 * diastoleFill) * animFade;
+        this.applyUniformPivotScale(target, s);
+      } else if (target.role === 'valve_tricuspid' || target.role === 'valve_mitral') {
+        // Follow heart contraction around heartCenter PLUS explicit leaflet swing outward/downward when OPEN
+        const heartFollowS = 1 + (-0.05 * ventSystole + 0.015 * diastoleFill) * animFade;
+        const openSwing = avValveOpen * animFade;
+        const leafletShrink = 1 - 0.1 * openSwing;
+        this._tmpVecB
+          .copy(target.radialOutDir)
+          .multiplyScalar(0.0046 * openSwing)
+          .addScaledVector(target.flowAxisDir, 0.0048 * openSwing);
+        this.applyUniformPivotScale(target, heartFollowS * leafletShrink, this._tmpVecB);
+      } else if (target.role === 'valve_aortic' || target.role === 'valve_pulmonary') {
+        const heartFollowS = 1 + (-0.04 * ventSystole) * animFade;
+        const openSwing = semilunarOpen * animFade;
+        const leafletShrink = 1 - 0.1 * openSwing;
+        this._tmpVecB
+          .copy(target.radialOutDir)
+          .multiplyScalar(0.0044 * openSwing)
+          .addScaledVector(target.flowAxisDir, 0.0042 * openSwing);
+        this.applyUniformPivotScale(target, heartFollowS * leafletShrink, this._tmpVecB);
       } else if (target.role === 'great_vessel') {
-        const pulse = Math.max(0, Math.sin(Math.max(0, cardiacPhase - 0.08) / 0.32 * Math.PI));
-        const s = 1 + 0.026 * pulse * animFade;
-        this.applyPivotScale(target, s, 1, s);
-      } else if (target.role === 'lung_left' || target.role === 'lung_right') {
-        const expand = respWave * animFade;
-        const sx = 1 + 0.048 * expand;
-        const sy = 1 + 0.03 * expand;
-        const sz = 1 + 0.052 * expand;
-        this.applyPivotScale(target, sx, sy, sz);
+        const pulse = Math.max(0, Math.sin((Math.max(0, cardiacPhase - 0.16) / 0.3) * Math.PI));
+        const s = 1 + 0.032 * pulse * animFade;
+        this.applyUniformPivotScale(target, s);
+      } else if (target.role === 'lung_thoracic') {
+        // Cohesive uniform thoracic expansion strictly around ONE shared thoracicCenter
+        const s = 1 + 0.046 * respWave * animFade;
+        this.applyUniformPivotScale(target, s);
       } else if (target.role === 'diaphragm') {
-        this._tmpVecA.set(0, -0.015 * respWave * animFade, 0);
-        computeWorldShiftToLocalPos(
-          target.prim.mesh,
-          target.prim.mesh.position,
-          this._tmpVecA,
-          this._tmpShift
-        );
-        target.prim.mesh.position.copy(this._tmpShift);
-        const s = 1 + 0.022 * respWave * animFade;
-        this.applyPivotScale(target, s, 1, s);
+        const s = 1 + 0.028 * respWave * animFade;
+        this._tmpVecB.set(0, -0.012 * respWave * animFade, 0);
+        this.applyUniformPivotScale(target, s, this._tmpVecB);
       } else if (target.role === 'gi_tract') {
-        const wave = Math.sin(elapsedSec * 2.1 - target.phaseOffset) * 0.026 * animFade;
-        this.applyPivotScale(target, 1 + wave, 1 - wave * 0.45, 1 + wave);
+        const wave = Math.sin(elapsedSec * 2.1 - target.phaseOffset) * 0.025 * animFade;
+        this.applyUniformPivotScale(target, 1 + wave);
       } else if (target.role === 'ureter') {
         const wave = Math.sin(elapsedSec * 2.8 - target.phaseOffset * Math.PI) * 0.024 * animFade;
-        this.applyPivotScale(target, 1 + wave, 1, 1 + wave);
+        this.applyUniformPivotScale(target, 1 + wave);
       } else if (target.role === 'muscle') {
-        const wave = Math.max(0, Math.sin(elapsedSec * 2.0 - target.phaseOffset)) * 0.016 * animFade;
-        this.applyPivotScale(target, 1 + wave, 1 - wave * 0.35, 1 + wave);
+        const wave = Math.max(0, Math.sin(elapsedSec * 2.0 - target.phaseOffset)) * 0.015 * animFade;
+        this.applyUniformPivotScale(target, 1 + wave);
       }
     }
 
@@ -1427,7 +1913,9 @@ export class SystemPhysiologyController {
       for (const track of this.tracks) {
         let speedBoost = 1.0;
         if (track.pulseMode === 'systolic') {
-          speedBoost = 0.65 + systole * 1.15;
+          speedBoost = 0.65 + ventSystole * 1.2;
+        } else if (track.pulseMode === 'diastolic_av') {
+          speedBoost = 0.5 + avValveOpen * 1.35;
         } else if (track.pulseMode === 'inspiratory') {
           speedBoost = 0.55 + respWave * 1.05;
         } else if (track.pulseMode === 'peristaltic') {
@@ -1447,7 +1935,8 @@ export class SystemPhysiologyController {
           }
 
           const edgeFade = Math.min(1, u * 6) * Math.min(1, (1 - u) * 6);
-          const pulseScale = marker.baseScale * (0.85 + 0.25 * speedBoost) * (0.35 + 0.65 * edgeFade);
+          const pulseScale =
+            marker.baseScale * (0.85 + 0.25 * speedBoost) * (0.35 + 0.65 * edgeFade);
           marker.group.scale.setScalar(pulseScale);
         }
       }
@@ -1463,19 +1952,24 @@ export class SystemPhysiologyController {
         }
         const mat = pulse.ring.material as THREE.MeshBasicMaterial;
         mat.opacity = (1 - p) * 0.78;
-        pulse.core.scale.setScalar(0.85 + 0.25 * Math.sin(elapsedSec * 4.5 + pulse.phaseOffset * 6));
+        pulse.core.scale.setScalar(
+          0.85 + 0.25 * Math.sin(elapsedSec * 4.5 + pulse.phaseOffset * 6)
+        );
       }
     }
   }
 
   public clear(): void {
-    // Restore original MeshStandardMaterial & rest scale on every upgraded primitive
+    // Restore original MeshStandardMaterial, rest scale & rest position (if not exploded)
     for (const binding of this.upgradedPrims) {
       const { prim, pooledEntry } = binding;
       if (prim.mesh.material === pooledEntry.material) {
         prim.mesh.material = prim.overrideMaterial ?? prim.sharedMaterial;
       }
       prim.mesh.scale.copy(prim.originalScale);
+      if (this.lastExplodeCurrent < 0.01) {
+        prim.mesh.position.copy(prim.originalPos);
+      }
     }
     this.upgradedPrims = [];
     this.animatedOrgans = [];
@@ -1485,7 +1979,15 @@ export class SystemPhysiologyController {
     });
     this.physicalPool.clear();
 
-    // Remove and dispose all flow marker geometries, materials & meshes
+    if (this.lobularTextures) {
+      this.lobularTextures.dispose();
+      this.lobularTextures = null;
+    }
+    if (this.striatedTextures) {
+      this.striatedTextures.dispose();
+      this.striatedTextures = null;
+    }
+
     for (const track of this.tracks) {
       for (const m of track.markers) {
         this.markerGroup.remove(m.group);
@@ -1509,6 +2011,8 @@ export class SystemPhysiologyController {
 
     this.markerGroup.clear();
     this.markerGroup.visible = false;
+    this.studioLightRig.clear();
+    this.studioLightRig.visible = false;
     this.activeKey = '';
     this.isActive = false;
   }
@@ -1516,5 +2020,6 @@ export class SystemPhysiologyController {
   public dispose(): void {
     this.clear();
     this.markerGroup.parent?.remove(this.markerGroup);
+    this.studioLightRig.parent?.remove(this.studioLightRig);
   }
 }
