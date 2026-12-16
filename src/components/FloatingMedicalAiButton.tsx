@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Stethoscope } from 'lucide-react';
+import { extractStudentFirstName } from '../utils/userNameParser';
 
 interface FloatingMedicalAiButtonProps {
   onOpen: () => void;
+  studentName?: string;
+  studentEmail?: string;
 }
 
 const BUTTON_SIZE = 56;
@@ -22,7 +25,12 @@ function snapToHorizontalEdge(x: number, viewportW: number): number {
   return center < viewportW / 2 ? EDGE_MARGIN : maxRight;
 }
 
-export function FloatingMedicalAiButton({ onOpen }: FloatingMedicalAiButtonProps) {
+export function FloatingMedicalAiButton({
+  onOpen,
+  studentName,
+  studentEmail,
+}: FloatingMedicalAiButtonProps) {
+  const studentFirstName = extractStudentFirstName(studentName, studentEmail);
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') {
       return { x: 16, y: 120 };
@@ -179,8 +187,8 @@ export function FloatingMedicalAiButton({ onOpen }: FloatingMedicalAiButtonProps
   return (
     <button
       type="button"
-      aria-label="Open Medical AI"
-      title="Open Medical AI"
+      aria-label={`Open Personal Medical AI for ${studentFirstName}`}
+      title={`Personal Medical AI · Hi ${studentFirstName}`}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}

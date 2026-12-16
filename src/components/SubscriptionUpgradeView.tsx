@@ -23,6 +23,7 @@ import {
   UPI_ID,
   UserProfile,
 } from '../services/studyFirebaseService';
+import { extractStudentFirstName } from '../utils/userNameParser';
 
 function getMaskedUpiId(upiId: string): string {
   const [localPart = '', domainPart = ''] = upiId.split('@');
@@ -189,8 +190,8 @@ export function SubscriptionUpgradeView({
             >
               {statusLabel}
             </span>
-            <span className="text-xs text-slate-500">
-              Account: {userProfile.name} · {userProfile.mbbsYear}
+            <span className="text-xs text-slate-500" title={userProfile.name}>
+              Hi, {extractStudentFirstName(userProfile.name, userProfile.email)} · {userProfile.mbbsYear}
             </span>
           </div>
 

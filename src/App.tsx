@@ -848,11 +848,19 @@ export default function App() {
       )}
 
       {!medicalAiOpen && (
-        <FloatingMedicalAiButton onOpen={() => setMedicalAiOpen(true)} />
+        <FloatingMedicalAiButton
+          studentName={userProfile.name}
+          studentEmail={userProfile.email}
+          onOpen={() => setMedicalAiOpen(true)}
+        />
       )}
 
       {medicalAiOpen && (
-        <MedicalAiView onClose={() => setMedicalAiOpen(false)} />
+        <MedicalAiView
+          studentName={userProfile.name}
+          studentEmail={userProfile.email}
+          onClose={() => setMedicalAiOpen(false)}
+        />
       )}
 
       {shouldShowYearlyReceipt && (

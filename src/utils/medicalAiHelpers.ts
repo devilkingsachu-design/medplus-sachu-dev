@@ -4,10 +4,13 @@ import {
   GeminiSchemaType,
   generateGeminiJson,
 } from './geminiClient';
+import { extractStudentFirstName } from './userNameParser';
 
-export function getMedicalAiUsername(): string {
-  const rawDisplayName = auth.currentUser?.displayName?.trim() || '';
-  return rawDisplayName ? rawDisplayName.split(/\s+/)[0] : 'Doctor';
+export function getMedicalAiUsername(fullName?: string, email?: string): string {
+  return extractStudentFirstName(
+    fullName ?? auth.currentUser?.displayName ?? undefined,
+    email ?? auth.currentUser?.email ?? undefined
+  );
 }
 
 export function buildMedicalWelcome(username = getMedicalAiUsername()): string {
@@ -924,6 +927,7 @@ export async function queryMedicalAiDirect(params: {
   message: string;
   modelMode: MedicalAiModelMode;
   history: { role: 'user' | 'assistant'; text: string }[];
+  username?: string;
   signal?: AbortSignal;
 }): Promise<MedicalAiApiResponse> {
   const trimmedMessage = params.message.trim();
@@ -946,7 +950,7 @@ export async function queryMedicalAiDirect(params: {
           .join('\n')}\n\nCurrent medical question: ${trimmedMessage}`
       : trimmedMessage;
 
-  const username = getMedicalAiUsername();
+  const username = params.username?.trim() || getMedicalAiUsername();
   const systemInstruction = buildMedicalSystemInstruction(username);
   const responseSchema = buildMedicalResponseSchema(username);
 

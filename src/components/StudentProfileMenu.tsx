@@ -15,6 +15,7 @@ import {
   resolveEffectivePlan,
   UserProfile,
 } from '../services/studyFirebaseService';
+import { extractStudentFirstName } from '../utils/userNameParser';
 
 interface StudentProfileMenuProps {
   authLoading: boolean;
@@ -51,11 +52,19 @@ function GoogleMarkIcon() {
   );
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'MS';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+function getInitials(name: string, email?: string): string {
+  const cleanWords = name
+    .trim()
+    .split(/[\s._,/\\|()[\]-]+/)
+    .filter((w) => w && !/\d/.test(w))
+    .map((w) => w.replace(/[^a-zA-Z]/g, ''))
+    .filter((w) => w.length >= 4);
+
+  if (cleanWords.length >= 2) {
+    return `${cleanWords[0][0]}${cleanWords[cleanWords.length - 1][0]}`.toUpperCase();
+  }
+  const first = extractStudentFirstName(name, email);
+  return first.slice(0, 2).toUpperCase();
 }
 
 export function StudentProfileMenu({
@@ -155,6 +164,7 @@ export function StudentProfileMenu({
   const effectivePlan = resolveEffectivePlan(userProfile);
   const subscriptionBadge = getSubscriptionBadgeLabel(userProfile);
   const isAdmin = userProfile.role === 'admin';
+  const studentFirstName = extractStudentFirstName(userProfile.name, userProfile.email);
 
   return (
     <div className="relative flex items-center gap-2 shrink-0" ref={menuRef}>
@@ -187,23 +197,24 @@ export function StudentProfileMenu({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="menu"
+        title={userProfile.name}
         className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
       >
         {showAvatarImg ? (
           <img
             src={userProfile.photoURL}
-            alt={userProfile.name}
+            alt={studentFirstName}
             referrerPolicy="no-referrer"
             onError={() => setAvatarBroken(true)}
             className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0"
           />
         ) : (
           <span className="w-6 h-6 rounded-full bg-teal-700 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-            {getInitials(userProfile.name)}
+            {getInitials(userProfile.name, userProfile.email)}
           </span>
         )}
-        <span className="hidden sm:inline text-xs font-semibold text-slate-900 max-w-[96px] truncate">
-          {userProfile.name}
+        <span className="hidden sm:inline text-xs font-semibold text-slate-900 max-w-[110px] truncate">
+          Hi, {studentFirstName}
         </span>
         <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
       </button>
@@ -217,20 +228,24 @@ export function StudentProfileMenu({
             {showAvatarImg ? (
               <img
                 src={userProfile.photoURL}
-                alt={userProfile.name}
+                alt={studentFirstName}
                 referrerPolicy="no-referrer"
                 onError={() => setAvatarBroken(true)}
                 className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
               />
             ) : (
               <span className="w-10 h-10 rounded-full bg-teal-700 text-white text-sm font-semibold flex items-center justify-center shrink-0">
-                {getInitials(userProfile.name)}
+                {getInitials(userProfile.name, userProfile.email)}
               </span>
             )}
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-slate-900 truncate">
-                {userProfile.name}
+                Hi, {studentFirstName}
               </p>
+              {userProfile.name.trim() &&
+                userProfile.name.trim().toLowerCase() !== studentFirstName.toLowerCase() && (
+                  <p className="text-[11px] text-slate-500 truncate">{userProfile.name}</p>
+                )}
               <p className="text-xs text-slate-500 truncate">{userProfile.email}</p>
               <div className="flex items-center gap-1.5 text-xs text-slate-600 mt-0.5">
                 {isAdmin && (

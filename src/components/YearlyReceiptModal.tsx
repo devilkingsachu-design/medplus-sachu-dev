@@ -14,6 +14,7 @@ import {
   resolveEffectivePlan,
   UserProfile,
 } from '../services/studyFirebaseService';
+import { extractStudentFirstName } from '../utils/userNameParser';
 
 interface YearlyReceiptModalProps {
   userProfile: UserProfile;
@@ -37,6 +38,7 @@ export function YearlyReceiptModal({
   onDismiss,
 }: YearlyReceiptModalProps) {
   const effectivePlan = resolveEffectivePlan(userProfile);
+  const studentFirstName = extractStudentFirstName(userProfile.name, userProfile.email);
   const isMonthly = effectivePlan === 'monthly';
   const isAdminFree = userProfile.grantType === 'admin_free';
   const planDays = isMonthly ? 30 : 365;
@@ -70,7 +72,7 @@ export function YearlyReceiptModal({
     if (isMonthly) {
       if (isAdminFree) {
         return {
-          heading: 'Congratulations! You got Monthly Subscription Access by Admin',
+          heading: `Congratulations, ${studentFirstName}! You got Monthly Subscription Access by Admin`,
           badgeTitle: 'MedPlus Sachu Monthly Pro Unlocked',
           subtitle: 'Complimentary Monthly Access Granted by Admin',
           validityDuration: '30 Days',
@@ -83,7 +85,7 @@ export function YearlyReceiptModal({
         };
       }
       return {
-        heading: 'Congratulations! You got Monthly Subscription',
+        heading: `Congratulations, ${studentFirstName}! You got Monthly Subscription`,
         badgeTitle: 'MedPlus Sachu Monthly Pro Unlocked',
         subtitle: 'Your 30-day MedPlus Sachu Pro billing receipt is ready below.',
         validityDuration: '30 Days',
@@ -98,7 +100,7 @@ export function YearlyReceiptModal({
 
     if (isAdminFree) {
       return {
-        heading: 'Congratulations! You got Yearly Subscription Access by Admin',
+        heading: `Congratulations, ${studentFirstName}! You got Yearly Subscription Access by Admin`,
         badgeTitle: 'MedPlus Sachu Yearly Pro Unlocked',
         subtitle: 'Complimentary Yearly Access Granted by Admin',
         validityDuration: '365 Days',
@@ -112,7 +114,7 @@ export function YearlyReceiptModal({
     }
 
     return {
-      heading: 'Congratulations! You got Yearly Subscription',
+      heading: `Congratulations, ${studentFirstName}! You got Yearly Subscription`,
       badgeTitle: 'MedPlus Sachu Yearly Pro Unlocked',
       subtitle: 'Your 365-day MedPlus Sachu Pro billing receipt is ready below.',
       validityDuration: '365 Days',
@@ -123,10 +125,10 @@ export function YearlyReceiptModal({
       modeLabel: 'Paid Yearly Subscription',
       receiptTitle: 'Yearly Subscription Tax Receipt',
     };
-  }, [isMonthly, isAdminFree]);
+  }, [isMonthly, isAdminFree, studentFirstName]);
 
   const handleDownloadReceipt = () => {
-    const safeName = userProfile.name.replace(/[<>&"]/g, '');
+    const safeName = studentFirstName.replace(/[<>&"]/g, '');
     const safeEmail = userProfile.email.replace(/[<>&"]/g, '');
 
     const htmlDoc = `<!doctype html>
@@ -163,7 +165,7 @@ export function YearlyReceiptModal({
     <div class="row"><span>App Base Price</span><span>${billing.basePrice}</span></div>
     <div class="row"><span>GST (18%)</span><span>${billing.gst}</span></div>
     <div class="total"><span>Total Paid</span><span>${billing.total}</span></div>
-    <div class="foot">Thank you for learning with MedPlus Sachu.</div>
+    <div class="foot">Thank you for learning with MedPlus Sachu, ${safeName}.</div>
   </div>
 </body>
 </html>`;
@@ -287,8 +289,8 @@ export function YearlyReceiptModal({
           <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
             <div className="min-w-0">
               <div className="text-[11px] text-slate-500">Student Name</div>
-              <div className="font-semibold text-slate-900 truncate">
-                {userProfile.name}
+              <div className="font-semibold text-slate-900 truncate" title={userProfile.name}>
+                {studentFirstName}
               </div>
             </div>
             <div className="min-w-0">

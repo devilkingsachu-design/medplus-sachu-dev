@@ -10,6 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import {
   buildMedicalRefusal,
   buildMedicalWelcome,
@@ -21,10 +22,13 @@ import {
   speakMedicalText,
   stopMedicalSpeech,
 } from '../utils/medicalAiHelpers';
+import { extractStudentFirstName } from '../utils/userNameParser';
 import { MedicalReferenceCard } from './MedicalReferenceCard';
 
 interface MedicalAiViewProps {
   onClose: () => void;
+  studentName?: string;
+  studentEmail?: string;
 }
 
 const STARTER_TOPICS = [
@@ -34,8 +38,12 @@ const STARTER_TOPICS = [
   'Nephron Countercurrent Mechanism',
 ];
 
-export function MedicalAiView({ onClose }: MedicalAiViewProps) {
-  const [welcomeText] = useState<string>(() => buildMedicalWelcome());
+export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiViewProps) {
+  const studentFirstName = extractStudentFirstName(
+    studentName ?? auth.currentUser?.displayName ?? undefined,
+    studentEmail ?? auth.currentUser?.email ?? undefined
+  );
+  const [welcomeText] = useState<string>(() => buildMedicalWelcome(studentFirstName));
   const [messages, setMessages] = useState<MedicalChatMessage[]>(() => [
     {
       id: 'welcome-msg',
@@ -164,13 +172,14 @@ export function MedicalAiView({ onClose }: MedicalAiViewProps) {
         message: trimmed,
         modelMode,
         history: historyPayload,
+        username: studentFirstName,
         signal: controller.signal,
       });
 
       if (!mountedRef.current) return;
 
       if (!data.isMedical) {
-        const refusalText = data.refusalMessage || buildMedicalRefusal(undefined, trimmed);
+        const refusalText = data.refusalMessage || buildMedicalRefusal(studentFirstName, trimmed);
         const spokenRoast = data.spokenText || refusalText;
         const refusalMsg: MedicalChatMessage = {
           id: `ai-${Date.now()}`,

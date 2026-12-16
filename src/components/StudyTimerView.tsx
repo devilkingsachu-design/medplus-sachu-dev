@@ -21,6 +21,7 @@ import {
   StudySubject,
   UserProfile,
 } from '../services/studyFirebaseService';
+import { extractStudentFirstName } from '../utils/userNameParser';
 
 interface StudyTimerViewProps {
   userProfile: UserProfile | null;
@@ -288,7 +289,9 @@ export function StudyTimerView({
         {userProfile ? (
           <div className="flex flex-wrap items-center gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3 shrink-0">
             <div className="text-xs text-slate-600">
-              <div className="font-semibold text-slate-900">{userProfile.name}</div>
+              <div className="font-semibold text-slate-900" title={userProfile.name}>
+                Hi, {extractStudentFirstName(userProfile.name, userProfile.email)}
+              </div>
               <div className="text-slate-500">{userProfile.email}</div>
             </div>
             <div className="h-7 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
