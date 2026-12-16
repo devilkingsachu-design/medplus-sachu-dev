@@ -220,6 +220,8 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const [clipOffset, setClipOffset] = useState<number>(initialTarget?.sliceNormalized ?? 0);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [dissectOnClick, setDissectOnClick] = useState<boolean>(false);
+  const [cutawayEnabled, setCutawayEnabled] = useState<boolean>(true);
+  const [stageSupportsCutaway, setStageSupportsCutaway] = useState<boolean>(false);
 
   // UI Drawers & Banners
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
@@ -295,6 +297,10 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const pendingSystemFocusRef = useRef<{
     sysId: MBBSSystemKey;
     subName: string | null;
+  } | null>(null);
+  const dedicatedCameraRef = useRef<{
+    pos: [number, number, number];
+    target: [number, number, number];
   } | null>(null);
   const [enrichedMap, setEnrichedMap] = useState<
     Record<string, { latinName: string; fields: MBBSInspectorField[]; modelUsed: string }>
@@ -1196,6 +1202,13 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       const st = stateRef.current;
       const eng = engineRef.current;
       if (!eng || !st.showLabels || !eng.packManager) return;
+      if (!eng.packManager.rootGroup.visible || (st.isolatedSystemId !== null && st.isolatedId === null)) {
+        labelNodesRef.current.forEach((btn) => {
+          btn.style.opacity = '0';
+          btn.style.pointerEvents = 'none';
+        });
+        return;
+      }
       const width = container.clientWidth;
       const height = container.clientHeight;
       if (width <= 0 || height <= 0) return;
@@ -1428,7 +1441,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
           });
 
           if (eng.physiologyFx.hasActiveAnimation) {
-            eng.physiologyFx.update(now * 0.001, eng.explodeCurrent, camera.position);
+            eng.physiologyFx.update(now * 0.001);
             needsAnotherFrame = true;
           }
         }
@@ -1793,57 +1806,11 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       );
 
     if (isolatedSystemId !== null) {
-      const neededFiles = new Set<string>();
-      for (const entry of catalog) {
-        if (
-          entry.sys === isolatedSystemId &&
-          entry.file &&
-          entry.file !== '3d_scene' &&
-          !entry.file.startsWith('custom_')
-        ) {
-          neededFiles.add(entry.file);
-        }
-      }
-      if (extraRequestedFile) {
-        neededFiles.add(extraRequestedFile);
-      }
-
-      if (lightweight) {
-        pm.disposeUnneededFiles(neededFiles);
-      }
-      runMaskNow();
-      setLoadedPackCount(pm.loadedFiles.size);
-      setLoadedFilesSnapshot(new Set(pm.loadedFiles));
-
-      const missingFiles = Array.from(neededFiles).filter((f) => !pm.loadedFiles.has(f));
-      if (missingFiles.length === 0) {
-        setLoadingProgress(null);
-        setRenderBump((b) => b + 1);
-        eng.requestRender();
-        return () => {
-          cancelled = true;
-        };
-      }
-
-      pm.ensureFilesLoaded(
-        Array.from(neededFiles),
-        (info) => {
-          if (!cancelled) setLoadingProgress(info);
-        },
-        () => cancelled
-      ).then((res) => {
-        if (cancelled) return;
-        setLoadingProgress(null);
-        setLoadedPackCount(pm.loadedFiles.size);
-        setLoadedFilesSnapshot(new Set(pm.loadedFiles));
-        if (res.failed.length > 0 && pm.loadedFiles.size === 0) {
-          setLoadError(`Failed to load ${res.failed[0].file}: ${res.failed[0].reason}`);
-        }
-        runMaskNow();
-        setRenderBump((b) => b + 1);
-        eng.requestRender();
-      });
-
+      // Dedicated 4K procedural physiological stage replaces low-poly full-body GLBs
+      pm.rootGroup.visible = false;
+      setLoadingProgress(null);
+      setRenderBump((b) => b + 1);
+      eng.requestRender();
       return () => {
         cancelled = true;
       };
@@ -2246,16 +2213,30 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       eng.gridBounds = null;
     }
 
-    eng.physiologyFx.sync(pm.recordsById, {
+    const dedicatedStageActive = isolatedSystemId !== null && isolatedId === null;
+    pm.rootGroup.visible = !dedicatedStageActive;
+
+    const stageInfo = eng.physiologyFx.sync({
       isolatedSystemId,
-      isolatedSubCategory,
       isolatedId,
-      selectedId,
-      hiddenIds,
-      clipPlane,
-      renderBump,
+      sex,
+      cutawayEnabled,
       isLightweight: isMobileDevice || stateRef.current.performanceProfile === 'battery-saver',
     });
+    setStageSupportsCutaway(stageInfo.supportsCutaway);
+
+    if (stageInfo.active) {
+      dedicatedCameraRef.current = {
+        pos: stageInfo.cameraPos,
+        target: stageInfo.cameraTarget,
+      };
+      if (stageInfo.changed) {
+        pendingSystemFocusRef.current = null;
+        focusCameraOn(stageInfo.cameraPos, stageInfo.cameraTarget);
+      }
+    } else {
+      dedicatedCameraRef.current = null;
+    }
 
     eng.requestRender();
   }, [
@@ -2273,6 +2254,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     quizActive,
     currentQuizTarget,
     quizFeedback,
+    sex,
+    cutawayEnabled,
+    isMobileDevice,
+    focusCameraOn,
   ]);
 
   // Trigger smooth damped animation & auto-frame camera when entering/exiting 100% Explode grid
@@ -2528,10 +2513,11 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         return;
       }
 
-      pendingSystemFocusRef.current = { sysId, subName: null };
-      focusOnSystemBounds(sysId, null);
+      setExplodeAmount(0);
+      setClipPlane('none');
+      pendingSystemFocusRef.current = null;
     },
-    [focusCameraOn, focusOnSystemBounds]
+    [focusCameraOn]
   );
 
   const handleSelectSubCategoryIsolation = useCallback(
@@ -2541,16 +2527,17 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       setIsolatedId(null);
       setOrganFocus('none');
       setExtraRequestedFile(null);
+      setExplodeAmount(0);
+      setClipPlane('none');
 
       stateRef.current.isolatedSystemId = sysId;
       stateRef.current.isolatedSubCategory = subName;
       setIsolatedSystemId(sysId);
       setIsolatedSubCategory(subName);
 
-      pendingSystemFocusRef.current = { sysId, subName };
-      focusOnSystemBounds(sysId, subName);
+      pendingSystemFocusRef.current = null;
     },
-    [focusOnSystemBounds]
+    []
   );
 
   // Actions
@@ -2821,14 +2808,16 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     nc.stepZoom = 0;
     setActiveNavAction(null);
 
-    if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
+    if (isolatedId === null && isolatedSystemId !== null && dedicatedCameraRef.current) {
+      focusCameraOn(dedicatedCameraRef.current.pos, dedicatedCameraRef.current.target);
+    } else if (explodeAmount >= 0.99 && eng.gridBounds && eng.gridBounds.count > 0) {
       const c = eng.gridBounds.center;
       eng.controls.maxDistance = Math.max(40, eng.gridBounds.fitDist * 2.2);
       focusCameraOn([c.x, c.y, c.z + eng.gridBounds.fitDist], [c.x, c.y, c.z]);
     } else {
       focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
     }
-  }, [explodeAmount, focusCameraOn]);
+  }, [explodeAmount, focusCameraOn, isolatedId, isolatedSystemId]);
 
   const queueNavStep = useCallback((action: NavPadAction) => {
     const eng = engineRef.current;
@@ -3239,19 +3228,22 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         )}
       </div>
 
-      {/* Subtle System Physiology & Flow Marker Legend (only during 12-System Isolation) */}
+      {/* Dedicated 4K System Physiology HUD + Interactive Cutaway Toggle */}
       {systemLegend && !quizActive && (
         <div
           style={{ top: `${Math.max(58, topBarHeight + 14)}px` }}
-          className="pointer-events-none absolute left-3 z-20 max-w-[min(320px,calc(100vw-88px))] rounded-xl bg-zinc-950/85 border border-white/15 px-3 py-2 shadow-2xl space-y-1"
+          className="pointer-events-auto absolute left-3 z-20 max-w-[min(350px,calc(100vw-88px))] rounded-xl bg-zinc-950/90 border border-white/15 px-3.5 py-2.5 shadow-2xl space-y-2"
         >
-          <div className="text-[11px] font-semibold text-white leading-tight">
-            {systemLegend.title}
+          <div className="space-y-0.5">
+            <div className="text-[11px] font-semibold text-white leading-tight">
+              {systemLegend.title}
+            </div>
+            <div className="text-[10px] text-zinc-300 leading-tight">
+              {systemLegend.subtitle}
+            </div>
           </div>
-          <div className="text-[10px] text-zinc-300 leading-tight">
-            {systemLegend.subtitle}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {systemLegend.items.map((item) => (
               <span
                 key={item.label}
@@ -3265,6 +3257,29 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
                 {item.label}
               </span>
             ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+            {stageSupportsCutaway && (
+              <button
+                type="button"
+                onClick={() => setCutawayEnabled((v) => !v)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  cutawayEnabled
+                    ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+                    : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:text-white'
+                }`}
+              >
+                {cutawayEnabled ? 'Cutaway View: ON' : 'Cutaway View: OFF'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleShowAllSystems}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-900 border border-zinc-700 text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors"
+            >
+              Show Full Body
+            </button>
           </div>
         </div>
       )}
