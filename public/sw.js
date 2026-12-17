@@ -38,6 +38,21 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
+    if (url.pathname === '/privacy.html' || url.pathname === '/google88dbd771f8b611f3.html') {
+      event.respondWith(
+        fetch(request)
+          .then((response) => {
+            if (response && response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+            }
+            return response;
+          })
+          .catch(() => caches.match(request))
+      );
+      return;
+    }
+
     event.respondWith(
       fetch(request)
         .then((response) => {

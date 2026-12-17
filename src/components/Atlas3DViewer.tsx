@@ -260,6 +260,8 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
     clipPlaneObj: THREE.Plane;
     sliceRing: THREE.Mesh;
     physiologyFx: SystemPhysiologyController;
+    stageEnvTexture: THREE.Texture | null;
+    defaultLights: THREE.Light[];
     isSoftwareGl: boolean;
     requestRender: () => void;
     cameraAnimating: boolean;
@@ -991,8 +993,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     renderer.setPixelRatio(initialRatio);
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMappingExposure = 1.0;
     renderer.localClippingEnabled = true;
     renderer.shadowMap.enabled = false;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1020,17 +1022,17 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#000000');
+    scene.environment = null;
 
-    let envTexture: THREE.Texture | null = null;
+    let stageEnvTexture: THREE.Texture | null = null;
     try {
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
-      envTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-      scene.environment = envTexture;
+      stageEnvTexture = pmremGenerator.fromScene(roomEnv, 0.04).texture;
       roomEnv.dispose();
       pmremGenerator.dispose();
     } catch {
-      envTexture = null;
+      stageEnvTexture = null;
     }
 
     const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.015, 90);
@@ -1069,6 +1071,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.1);
     rimLight.position.set(0, 1.8, -2.4);
     scene.add(rimLight);
+    const defaultLights: THREE.Light[] = [hemiLight, keyLight, fillLight, rimLight];
 
     const floorGeo = new THREE.CircleGeometry(0.9, 64);
     floorGeo.rotateX(-Math.PI / 2);
@@ -1512,6 +1515,8 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       clipPlaneObj,
       sliceRing,
       physiologyFx,
+      stageEnvTexture,
+      defaultLights,
       isSoftwareGl,
       requestRender,
       cameraAnimating: false,
@@ -1660,7 +1665,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       ringMat.dispose();
       sliceRingGeo.dispose();
       sliceRingMat.dispose();
-      envTexture?.dispose();
+      stageEnvTexture?.dispose();
       gtaoPass?.dispose();
       outputPass?.dispose();
       renderPass?.dispose();
@@ -1714,6 +1719,10 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       eng.composer?.setSize(w, h);
       const stageActive =
         stateRef.current.isolatedSystemId !== null && stateRef.current.isolatedId === null;
+      eng.scene.environment = stageActive ? eng.stageEnvTexture : null;
+      eng.renderer.toneMapping = stageActive ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+      eng.renderer.toneMappingExposure = stageActive ? 1.15 : 1.0;
+      for (const l of eng.defaultLights) l.visible = !stageActive;
       eng.renderer.shadowMap.enabled = stageActive && !eng.isSoftwareGl;
       eng.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       setLiveResolution(`${eng.renderer.domElement.width}×${eng.renderer.domElement.height}`);
@@ -2225,15 +2234,27 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
       cutawayEnabled,
       isLightweight: isMobileDevice || stateRef.current.performanceProfile === 'battery-saver',
     });
-    if (!eng.isSoftwareGl) {
-      const wantShadows = stageInfo.active;
-      if (eng.renderer.shadowMap.enabled !== wantShadows) {
-        eng.renderer.shadowMap.enabled = wantShadows;
-        eng.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-        eng.renderer.shadowMap.needsUpdate = true;
-      } else if (wantShadows && stageInfo.changed) {
-        eng.renderer.shadowMap.needsUpdate = true;
+
+    if (stageInfo.active) {
+      eng.scene.environment = eng.stageEnvTexture;
+      eng.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      eng.renderer.toneMappingExposure = 1.15;
+      for (const l of eng.defaultLights) l.visible = false;
+      if (!eng.isSoftwareGl) {
+        if (!eng.renderer.shadowMap.enabled) {
+          eng.renderer.shadowMap.enabled = true;
+          eng.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+          eng.renderer.shadowMap.needsUpdate = true;
+        } else if (stageInfo.changed) {
+          eng.renderer.shadowMap.needsUpdate = true;
+        }
       }
+    } else {
+      eng.scene.environment = null;
+      eng.renderer.toneMapping = THREE.NoToneMapping;
+      eng.renderer.toneMappingExposure = 1.0;
+      eng.renderer.shadowMap.enabled = false;
+      for (const l of eng.defaultLights) l.visible = true;
     }
     setStageSupportsCutaway(stageInfo.supportsCutaway);
 
@@ -2718,12 +2739,46 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     [isolatedSystemGroup]
   );
 
+  const restoreMainAtlasRendering = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    eng.physiologyFx.clear();
+    eng.scene.environment = null;
+    eng.renderer.toneMapping = THREE.NoToneMapping;
+    eng.renderer.toneMappingExposure = 1.0;
+    eng.renderer.shadowMap.enabled = false;
+    for (const l of eng.defaultLights) l.visible = true;
+    if (eng.packManager) {
+      eng.packManager.rootGroup.visible = true;
+      eng.packManager.recordsById.forEach((rec) => {
+        if (rec.overrideMaterial) {
+          rec.mesh.material = rec.sharedMaterial;
+          rec.overrideMaterial.dispose();
+          rec.overrideMaterial = null;
+        } else if (rec.mesh.material !== rec.sharedMaterial) {
+          rec.mesh.material = rec.sharedMaterial;
+        }
+        for (const sub of rec.extraPrimitives) {
+          if (sub.overrideMaterial) {
+            sub.mesh.material = sub.sharedMaterial;
+            sub.overrideMaterial.dispose();
+            sub.overrideMaterial = null;
+          } else if (sub.mesh.material !== sub.sharedMaterial) {
+            sub.mesh.material = sub.sharedMaterial;
+          }
+        }
+      });
+    }
+    eng.requestRender();
+  }, []);
+
   const handleShowAllSystems = useCallback(() => {
     pendingIsolateFocusRef.current = null;
     pendingSystemFocusRef.current = null;
     stateRef.current.isolatedId = null;
     stateRef.current.isolatedSystemId = null;
     stateRef.current.isolatedSubCategory = null;
+    restoreMainAtlasRendering();
     setLayerVisibility(buildDefaultDissectionVis());
     setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
     setOrganFocus('none');
@@ -2735,7 +2790,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     if (stateRef.current.explodeAmount < 0.99) {
       focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
     }
-  }, [focusCameraOn]);
+  }, [focusCameraOn, restoreMainAtlasRendering]);
 
   const handleResetView = () => {
     pendingIsolateFocusRef.current = null;
@@ -2743,6 +2798,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     stateRef.current.isolatedId = null;
     stateRef.current.isolatedSystemId = null;
     stateRef.current.isolatedSubCategory = null;
+    restoreMainAtlasRendering();
     setLayerVisibility(buildDefaultDissectionVis());
     setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
     setOrganFocus('none');

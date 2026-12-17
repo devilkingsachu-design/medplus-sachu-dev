@@ -99,7 +99,7 @@ export function GoogleLoginGate({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4 sm:p-8">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col items-center justify-center p-4 sm:p-8">
       <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-sm">
         {/* Left: Academic Platform Overview */}
         <div className="lg:col-span-7 bg-slate-900 text-white p-8 sm:p-10 flex flex-col justify-between space-y-8">
@@ -235,6 +235,21 @@ export function GoogleLoginGate({
           </div>
         </div>
       </div>
+
+      <footer className="w-full max-w-4xl mt-5 px-1 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+        <p className="leading-relaxed">
+          MedPlus AI · For MBBS students only · Not affiliated with MedPlus Health Services Ltd.
+        </p>
+        <a
+          href="/privacy.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-teal-700 hover:text-teal-800 underline underline-offset-4 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+        >
+          Privacy Policy
+        </a>
+      </footer>
+
       <OfflineIndicator />
     </div>
   );

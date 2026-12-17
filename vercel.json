@@ -39,11 +39,24 @@
           "value": "public, max-age=0, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/privacy.html",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/html; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!sitemap\\.xml|robots\\.txt|google88dbd771f8b611f3\\.html|manifest\\.json|sw\\.js|favicon\\.ico|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|icon\\.svg|assets/|src/assets/|models/|draco/).*)",
+      "source": "/((?!sitemap\\.xml|robots\\.txt|google88dbd771f8b611f3\\.html|privacy\\.html|manifest\\.json|sw\\.js|favicon\\.ico|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|icon\\.svg|assets/|src/assets/|models/|draco/).*)",
       "destination": "/index.html"
     }
   ]
