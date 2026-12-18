@@ -42,6 +42,82 @@ const STARTER_TOPICS = [
   'Nephron Countercurrent Mechanism',
 ];
 
+type PillVariant = 'purple' | 'red' | 'green' | 'amber';
+
+const PILL_CLASS_MAP: Record<PillVariant, string> = {
+  purple:
+    'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-purple-500/20 text-purple-200 border-purple-400/40 shadow-[0_0_10px_rgba(168,85,247,0.25)] align-baseline',
+  red: 'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-rose-500/20 text-rose-200 border-rose-400/40 shadow-[0_0_10px_rgba(244,63,94,0.25)] align-baseline',
+  green:
+    'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-emerald-500/20 text-emerald-200 border-emerald-400/40 shadow-[0_0_10px_rgba(16,185,129,0.25)] align-baseline',
+  amber:
+    'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-amber-500/20 text-amber-200 border-amber-400/40 shadow-[0_0_10px_rgba(245,158,11,0.25)] align-baseline',
+};
+
+function normalizePillColor(raw: string): PillVariant {
+  const lower = raw.toLowerCase();
+  if (lower === 'red' || lower === 'crimson' || lower === 'rose') return 'red';
+  if (lower === 'green' || lower === 'emerald') return 'green';
+  if (lower === 'amber' || lower === 'gold' || lower === 'yellow') return 'amber';
+  return 'purple';
+}
+
+function renderBoldSegments(segment: string, keyPrefix: string): React.ReactNode {
+  const boldParts = segment.split(/(\*\*[^*]+\*\*)/g);
+  return boldParts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-b-${idx}`} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={`${keyPrefix}-t-${idx}`}>{part}</React.Fragment>;
+  });
+}
+
+function renderRichMedicalText(text: string): React.ReactNode {
+  if (!text) return null;
+  const pillRegex = /\[pill:([a-z]+):([^\]]+)\]/gi;
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let tokenIdx = 0;
+
+  while ((match = pillRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      const plainChunk = text.slice(lastIndex, match.index);
+      nodes.push(
+        <React.Fragment key={`seg-${tokenIdx++}`}>
+          {renderBoldSegments(plainChunk, `seg-${tokenIdx}`)}
+        </React.Fragment>
+      );
+    }
+
+    const variant = normalizePillColor(match[1]);
+    const label = match[2].trim();
+    if (label) {
+      nodes.push(
+        <span key={`pill-${tokenIdx++}`} className={PILL_CLASS_MAP[variant]}>
+          {label}
+        </span>
+      );
+    }
+    lastIndex = pillRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    const trailing = text.slice(lastIndex);
+    nodes.push(
+      <React.Fragment key={`seg-${tokenIdx++}`}>
+        {renderBoldSegments(trailing, `seg-${tokenIdx}`)}
+      </React.Fragment>
+    );
+  }
+
+  return nodes.length > 0 ? nodes : text;
+}
+
 export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiViewProps) {
   const studentFirstName = extractStudentFirstName(
     studentName ?? auth.currentUser?.displayName ?? undefined,
@@ -456,12 +532,24 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
 
             const isSpeaking = speakingMessageId === msg.id;
             const sections = msg.sections;
+            const examImportanceLabel =
+              sections?.examImportance?.trim() || '★★★ High-Yield / Long Essay';
 
             return (
               <article
                 key={msg.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-6 space-y-5"
+                className="rounded-2xl border border-indigo-400/25 bg-[#121629] p-4 sm:p-6 space-y-5 text-white shadow-[0_14px_40px_rgba(6,8,22,0.65)]"
               >
+                {/* Top Exam-Importance Badge Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-indigo-400/15">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border border-amber-400/40 bg-amber-500/15 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.22)]">
+                    {examImportanceLabel}
+                  </span>
+                  <span className="text-xs font-medium text-indigo-200/80 truncate max-w-full sm:max-w-[60%]">
+                    {msg.text}
+                  </span>
+                </div>
+
                 {(msg.referenceImages?.length || msg.svgDiagram) && (
                   <MedicalReferenceCard
                     images={msg.referenceImages}
@@ -471,67 +559,98 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                 )}
 
                 {sections && (
-                  <div className="space-y-5">
+                  <div className="space-y-4">
+                    {/* Prominent Full-Width Highlighted Summary Callout Banner */}
                     {sections.definition && (
-                      <section>
-                        <h3 className="text-xs font-semibold tracking-wide text-teal-400 mb-1.5">
-                          Definition
-                        </h3>
-                        <p className="text-sm sm:text-[15px] text-slate-100 leading-relaxed">
-                          {sections.definition}
+                      <section className="rounded-xl border border-purple-500/50 bg-purple-950/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(168,85,247,0.14)]">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300 mb-1.5">
+                          Core Summary &amp; Definition
+                        </div>
+                        <p className="text-sm sm:text-[15px] text-white leading-relaxed">
+                          {renderRichMedicalText(sections.definition)}
                         </p>
                       </section>
                     )}
 
-                    {sections.keyConcepts.length > 0 && (
-                      <section className="pt-4 border-t border-slate-800/80">
-                        <h3 className="text-xs font-semibold tracking-wide text-sky-400 mb-2">
-                          Anatomical / Physiological Basis
-                        </h3>
-                        <ul className="space-y-2 text-sm sm:text-[15px] text-slate-200 leading-relaxed">
-                          {sections.keyConcepts.map((point, idx) => (
-                            <li key={idx} className="flex items-start gap-2.5">
-                              <span className="font-mono text-xs text-slate-400 mt-1 tabular-nums">
-                                {String(idx + 1).padStart(2, '0')}.
+                    {/* Subtle ▼ Breakdown Divider */}
+                    {(sections.keyConcepts.length > 0 ||
+                      sections.clinicalCorrelation ||
+                      sections.examPoints.length > 0) && (
+                      <div className="flex items-center gap-3 py-0.5 select-none" aria-hidden="true">
+                        <div className="h-px flex-1 bg-purple-500/35" />
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-purple-300/90">
+                          <span>▼</span>
+                          <span>Exam Breakdown</span>
+                        </span>
+                        <div className="h-px flex-1 bg-purple-500/35" />
+                      </div>
+                    )}
+
+                    {/* Organized A, B, C Sections with Continuous Glowing Left-Accent Line */}
+                    {(sections.keyConcepts.length > 0 ||
+                      sections.clinicalCorrelation ||
+                      sections.examPoints.length > 0) && (
+                      <div className="border-l-2 border-purple-400 shadow-[-2px_0_12px_rgba(192,132,252,0.28)] pl-4 sm:pl-5 space-y-4">
+                        {sections.keyConcepts.length > 0 && (
+                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2.5">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-purple-300 flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-purple-500/25 border border-purple-400/40 text-purple-100 text-[11px]">
+                                A
                               </span>
-                              <span>{point}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
-                    )}
+                              <span>Classifications, Anatomy &amp; Mechanisms</span>
+                            </h3>
+                            <ul className="space-y-2.5 text-sm sm:text-[15px] text-white leading-relaxed">
+                              {sections.keyConcepts.map((point, idx) => (
+                                <li key={idx} className="flex items-start gap-2.5">
+                                  <span className="font-mono text-xs text-purple-300/90 mt-1 tabular-nums shrink-0">
+                                    {String(idx + 1).padStart(2, '0')}.
+                                  </span>
+                                  <span>{renderRichMedicalText(point)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        )}
 
-                    {sections.clinicalCorrelation && (
-                      <section className="pt-4 border-t border-slate-800/80">
-                        <h3 className="text-xs font-semibold tracking-wide text-amber-300 mb-1.5">
-                          Clinical Correlation
-                        </h3>
-                        <p className="text-sm sm:text-[15px] text-slate-200 leading-relaxed">
-                          {sections.clinicalCorrelation}
-                        </p>
-                      </section>
-                    )}
+                        {sections.clinicalCorrelation && (
+                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-rose-300 flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-rose-500/20 border border-rose-400/40 text-rose-100 text-[11px]">
+                                B
+                              </span>
+                              <span>Clinical Correlation &amp; Applied Pathology</span>
+                            </h3>
+                            <p className="text-sm sm:text-[15px] text-white leading-relaxed">
+                              {renderRichMedicalText(sections.clinicalCorrelation)}
+                            </p>
+                          </section>
+                        )}
 
-                    {sections.examPoints.length > 0 && (
-                      <section className="pt-4 border-t border-slate-800/80">
-                        <h3 className="text-xs font-semibold tracking-wide text-emerald-300 mb-2">
-                          High-Yield Exam Points
-                        </h3>
-                        <ul className="space-y-1.5 text-sm sm:text-[15px] text-slate-200 leading-relaxed">
-                          {sections.examPoints.map((pearl, idx) => (
-                            <li key={idx} className="flex items-start gap-2">
-                              <span className="text-teal-400 mt-0.5">•</span>
-                              <span>{pearl}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
+                        {sections.examPoints.length > 0 && (
+                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2.5">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-amber-300 flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-100 text-[11px]">
+                                C
+                              </span>
+                              <span>High-Yield Exam &amp; Viva Pearls</span>
+                            </h3>
+                            <ul className="space-y-2 text-sm sm:text-[15px] text-white leading-relaxed">
+                              {sections.examPoints.map((pearl, idx) => (
+                                <li key={idx} className="flex items-start gap-2.5">
+                                  <span className="text-emerald-300 mt-0.5 shrink-0">•</span>
+                                  <span>{renderRichMedicalText(pearl)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
 
-                <div className="pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-slate-400">
+                <div className="pt-3.5 border-t border-indigo-400/15 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs text-indigo-200/75">
                     <span>{msg.modelUsed || 'gemini-3.5-flash-lite'}</span>
                     {msg.fallbackUsed && (
                       <>
@@ -543,7 +662,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                   <button
                     type="button"
                     onClick={() => handleBubbleSpeechToggle(msg)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#181d36] hover:bg-indigo-900/70 border border-indigo-400/25 text-white transition-colors whitespace-nowrap shrink-0"
                   >
                     {isSpeaking ? (
                       <>
