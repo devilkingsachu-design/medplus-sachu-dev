@@ -1,0 +1,843 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Brain,
+  Camera,
+  Loader2,
+  Orbit,
+  Puzzle,
+  Send,
+  Sparkles,
+  Square,
+  Trash2,
+  Video,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { auth } from '../firebase';
+import {
+  AstraChatMessage,
+  AstraMediaAttachment,
+  AstraMode,
+  buildAstraWelcome,
+  encodeImageFileForAstra,
+  extractPenMotionFramesForAstra,
+  getAstraApiKey,
+  queryGptAstra,
+  sanitizeAstraErrorText,
+} from '../utils/astraClient';
+import { speakMedicalText, stopMedicalSpeech } from '../utils/medicalAiHelpers';
+import { extractStudentFirstName } from '../utils/userNameParser';
+
+interface GptAstraViewProps {
+  studentName?: string;
+  studentEmail?: string;
+}
+
+type PillVariant = 'purple' | 'red' | 'green' | 'amber';
+
+const ASTRA_PILL_CLASSES: Record<PillVariant, string> = {
+  purple:
+    'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-purple-500/20 text-purple-200 border-purple-400/40 shadow-[0_0_10px_rgba(168,85,247,0.25)] align-baseline',
+  red: 'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-rose-500/20 text-rose-200 border-rose-400/40 shadow-[0_0_10px_rgba(244,63,94,0.25)] align-baseline',
+  green:
+    'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-emerald-500/20 text-emerald-200 border-emerald-400/40 shadow-[0_0_10px_rgba(16,185,129,0.25)] align-baseline',
+  amber:
+    'inline-flex items-center px-2 py-0.5 mx-0.5 rounded-full text-xs font-semibold border bg-amber-500/20 text-amber-200 border-amber-400/40 shadow-[0_0_10px_rgba(245,158,11,0.25)] align-baseline',
+};
+
+function normalizeAstraPillColor(raw: string): PillVariant {
+  const lower = raw.toLowerCase();
+  if (lower === 'red' || lower === 'crimson' || lower === 'rose') return 'red';
+  if (lower === 'green' || lower === 'emerald') return 'green';
+  if (lower === 'amber' || lower === 'gold' || lower === 'yellow') return 'amber';
+  return 'purple';
+}
+
+function renderBoldInline(segment: string, keyPrefix: string): React.ReactNode {
+  const parts = segment.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-b-${idx}`} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={`${keyPrefix}-t-${idx}`}>{part}</React.Fragment>;
+  });
+}
+
+function renderAstraRichText(text: string): React.ReactNode {
+  if (!text) return null;
+  const pillRegex = /\[pill:([a-z]+):([^\]]+)\]/gi;
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let tokenIdx = 0;
+
+  while ((match = pillRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(
+        <React.Fragment key={`seg-${tokenIdx++}`}>
+          {renderBoldInline(text.slice(lastIndex, match.index), `seg-${tokenIdx}`)}
+        </React.Fragment>
+      );
+    }
+    const variant = normalizeAstraPillColor(match[1]);
+    const label = match[2].trim();
+    if (label) {
+      nodes.push(
+        <span key={`pill-${tokenIdx++}`} className={ASTRA_PILL_CLASSES[variant]}>
+          {label}
+        </span>
+      );
+    }
+    lastIndex = pillRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(
+      <React.Fragment key={`seg-${tokenIdx++}`}>
+        {renderBoldInline(text.slice(lastIndex), `seg-${tokenIdx}`)}
+      </React.Fragment>
+    );
+  }
+
+  return nodes.length > 0 ? nodes : text;
+}
+
+const PRESET_MODES: Array<{
+  id: AstraMode;
+  label: string;
+  shortDesc: string;
+  placeholder: string;
+  icon: React.ComponentType<{ className?: string }>;
+  accentClass: string;
+}> = [
+  {
+    id: 'reconstruct',
+    label: '🧩 Reconstruct & Correct Pieced Paper',
+    shortDesc: 'Stitch torn paper photos, highlight errors -> fixes & solve questions',
+    placeholder: 'Optional instructions (e.g., "Stitch these torn anatomy notes and solve Q2")...',
+    icon: Puzzle,
+    accentClass:
+      'border-purple-400/50 bg-purple-500/15 text-purple-100 shadow-[0_0_16px_rgba(168,85,247,0.22)]',
+  },
+  {
+    id: 'video',
+    label: '✍️ Decode Pen-Movement Video',
+    shortDesc: 'Track pen/finger stroke trajectories across video frames to decode words',
+    placeholder: 'Optional hint (e.g., "Decode the medical drug written in this air-writing clip")...',
+    icon: Video,
+    accentClass:
+      'border-cyan-400/50 bg-cyan-500/15 text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.22)]',
+  },
+  {
+    id: 'reasoning',
+    label: '🧠 Deep MBBS Reasoning',
+    shortDesc: 'Solve complex clinical vignettes & long essays with glowing study pills',
+    placeholder: 'Ask a complex clinical vignette, biochemistry pathway, or MBBS essay question...',
+    icon: Brain,
+    accentClass:
+      'border-amber-400/50 bg-amber-500/15 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.2)]',
+  },
+  {
+    id: 'fast',
+    label: '⚡ Quick Astra Recall',
+    shortDesc: 'Rapid text explanations & high-yield definitions',
+    placeholder: 'Ask any rapid-recall MBBS question...',
+    icon: Zap,
+    accentClass:
+      'border-emerald-400/50 bg-emerald-500/15 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.2)]',
+  },
+];
+
+const QUICK_PROMPTS = [
+  'Classify Amino Acids by side chain with metabolic fates & exceptions',
+  '62M smoker with hemoptysis, hyponatremia & central lung mass — trace diagnosis',
+  'Compare Myasthenia Gravis vs Lambert-Eaton Syndrome for MBBS Long Essay',
+  'Trace the Circle of Willis branches & Berry Aneurysm clinical presentation',
+];
+
+export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
+  const studentFirstName = extractStudentFirstName(
+    studentName ?? auth.currentUser?.displayName ?? undefined,
+    studentEmail ?? auth.currentUser?.email ?? undefined
+  );
+
+  const [mode, setMode] = useState<AstraMode>('reasoning');
+  const [messages, setMessages] = useState<AstraChatMessage[]>(() => [
+    {
+      id: 'astra-welcome',
+      role: 'assistant',
+      text: buildAstraWelcome(studentFirstName),
+      isWelcome: true,
+    },
+  ]);
+  const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<AstraMediaAttachment[]>([]);
+  const [preparingMedia, setPreparingMedia] = useState(false);
+  const [mediaStatusNotice, setMediaStatusNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const hasApiKey = Boolean(getAstraApiKey());
+  const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      stopMedicalSpeech();
+    };
+  }, []);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, loading]);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setPreparingMedia(true);
+    setMediaStatusNotice(null);
+    try {
+      const encoded = await Promise.all(files.slice(0, 8).map(encodeImageFileForAstra));
+      if (!mountedRef.current) return;
+      setAttachments((prev) => [...prev, ...encoded].slice(0, 10));
+      setMode('reconstruct');
+      setMediaStatusNotice(
+        `Loaded ${encoded.length} paper photo${encoded.length > 1 ? 's' : ''} for GPT Astra reconstruction.`
+      );
+    } catch (err) {
+      setMediaStatusNotice(
+        err instanceof Error
+          ? sanitizeAstraErrorText(err.message)
+          : 'GPT Astra could not process one of the selected photos.'
+      );
+    } finally {
+      if (mountedRef.current) setPreparingMedia(false);
+    }
+  };
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPreparingMedia(true);
+    setMediaStatusNotice(null);
+    try {
+      const frames = await extractPenMotionFramesForAstra(file, 10);
+      if (!mountedRef.current) return;
+      setAttachments((prev) => [...prev.filter((a) => a.kind !== 'video-frame'), ...frames]);
+      setMode('video');
+      setMediaStatusNotice(
+        `Extracted ${frames.length} pen-movement trajectory frames from "${file.name}".`
+      );
+    } catch (err) {
+      setMediaStatusNotice(
+        err instanceof Error
+          ? sanitizeAstraErrorText(err.message)
+          : 'GPT Astra could not decode the uploaded video.'
+      );
+    } finally {
+      if (mountedRef.current) setPreparingMedia(false);
+    }
+  };
+
+  const handleRemoveAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleToggleSpeech = (msg: AstraChatMessage) => {
+    if (speakingId === msg.id) {
+      stopMedicalSpeech();
+      setSpeakingId(null);
+      return;
+    }
+    const textToSpeak = msg.spokenText || msg.response?.spokenSummary || msg.text;
+    if (!textToSpeak) return;
+    speakMedicalText(textToSpeak, {
+      muted: false,
+      isRoast: Boolean(msg.isRefusal),
+      onStart: () => setSpeakingId(msg.id),
+      onEnd: () => setSpeakingId((curr) => (curr === msg.id ? null : curr)),
+    });
+  };
+
+  const handleSubmit = async (overridePrompt?: string, overrideMode?: AstraMode) => {
+    const effectiveMode = overrideMode ?? mode;
+    const trimmed = (overridePrompt ?? input).trim();
+    if ((!trimmed && attachments.length === 0) || loading || preparingMedia) return;
+
+    stopMedicalSpeech();
+    setSpeakingId(null);
+
+    const attachedSnapshot = [...attachments];
+    const displayPrompt =
+      trimmed ||
+      (effectiveMode === 'reconstruct'
+        ? 'Reconstruct and correct these pieced paper fragments.'
+        : effectiveMode === 'video'
+          ? 'Decode the pen-movement strokes in these video frames.'
+          : 'Analyze attached study material.');
+
+    const userMsg: AstraChatMessage = {
+      id: `astra-user-${Date.now()}`,
+      role: 'user',
+      text: displayPrompt,
+      mode: effectiveMode,
+      attachments: attachedSnapshot.map((a) => ({
+        id: a.id,
+        name: a.name,
+        previewUrl: a.previewUrl,
+        kind: a.kind,
+      })),
+    };
+
+    const historyPayload = messages
+      .filter((m) => !m.isWelcome && !m.isError)
+      .slice(-4)
+      .map((m) => ({
+        role: m.role,
+        text:
+          m.role === 'assistant'
+            ? m.response?.spokenSummary || m.response?.summary || m.text
+            : m.text,
+      }));
+
+    setMessages((prev) => [...prev, userMsg]);
+    if (!overridePrompt) setInput('');
+    setAttachments([]);
+    setMediaStatusNotice(null);
+    setLoading(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const result = await queryGptAstra({
+        prompt: trimmed,
+        mode: effectiveMode,
+        studentFirstName,
+        attachments: attachedSnapshot,
+        history: historyPayload,
+        signal: controller.signal,
+      });
+
+      if (!mountedRef.current) return;
+
+      if (!result.isMedicalOrStudy) {
+        const refusalId = `astra-ai-${Date.now()}`;
+        const refusalMsg: AstraChatMessage = {
+          id: refusalId,
+          role: 'assistant',
+          text: result.refusalMessage || 'Please ask a medical or MBBS study question.',
+          isRefusal: true,
+          response: result,
+          spokenText: result.spokenSummary,
+        };
+        setMessages((prev) => [...prev, refusalMsg]);
+        if (!muted && result.spokenSummary) {
+          speakMedicalText(result.spokenSummary, {
+            muted: false,
+            isRoast: true,
+            onStart: () => setSpeakingId(refusalId),
+            onEnd: () => setSpeakingId((curr) => (curr === refusalId ? null : curr)),
+          });
+        }
+        return;
+      }
+
+      const aiId = `astra-ai-${Date.now()}`;
+      const aiMsg: AstraChatMessage = {
+        id: aiId,
+        role: 'assistant',
+        text: displayPrompt,
+        mode: effectiveMode,
+        response: result,
+        spokenText: result.spokenSummary,
+      };
+      setMessages((prev) => [...prev, aiMsg]);
+
+      if (!muted && result.spokenSummary) {
+        speakMedicalText(result.spokenSummary, {
+          muted: false,
+          onStart: () => setSpeakingId(aiId),
+          onEnd: () => setSpeakingId((curr) => (curr === aiId ? null : curr)),
+        });
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const errText =
+        err instanceof Error
+          ? sanitizeAstraErrorText(err.message)
+          : 'GPT Astra encountered an unexpected error. Please retry.';
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `astra-err-${Date.now()}`,
+          role: 'assistant',
+          text: errText,
+          isError: true,
+        },
+      ]);
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      if (mountedRef.current) setLoading(false);
+    }
+  };
+
+  const handlePresetClick = (presetId: AstraMode) => {
+    setMode(presetId);
+    if (attachments.length > 0 && (presetId === 'reconstruct' || presetId === 'video')) {
+      void handleSubmit(input.trim() || undefined, presetId);
+    }
+  };
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void handleSubmit();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSubmit();
+    }
+  };
+
+  return (
+    <div className="min-h-[calc(100vh-4rem)] bg-[#090d1c] text-white flex flex-col">
+      {/* Top GPT Astra Cosmic Studio Header */}
+      <div className="border-b border-indigo-500/20 bg-gradient-to-r from-[#0e1329] via-[#141834] to-[#1a1333] px-4 sm:px-6 py-4">
+        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500/30 to-indigo-500/30 border border-purple-400/50 shadow-[0_0_20px_rgba(168,85,247,0.35)] flex items-center justify-center shrink-0">
+              <Orbit className="w-5 h-5 text-purple-200" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-bold tracking-tight font-display text-white">
+                  GPT Astra
+                </h1>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-purple-400/40 bg-purple-500/20 text-purple-200 shadow-[0_0_12px_rgba(168,85,247,0.3)]">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Astra Vision &amp; Reasoning</span>
+                </span>
+              </div>
+              <p className="text-xs text-indigo-200/80 mt-0.5 truncate">
+                Hi {studentFirstName} · Torn-paper reconstruction, pen-motion decoding &amp; MBBS clinical reasoning
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMuted((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    stopMedicalSpeech();
+                    setSpeakingId(null);
+                  }
+                  return next;
+                });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                muted
+                  ? 'bg-[#121629] border-indigo-400/25 text-indigo-200/80 hover:text-white'
+                  : 'bg-purple-500/20 border-purple-400/45 text-purple-100'
+              }`}
+            >
+              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              <span>{muted ? 'Voice Off' : 'Voice On'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Prominent Media Upload Bar + One-Tap Preset Modes */}
+      <div className="border-b border-indigo-500/20 bg-[#0e1226] px-4 sm:px-6 py-3.5">
+        <div className="max-w-5xl mx-auto space-y-3">
+          {/* Upload Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => void handlePhotoUpload(e)}
+              />
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*"
+                className="hidden"
+                onChange={(e) => void handleVideoUpload(e)}
+              />
+
+              <button
+                type="button"
+                disabled={preparingMedia || loading}
+                onClick={() => photoInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border border-purple-400/45 bg-purple-500/15 hover:bg-purple-500/25 text-purple-100 shadow-[0_0_14px_rgba(168,85,247,0.2)] transition-colors disabled:opacity-50"
+              >
+                <Camera className="w-4 h-4 text-purple-300" />
+                <span>📷 Upload Torn Paper Photos</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={preparingMedia || loading}
+                onClick={() => videoInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border border-cyan-400/45 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.2)] transition-colors disabled:opacity-50"
+              >
+                <Video className="w-4 h-4 text-cyan-300" />
+                <span>🎥 Pen-Movement Video</span>
+              </button>
+            </div>
+
+            {preparingMedia && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-purple-200">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>GPT Astra is preparing media frames...</span>
+              </span>
+            )}
+            {!preparingMedia && mediaStatusNotice && (
+              <span className="text-xs text-emerald-300">{mediaStatusNotice}</span>
+            )}
+          </div>
+
+          {/* One-Tap Preset Mode Selector */}
+          <div className="flex flex-wrap items-center gap-2">
+            {PRESET_MODES.map((preset) => {
+              const isSelected = mode === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handlePresetClick(preset.id)}
+                  title={preset.shortDesc}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    isSelected
+                      ? preset.accentClass
+                      : 'border-indigo-400/20 bg-[#121629] text-indigo-200/80 hover:text-white hover:border-indigo-400/40'
+                  }`}
+                >
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Staged Media Thumbnails */}
+          {attachments.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto pt-1 pb-0.5">
+              {attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="relative group shrink-0 rounded-lg border border-purple-400/40 bg-[#121629] p-1"
+                >
+                  <img
+                    src={att.previewUrl}
+                    alt={att.name}
+                    className="w-14 h-14 object-cover rounded"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveAttachment(att.id)}
+                    aria-label={`Remove ${att.name}`}
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow hover:bg-rose-500"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                  <div className="text-[10px] text-indigo-200 truncate max-w-[56px] mt-0.5">
+                    {att.kind === 'video-frame' ? 'Frame' : 'Photo'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Main Conversation Workspace */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+        <div className="max-w-5xl mx-auto space-y-5">
+          {!hasApiKey && (
+            <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              GPT Astra requires its dedicated key: configure <code className="font-mono text-amber-100">VITE_ASTRA_API_KEY</code> in environment settings to enable live Astra Vision &amp; Reasoning.
+            </div>
+          )}
+
+          {messages.map((msg) => {
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="flex justify-end">
+                  <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl bg-indigo-950/75 border border-purple-400/35 px-4 py-3 space-y-2.5 text-sm sm:text-base text-white">
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {msg.attachments.map((att) => (
+                          <img
+                            key={att.id}
+                            src={att.previewUrl}
+                            alt={att.name}
+                            className="w-16 h-16 object-cover rounded-lg border border-purple-400/40"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <p className="leading-relaxed">{msg.text}</p>
+                  </div>
+                </div>
+              );
+            }
+
+            if (msg.isWelcome || msg.isRefusal || msg.isError) {
+              const isSpeaking = speakingId === msg.id;
+              return (
+                <div
+                  key={msg.id}
+                  className={`rounded-2xl border p-4 sm:p-5 ${
+                    msg.isError
+                      ? 'bg-rose-950/35 border-rose-500/40 text-rose-100'
+                      : msg.isRefusal
+                        ? 'bg-amber-950/30 border-amber-500/40 text-amber-100'
+                        : 'bg-[#121629] border-indigo-400/25 text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-300">
+                      <Orbit className="w-3.5 h-3.5" />
+                      <span>GPT Astra</span>
+                    </span>
+                    {!msg.isError && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSpeech(msg)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-[#181d36] hover:bg-indigo-900/70 border border-indigo-400/25 text-white"
+                      >
+                        {isSpeaking ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                        <span>{isSpeaking ? 'Stop' : 'Listen'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-sm sm:text-[15px] leading-relaxed">{msg.text}</p>
+                </div>
+              );
+            }
+
+            const resp = msg.response;
+            const isSpeaking = speakingId === msg.id;
+
+            return (
+              <article
+                key={msg.id}
+                className="rounded-2xl border border-indigo-400/25 bg-[#121629] p-4 sm:p-6 space-y-5 text-white shadow-[0_14px_40px_rgba(6,8,22,0.65)]"
+              >
+                {/* Top Exam-Importance Badge Row + Pure GPT Astra Branding */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-indigo-400/15">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border border-amber-400/40 bg-amber-500/15 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.22)]">
+                      {resp?.examImportance || '★★★ High-Yield / Long Essay'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border border-purple-400/40 bg-purple-500/20 text-purple-200 shadow-[0_0_10px_rgba(168,85,247,0.25)]">
+                      <Orbit className="w-3 h-3" />
+                      <span>{resp?.engineBadge || 'GPT Astra'}</span>
+                    </span>
+                  </div>
+                  <span className="text-xs font-medium text-indigo-200/80 truncate max-w-full sm:max-w-[45%]">
+                    {msg.text}
+                  </span>
+                </div>
+
+                {resp && (
+                  <div className="space-y-4">
+                    {/* Highlighted Summary Callout Banner */}
+                    {resp.summary && (
+                      <section className="rounded-xl border border-purple-500/50 bg-purple-950/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(168,85,247,0.14)]">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300 mb-1.5">
+                          GPT Astra Core Summary
+                        </div>
+                        <p className="text-sm sm:text-[15px] text-white leading-relaxed">
+                          {renderAstraRichText(resp.summary)}
+                        </p>
+                      </section>
+                    )}
+
+                    {/* Subtle ▼ Breakdown Divider */}
+                    {(resp.sectionA.items.length > 0 ||
+                      resp.sectionB.content ||
+                      resp.sectionC.items.length > 0) && (
+                      <div className="flex items-center gap-3 py-0.5 select-none" aria-hidden="true">
+                        <div className="h-px flex-1 bg-purple-500/35" />
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-purple-300/90">
+                          <span>▼</span>
+                          <span>Astra Breakdown</span>
+                        </span>
+                        <div className="h-px flex-1 bg-purple-500/35" />
+                      </div>
+                    )}
+
+                    {/* Structured A, B, C Sections with Continuous Glowing Left-Accent Border */}
+                    {(resp.sectionA.items.length > 0 ||
+                      resp.sectionB.content ||
+                      resp.sectionC.items.length > 0) && (
+                      <div className="border-l-2 border-purple-400 shadow-[-2px_0_12px_rgba(192,132,252,0.28)] pl-4 sm:pl-5 space-y-4">
+                        {resp.sectionA.items.length > 0 && (
+                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2.5">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-purple-300 flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-purple-500/25 border border-purple-400/40 text-purple-100 text-[11px]">
+                                A
+                              </span>
+                              <span>{resp.sectionA.title}</span>
+                            </h3>
+                            <ul className="space-y-2.5 text-sm sm:text-[15px] text-white leading-relaxed">
+                              {resp.sectionA.items.map((item, idx) => (
+                                <li key={idx} className="flex items-start gap-2.5">
+                                  <span className="font-mono text-xs text-purple-300/90 mt-1 tabular-nums shrink-0">
+                                    {String(idx + 1).padStart(2, '0')}.
+                                  </span>
+                                  <span>{renderAstraRichText(item)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        )}
+
+                        {resp.sectionB.content && (
+                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-rose-300 flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-rose-500/20 border border-rose-400/40 text-rose-100 text-[11px]">
+                                B
+                              </span>
+                              <span>{resp.sectionB.title}</span>
+                            </h3>
+                            <p className="text-sm sm:text-[15px] text-white leading-relaxed">
+                              {renderAstraRichText(resp.sectionB.content)}
+                            </p>
+                          </section>
+                        )}
+
+                        {resp.sectionC.items.length > 0 && (
+                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2.5">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-amber-300 flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-100 text-[11px]">
+                                C
+                              </span>
+                              <span>{resp.sectionC.title}</span>
+                            </h3>
+                            <ul className="space-y-2 text-sm sm:text-[15px] text-white leading-relaxed">
+                              {resp.sectionC.items.map((pearl, idx) => (
+                                <li key={idx} className="flex items-start gap-2.5">
+                                  <span className="text-emerald-300 mt-0.5 shrink-0">•</span>
+                                  <span>{renderAstraRichText(pearl)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-3.5 border-t border-indigo-400/15 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs font-medium text-purple-300/85">GPT Astra</span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSpeech(msg)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#181d36] hover:bg-indigo-900/70 border border-indigo-400/25 text-white transition-colors"
+                  >
+                    {isSpeaking ? (
+                      <>
+                        <Square className="w-3.5 h-3.5" />
+                        <span>Stop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Listen</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+
+          {messages.length === 1 && !loading && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-purple-300/80">
+                Try Deep MBBS Reasoning Prompts
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {QUICK_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void handleSubmit(q, 'reasoning')}
+                    className="text-left px-4 py-3 rounded-xl border border-indigo-400/20 bg-[#121629] hover:border-purple-400/50 hover:bg-[#181d36] text-sm text-indigo-100 transition-colors"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {loading && (
+            <div className="rounded-2xl border border-purple-400/35 bg-[#121629] p-5 flex items-center gap-3 text-sm text-purple-100 shadow-[0_0_24px_rgba(168,85,247,0.16)]">
+              <Loader2 className="w-4 h-4 text-purple-300 animate-spin shrink-0" />
+              <span>GPT Astra is analyzing...</span>
+            </div>
+          )}
+
+          <div ref={scrollEndRef} />
+        </div>
+      </div>
+
+      {/* Bottom Composer */}
+      <div className="border-t border-indigo-500/20 bg-[#0d1122] px-4 sm:px-6 py-3.5">
+        <form onSubmit={handleFormSubmit} className="max-w-5xl mx-auto flex items-end gap-2.5">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            rows={1}
+            placeholder={activePreset.placeholder}
+            aria-label="Ask GPT Astra"
+            className="flex-1 resize-none rounded-xl border border-indigo-400/30 bg-[#121629] px-4 py-3 text-sm sm:text-base text-white placeholder:text-indigo-200/45 focus:outline-none focus:border-purple-400 max-h-32"
+          />
+          <button
+            type="submit"
+            disabled={(!input.trim() && attachments.length === 0) || loading || preparingMedia}
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_16px_rgba(168,85,247,0.3)] transition-all whitespace-nowrap shrink-0"
+          >
+            <Send className="w-4 h-4" />
+            <span className="hidden sm:inline">Ask GPT Astra</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

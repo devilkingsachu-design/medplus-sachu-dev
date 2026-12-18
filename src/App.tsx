@@ -9,6 +9,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingMedicalAiButton } from './components/FloatingMedicalAiButton';
 import { GlobalQuizModal } from './components/GlobalQuizModal';
 import { GoogleLoginGate } from './components/GoogleLoginGate';
+import { GptAstraView } from './components/GptAstraView';
 import { MedicalAiView } from './components/MedicalAiView';
 import { MedicalImageLibrary } from './components/MedicalImageLibrary';
 import { OsceVivaHub } from './components/OsceVivaHub';
@@ -63,6 +64,7 @@ type AppView =
   | 'atlas3d'
   | 'library'
   | 'osce'
+  | 'gptAstra'
   | 'saved'
   | 'study'
   | 'subjects19'
@@ -596,6 +598,7 @@ export default function App() {
     { id: 'atlas3d', label: '3D Atlas' },
     { id: 'library', label: 'Image Library' },
     { id: 'osce', label: 'OSCE & Viva' },
+    { id: 'gptAstra', label: 'GPT Astra' },
     { id: 'saved', label: 'Saved Views' },
     { id: 'study', label: 'Study Timer' },
     { id: 'subjects19', label: 'NMC Question Answer' },
@@ -619,6 +622,22 @@ export default function App() {
         <nav className="hidden md:flex items-center gap-3 lg:gap-4 text-xs lg:text-[13px] font-medium overflow-x-auto min-w-0">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
+            if (item.id === 'gptAstra') {
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveView(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 text-xs font-semibold border transition-all ${
+                    isActive
+                      ? 'bg-[#121629] text-purple-100 border-purple-400 shadow-[0_0_16px_rgba(168,85,247,0.45)]'
+                      : 'bg-gradient-to-r from-[#121629] to-indigo-950 text-purple-200 border-purple-400/50 hover:border-purple-300 shadow-[0_0_10px_rgba(168,85,247,0.22)]'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-purple-300 shadow-[0_0_8px_rgba(216,180,254,0.9)]" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            }
             return (
               <button
                 key={item.id}
@@ -801,6 +820,13 @@ export default function App() {
           <OsceVivaHub
             onOpen3DStructure={handleOpen3DStructure}
             onOpenImage={handleOpenImage}
+          />
+        )}
+
+        {activeView === 'gptAstra' && (
+          <GptAstraView
+            studentName={userProfile.name}
+            studentEmail={userProfile.email}
           />
         )}
 

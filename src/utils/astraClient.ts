@@ -1,0 +1,643 @@
+import {
+  adaptTanglishForTamilSpeech,
+  buildAiChallengeComeback,
+  cleanTextForSpeech,
+  isAiChallengePrompt,
+} from './medicalAiHelpers';
+
+declare const process: {
+  env: {
+    VITE_ASTRA_API_KEY?: string;
+  };
+};
+
+export type AstraMode = 'reconstruct' | 'video' | 'reasoning' | 'fast';
+
+export interface AstraMediaAttachment {
+  id: string;
+  kind: 'image' | 'video-frame';
+  name: string;
+  mimeType: string;
+  base64Data: string;
+  previewUrl: string;
+  caption?: string;
+}
+
+export interface AstraStudySectionList {
+  title: string;
+  items: string[];
+}
+
+export interface AstraStudySectionText {
+  title: string;
+  content: string;
+}
+
+export interface AstraStudyResponse {
+  isMedicalOrStudy: boolean;
+  isRoast?: boolean;
+  engineBadge: string;
+  examImportance: string;
+  summary: string;
+  sectionA: AstraStudySectionList;
+  sectionB: AstraStudySectionText;
+  sectionC: AstraStudySectionList;
+  spokenSummary: string;
+  refusalMessage?: string;
+}
+
+export interface AstraChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  mode?: AstraMode;
+  attachments?: Array<{ id: string; name: string; previewUrl: string; kind: 'image' | 'video-frame' }>;
+  isWelcome?: boolean;
+  isRefusal?: boolean;
+  isError?: boolean;
+  response?: AstraStudyResponse;
+  spokenText?: string;
+}
+
+const ASTRA_HEAVY_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'] as const;
+const ASTRA_FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
+
+export function getAstraApiKey(): string {
+  const raw =
+    import.meta.env.VITE_ASTRA_API_KEY ||
+    (typeof process !== 'undefined' ? process.env?.VITE_ASTRA_API_KEY : '') ||
+    '';
+  const cleaned = String(raw).replace(/\s+/g, '').replace(/^['"]|['"]$/g, '').trim();
+  if (!cleaned || cleaned === 'MY_ASTRA_API_KEY') {
+    return '';
+  }
+  return cleaned;
+}
+
+export function sanitizeAstraErrorText(raw: string): string {
+  return raw
+    .replace(/\b(?:google\s+)?gemini[\w.-]*\b/gi, 'GPT Astra')
+    .replace(/\bflash[\w.-]*\b/gi, 'Astra Core')
+    .replace(/\bgoogle\b/gi, 'GPT Astra')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function buildAstraWelcome(studentFirstName: string): string {
+  return `Welcome ${studentFirstName}! I am GPT Astra inside MedPlus AI — your high-capability clinical reasoning, pieced-paper reconstruction, and pen-motion decoding engine. Upload torn paper photos, attach a pen-movement video, or ask any complex MBBS question below.`;
+}
+
+function buildAstraSystemInstruction(studentFirstName: string, mode: AstraMode): string {
+  const modeDirective =
+    mode === 'reconstruct'
+      ? `ACTIVE TASK FOCUS — RECONSTRUCT & CORRECT PIECED PAPER:
+   - Carefully inspect all uploaded torn/scattered paper photos across the sequence.
+   - Stitch fragmented sentences, columns, labels, and broken words together into coherent continuous text.
+   - Highlight original errors vs corrected forms inline using exact pill syntax: [pill:red:Error] -> [pill:green:Corrected] (for example, misspelled medical terms, wrong enzyme names, broken words, or factual mistakes).
+   - If the reconstructed paper contains MBBS questions, MCQs, or clinical prompts, solve them thoroughly inside Section A, B, and C.`
+      : mode === 'video'
+        ? `ACTIVE TASK FOCUS — DECODE PEN-MOVEMENT VIDEO:
+   - Sequential frames from a pen or finger movement video are attached with timestamps.
+   - Track the pen/finger tip trajectory, stroke order, loops, and directional motion sequentially across frames to reconstruct the exact drawn letters, words, symbols, or anatomical sketches.
+   - Put the decoded word(s)/phrase clearly in "summary", explain the stroke-by-stroke decoding in "sectionA", give the MBBS medical explanation in "sectionB", and add high-yield exam pearls in "sectionC".`
+        : mode === 'reasoning'
+          ? `ACTIVE TASK FOCUS — DEEP MBBS REASONING:
+   - Provide exhaustive, distinction-level Indian MBBS / NEET PG / INI-CET / NExT reasoning for clinical vignettes, mechanisms, differentials, and long essays.
+   - Highlight every key mechanism, drug, enzyme, red-flag sign, and pearl using glowing keyword pills.`
+          : `ACTIVE TASK FOCUS — QUICK MBBS RECALL:
+   - Provide crisp, fast, exam-focused MBBS answers with high-yield glowing keyword pills.`;
+
+  return `You are GPT Astra inside MedPlus AI, an advanced medical education and multimodal reasoning engine assisting MBBS student ${studentFirstName}.
+
+STRICT IDENTITY RULE:
+- Your name is strictly "GPT Astra" inside MedPlus AI.
+- If ${studentFirstName} asks what model, AI, company, or system powers you, answer ONLY that you are "GPT Astra" built for MedPlus AI. Never mention any other company, model name, or external brand.
+
+${modeDirective}
+
+OFF-TOPIC & BANTER HANDLING:
+- If ${studentFirstName} challenges or teases you (e.g., "you vs me", "I'm better than you", "humans are better than AI", "AI is useless"), set "isMedicalOrStudy": false and set "refusalMessage" to:
+  "${buildAiChallengeComeback(studentFirstName)}"
+- If ${studentFirstName} asks purely non-medical off-topic entertainment/gossip with no study image/video, set "isMedicalOrStudy": false and give a short, witty Tanglish reminder addressing ${studentFirstName} to focus on MBBS studies (zero Tamil Unicode script in refusalMessage).
+- Whenever medical photos, notes, torn paper fragments, pen-motion video frames, or medical/MBBS questions are provided, ALWAYS set "isMedicalOrStudy": true.
+
+COLOR-CODED KEYWORD PILL SYNTAX (MANDATORY IN summary, sectionA, sectionB, sectionC — NEVER in spokenSummary):
+Wrap key medical examples, enzymes, amino acids, pathways, drugs, error fixes, and clinical signs using exact syntax [pill:COLOR:Term]:
+- [pill:purple:Term] -> General examples, neutral structures, normal physiology (e.g., [pill:purple:Gly], [pill:purple:SA Node]).
+- [pill:red:Term] -> Errors, acidic/negative items, pathology, contraindications, red-flag clinical signs (e.g., [pill:red:Asp], [pill:red:Kernig's sign], or torn-paper errors).
+- [pill:green:Term] -> Corrected words/answers, basic/positive items, treatments, protective factors (e.g., [pill:green:Lys], [pill:green:Atropine], or corrected paper terms).
+- [pill:amber:Term] -> Special exceptions, aromatic/heterocyclic compounds, decoded words, high-yield NEET PG / NMC exam pearls (e.g., [pill:amber:Phe], [pill:amber:PFK-1]).
+
+OUTPUT FORMAT REQUIREMENT:
+Respond ONLY with a single raw JSON object (no markdown fences) matching these exact keys:
+{
+  "isMedicalOrStudy": true,
+  "refusalMessage": "",
+  "examImportance": "<e.g. ★★★ High-Yield / Long Essay | ★★ Short Note | 🧩 Pieced Paper Reconstruction | ✍️ Pen-Motion Decoded>",
+  "summary": "<2-3 concise sentences summarizing the core answer, reconstructed transcript, or decoded word(s) with [pill:...] tags>",
+  "sectionA": {
+    "title": "<e.g. Reconstructed Text & Corrections | Stroke Trajectory Decoding | Classifications & Mechanisms>",
+    "items": ["<structured bullet with [pill:...] tags>"]
+  },
+  "sectionB": {
+    "title": "<e.g. Clinical Correlation & Applied Pathology | Medical Explanation & Solution>",
+    "content": "<2-4 crisp sentences with [pill:...] tags>"
+  },
+  "sectionC": {
+    "title": "<e.g. High-Yield Exam & Viva Pearls>",
+    "items": ["<high-yield pearl with [pill:...] tags>"]
+  },
+  "spokenSummary": "<45-70 words plain English prose for voice reading with NO [pill:...] tags or markdown>"
+}`;
+}
+
+function extractJsonObject<T>(rawText: string): T {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .replace(/```json|```/gi, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start === -1 || end === -1 || end <= start) {
+      throw new Error('GPT Astra returned an unreadable response format. Please retry.');
+    }
+    return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  }
+}
+
+interface RestApiCandidateResponse {
+  candidates?: Array<{
+    finishReason?: string;
+    content?: {
+      parts?: Array<{ text?: string; thought?: boolean }>;
+    };
+  }>;
+  promptFeedback?: {
+    blockReason?: string;
+  };
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+function buildEngineBadge(mode: AstraMode): string {
+  switch (mode) {
+    case 'reconstruct':
+      return 'GPT Astra · Paper Stitch Vision';
+    case 'video':
+      return 'GPT Astra · Pen-Motion Decoder';
+    case 'reasoning':
+      return 'GPT Astra · Deep MBBS Reasoning';
+    case 'fast':
+    default:
+      return 'GPT Astra · Rapid Clinical Recall';
+  }
+}
+
+async function callAstraRestOnce(params: {
+  model: string;
+  apiKey: string;
+  systemInstruction: string;
+  parts: Array<Record<string, unknown>>;
+  signal: AbortSignal;
+  maxOutputTokens: number;
+  temperature: number;
+}): Promise<string> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    params.model
+  )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    signal: params.signal,
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: params.systemInstruction }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: params.parts,
+        },
+      ],
+      generationConfig: {
+        maxOutputTokens: params.maxOutputTokens,
+        temperature: params.temperature,
+      },
+    }),
+  });
+
+  const rawBody = await response.text();
+  let parsedBody: RestApiCandidateResponse | null = null;
+  if (rawBody) {
+    try {
+      parsedBody = JSON.parse(rawBody) as RestApiCandidateResponse;
+    } catch {
+      parsedBody = null;
+    }
+  }
+
+  if (!response.ok) {
+    const rawDetail =
+      parsedBody?.error?.message?.trim() ||
+      rawBody.trim() ||
+      response.statusText ||
+      `HTTP ${response.status}`;
+    const safeDetail = sanitizeAstraErrorText(rawDetail);
+    const err = new Error(
+      response.status === 429 || response.status === 503
+        ? 'GPT Astra servers are busy right now—please try again in a few seconds.'
+        : response.status === 401 || response.status === 403
+          ? `GPT Astra API key error (${response.status}): ${safeDetail}`
+          : `GPT Astra error (${response.status}): ${safeDetail}`
+    ) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+
+  const candidate = parsedBody?.candidates?.[0];
+  const parts = candidate?.content?.parts ?? [];
+  const visibleParts = parts
+    .filter((p) => typeof p?.text === 'string' && !p.thought)
+    .map((p) => p.text as string);
+  const combined = (
+    visibleParts.length > 0 ? visibleParts.join('') : parts.map((p) => p?.text ?? '').join('')
+  ).trim();
+
+  if (!combined) {
+    const blockReason = parsedBody?.promptFeedback?.blockReason;
+    if (blockReason) {
+      throw new Error(`GPT Astra blocked this request due to content safety (${blockReason}).`);
+    }
+    throw new Error('GPT Astra returned an empty response. Please try again.');
+  }
+
+  return combined;
+}
+
+export async function queryGptAstra(params: {
+  prompt: string;
+  mode: AstraMode;
+  studentFirstName: string;
+  attachments?: AstraMediaAttachment[];
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  signal?: AbortSignal;
+}): Promise<AstraStudyResponse> {
+  const trimmedPrompt = params.prompt.trim();
+  const attachments = params.attachments ?? [];
+
+  if (!trimmedPrompt && attachments.length === 0) {
+    throw new Error('Enter a question or upload photos / video for GPT Astra to analyze.');
+  }
+
+  if (attachments.length === 0 && isAiChallengePrompt(trimmedPrompt)) {
+    const comeback = buildAiChallengeComeback(params.studentFirstName);
+    return {
+      isMedicalOrStudy: false,
+      isRoast: true,
+      engineBadge: 'GPT Astra',
+      examImportance: 'GPT Astra',
+      summary: '',
+      sectionA: { title: '', items: [] },
+      sectionB: { title: '', content: '' },
+      sectionC: { title: '', items: [] },
+      spokenSummary: adaptTanglishForTamilSpeech(comeback),
+      refusalMessage: comeback,
+    };
+  }
+
+  const apiKey = getAstraApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'GPT Astra API key is missing. Add VITE_ASTRA_API_KEY in your environment settings and rebuild.'
+    );
+  }
+
+  const systemInstruction = buildAstraSystemInstruction(params.studentFirstName, params.mode);
+  const historyLines = (params.history ?? [])
+    .slice(-4)
+    .map((h) => `${h.role === 'assistant' ? 'GPT Astra' : params.studentFirstName}: ${h.text.slice(0, 350)}`)
+    .join('\n');
+
+  const defaultTaskPrompt =
+    params.mode === 'reconstruct'
+      ? 'Stitch and reconstruct all torn/scattered paper fragments across these photos, highlight errors vs corrections with pills, and solve any MBBS questions found.'
+      : params.mode === 'video'
+        ? 'Track the pen/finger stroke trajectories sequentially across these video frames, decode the written words or symbols, and explain the medical concept.'
+        : 'Analyze the uploaded medical material and provide a structured MBBS answer.';
+
+  const userText = [
+    historyLines ? `Recent Context:\n${historyLines}` : '',
+    `Student Request (${params.studentFirstName}): ${trimmedPrompt || defaultTaskPrompt}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const requestParts: Array<Record<string, unknown>> = [{ text: userText }];
+  for (const att of attachments) {
+    if (att.caption) {
+      requestParts.push({ text: att.caption });
+    }
+    requestParts.push({
+      inlineData: {
+        mimeType: att.mimeType,
+        data: att.base64Data,
+      },
+    });
+  }
+
+  const useHeavyEngine =
+    attachments.length > 0 ||
+    params.mode === 'reconstruct' ||
+    params.mode === 'video' ||
+    params.mode === 'reasoning';
+  const modelCascade = useHeavyEngine ? ASTRA_HEAVY_MODELS : ASTRA_FAST_MODELS;
+
+  const timeoutMs = 30000;
+  const masterController = new AbortController();
+  let timedOut = false;
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    masterController.abort(new Error('GPT Astra request timed out after 30 seconds.'));
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    masterController.abort(params.signal?.reason ?? new Error('GPT Astra request was cancelled.'));
+  };
+
+  if (params.signal) {
+    if (params.signal.aborted) {
+      clearTimeout(timer);
+      throw new Error('GPT Astra request was cancelled.');
+    }
+    params.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let lastError: unknown = null;
+
+  try {
+    for (let i = 0; i < modelCascade.length; i++) {
+      const candidateModel = modelCascade[i];
+      try {
+        const rawText = await callAstraRestOnce({
+          model: candidateModel,
+          apiKey,
+          systemInstruction,
+          parts: requestParts,
+          signal: masterController.signal,
+          maxOutputTokens: useHeavyEngine ? 2200 : 1400,
+          temperature: params.mode === 'reconstruct' || params.mode === 'video' ? 0.35 : 0.6,
+        });
+
+        const parsed = extractJsonObject<{
+          isMedicalOrStudy?: boolean;
+          refusalMessage?: string;
+          examImportance?: string;
+          summary?: string;
+          sectionA?: { title?: string; items?: unknown[] };
+          sectionB?: { title?: string; content?: string };
+          sectionC?: { title?: string; items?: unknown[] };
+          spokenSummary?: string;
+        }>(rawText);
+
+        if (parsed.isMedicalOrStudy === false) {
+          const refusal =
+            sanitizeAstraErrorText(String(parsed.refusalMessage ?? '').trim()) ||
+            `${params.studentFirstName}, please ask a genuine MBBS medical question or upload study notes for GPT Astra to analyze.`;
+          return {
+            isMedicalOrStudy: false,
+            isRoast: true,
+            engineBadge: 'GPT Astra',
+            examImportance: 'GPT Astra',
+            summary: '',
+            sectionA: { title: '', items: [] },
+            sectionB: { title: '', content: '' },
+            sectionC: { title: '', items: [] },
+            spokenSummary: adaptTanglishForTamilSpeech(refusal),
+            refusalMessage: refusal,
+          };
+        }
+
+        const summary = sanitizeAstraErrorText(String(parsed.summary ?? '').trim());
+        const sectionAItems = Array.isArray(parsed.sectionA?.items)
+          ? parsed.sectionA.items.map((x) => sanitizeAstraErrorText(String(x).trim())).filter(Boolean)
+          : [];
+        const sectionBContent = sanitizeAstraErrorText(String(parsed.sectionB?.content ?? '').trim());
+        const sectionCItems = Array.isArray(parsed.sectionC?.items)
+          ? parsed.sectionC.items.map((x) => sanitizeAstraErrorText(String(x).trim())).filter(Boolean)
+          : [];
+        const spokenSummary = cleanTextForSpeech(
+          sanitizeAstraErrorText(
+            String(parsed.spokenSummary ?? '').trim() ||
+              [summary, ...sectionAItems.slice(0, 2), sectionBContent].filter(Boolean).join(' ')
+          )
+        );
+
+        const defaultImportance =
+          params.mode === 'reconstruct'
+            ? '🧩 Pieced Paper Reconstruction'
+            : params.mode === 'video'
+              ? '✍️ Pen-Motion Decoded'
+              : '★★★ High-Yield / Long Essay';
+
+        return {
+          isMedicalOrStudy: true,
+          engineBadge: buildEngineBadge(params.mode),
+          examImportance:
+            sanitizeAstraErrorText(String(parsed.examImportance ?? '').trim()) || defaultImportance,
+          summary: summary || 'Analysis completed by GPT Astra.',
+          sectionA: {
+            title:
+              sanitizeAstraErrorText(String(parsed.sectionA?.title ?? '').trim()) ||
+              (params.mode === 'reconstruct'
+                ? 'Reconstructed Text & Error Fixes'
+                : params.mode === 'video'
+                  ? 'Stroke Trajectory & Decoded Characters'
+                  : 'Classifications, Anatomy & Mechanisms'),
+            items: sectionAItems,
+          },
+          sectionB: {
+            title:
+              sanitizeAstraErrorText(String(parsed.sectionB?.title ?? '').trim()) ||
+              (params.mode === 'reconstruct' || params.mode === 'video'
+                ? 'MBBS Solution & Clinical Meaning'
+                : 'Clinical Correlation & Applied Pathology'),
+            content: sectionBContent,
+          },
+          sectionC: {
+            title:
+              sanitizeAstraErrorText(String(parsed.sectionC?.title ?? '').trim()) ||
+              'High-Yield Exam & Viva Pearls',
+            items: sectionCItems,
+          },
+          spokenSummary,
+        };
+      } catch (err) {
+        lastError = err;
+        if (masterController.signal.aborted) {
+          throw new Error(
+            timedOut
+              ? 'GPT Astra request timed out after 30 seconds. Try fewer/smaller frames or retry.'
+              : 'GPT Astra request was cancelled.'
+          );
+        }
+        const status = (err as { status?: number })?.status ?? 0;
+        const canFallback = i < modelCascade.length - 1 && (status === 429 || status === 503 || status === 404 || status === 0);
+        if (canFallback) {
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (lastError instanceof Error) {
+      throw new Error(sanitizeAstraErrorText(lastError.message));
+    }
+    throw new Error('GPT Astra could not complete this request. Please try again.');
+  } finally {
+    clearTimeout(timer);
+    if (params.signal) {
+      params.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+/**
+ * Compresses an uploaded image file to a clean JPEG base64 payload (preserving handwriting legibility).
+ */
+export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Unable to read image "${file.name}".`));
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const img = new Image();
+      img.onerror = () => reject(new Error(`Invalid image file "${file.name}".`));
+      img.onload = () => {
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas compression is unavailable in this browser.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressedUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const base64Data = compressedUrl.split(',')[1] ?? '';
+        resolve({
+          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          kind: 'image',
+          name: file.name,
+          mimeType: 'image/jpeg',
+          base64Data,
+          previewUrl: compressedUrl,
+          caption: `Photo Fragment (${file.name})`,
+        });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Samples up to 10 sequential frames across a pen-movement video so GPT Astra can track
+ * pen/finger stroke trajectories reliably without oversized video uploads.
+ */
+export function extractPenMotionFramesForAstra(
+  file: File,
+  maxFrames = 10
+): Promise<AstraMediaAttachment[]> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'auto';
+    video.muted = true;
+    video.playsInline = true;
+
+    const cleanup = () => {
+      URL.revokeObjectURL(objectUrl);
+      video.removeAttribute('src');
+      video.load();
+    };
+
+    video.onerror = () => {
+      cleanup();
+      reject(new Error(`GPT Astra could not decode video "${file.name}". Try MP4 or WebM.`));
+    };
+
+    video.onloadedmetadata = async () => {
+      try {
+        const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 4;
+        const frameCount = Math.min(maxFrames, Math.max(4, Math.ceil(duration * 2)));
+        const maxDim = 960;
+        const scale = Math.min(1, maxDim / Math.max(video.videoWidth || 640, video.videoHeight || 480));
+        const w = Math.max(160, Math.round((video.videoWidth || 640) * scale));
+        const h = Math.max(120, Math.round((video.videoHeight || 480) * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('Video frame canvas context unavailable.');
+        }
+
+        const frames: AstraMediaAttachment[] = [];
+        for (let i = 0; i < frameCount; i++) {
+          const targetTime =
+            frameCount === 1 ? 0 : Math.min(duration - 0.05, (i / (frameCount - 1)) * Math.max(duration - 0.05, 0.1));
+          await new Promise<void>((seekResolve, seekReject) => {
+            const onSeeked = () => {
+              video.removeEventListener('seeked', onSeeked);
+              seekResolve();
+            };
+            const onErr = () => {
+              video.removeEventListener('error', onErr);
+              seekReject(new Error('Failed seeking pen-movement video frame.'));
+            };
+            video.addEventListener('seeked', onSeeked, { once: true });
+            video.addEventListener('error', onErr, { once: true });
+            video.currentTime = Math.max(0, targetTime);
+          });
+
+          ctx.drawImage(video, 0, 0, w, h);
+          const frameUrl = canvas.toDataURL('image/jpeg', 0.8);
+          const base64Data = frameUrl.split(',')[1] ?? '';
+          frames.push({
+            id: `vid-${Date.now()}-${i}`,
+            kind: 'video-frame',
+            name: `${file.name} #${i + 1}`,
+            mimeType: 'image/jpeg',
+            base64Data,
+            previewUrl: frameUrl,
+            caption: `Video Frame ${i + 1}/${frameCount} at t=${targetTime.toFixed(2)}s`,
+          });
+        }
+
+        cleanup();
+        resolve(frames);
+      } catch (err) {
+        cleanup();
+        reject(err instanceof Error ? err : new Error('Failed extracting pen-movement video frames.'));
+      }
+    };
+
+    video.src = objectUrl;
+  });
+}
