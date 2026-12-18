@@ -121,8 +121,8 @@ const PRESET_MODES: Array<{
   {
     id: 'reconstruct',
     label: '🧩 Reconstruct & Correct Pieced Paper',
-    shortDesc: 'Stitch torn paper photos, highlight errors -> fixes & solve questions',
-    placeholder: 'Optional instructions (e.g., "Stitch these torn anatomy notes and solve Q2")...',
+    shortDesc: 'Stitch torn paper photos literally (any word, name, or note) & fix errors',
+    placeholder: 'Optional hint (e.g., "Stitch these torn paper pieces and verify exact spelling")...',
     icon: Puzzle,
     accentClass:
       'border-purple-400/50 bg-purple-500/15 text-purple-100 shadow-[0_0_16px_rgba(168,85,247,0.22)]',
@@ -130,8 +130,8 @@ const PRESET_MODES: Array<{
   {
     id: 'video',
     label: '✍️ Decode Pen-Movement Video',
-    shortDesc: 'Track pen/finger stroke trajectories across video frames to decode words',
-    placeholder: 'Optional hint (e.g., "Decode the medical drug written in this air-writing clip")...',
+    shortDesc: 'Decode exact letters, words, names, Tamil/Tanglish, or numbers from stroke motion',
+    placeholder: 'Optional hint (e.g., "Decode the exact word, name, or Tamil/English text written")...',
     icon: Video,
     accentClass:
       'border-cyan-400/50 bg-cyan-500/15 text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.22)]',
@@ -301,9 +301,9 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     const displayPrompt =
       trimmed ||
       (effectiveMode === 'reconstruct'
-        ? 'Reconstruct and correct these pieced paper fragments.'
+        ? 'Reconstruct these torn paper fragments literally and check spelling.'
         : effectiveMode === 'video'
-          ? 'Decode the pen-movement strokes in these video frames.'
+          ? 'Decode literally what is written across these pen-movement video frames.'
           : 'Analyze attached study material.');
 
     const userMsg: AstraChatMessage = {

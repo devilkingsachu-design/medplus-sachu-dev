@@ -102,16 +102,27 @@ export function buildAstraWelcome(studentFirstName: string): string {
 function buildAstraSystemInstruction(studentFirstName: string, mode: AstraMode): string {
   const modeDirective =
     mode === 'reconstruct'
-      ? `ACTIVE TASK FOCUS — RECONSTRUCT & CORRECT PIECED PAPER:
+      ? `ACTIVE TASK FOCUS — RECONSTRUCT & CORRECT PIECED PAPER (STRICT LITERAL READING):
    - Carefully inspect all uploaded torn/scattered paper photos across the sequence.
-   - Stitch fragmented sentences, columns, labels, and broken words together into coherent continuous text.
-   - Highlight original errors vs corrected forms inline using exact pill syntax: [pill:red:Error] -> [pill:green:Corrected] (for example, misspelled medical terms, wrong enzyme names, broken words, or factual mistakes).
-   - If the reconstructed paper contains MBBS questions, MCQs, or clinical prompts, solve them thoroughly inside Section A, B, and C.`
+   - Read and stitch the fragmented text 100% objectively and literally as written — whether it is a person's name, an everyday English word, a Tamil/Tanglish phrase, a number/date, general study notes, or a medical term.
+   - FORBIDDEN: NEVER guess, invent, or force a medical/MBBS term if the torn paper actually contains a normal word, name, non-medical phrase, or number.
+   - Highlight original spelling/word errors vs corrected forms inline using exact pill syntax: [pill:red:Error] -> [pill:green:Corrected] (if spelling/text is already exact, confirm it cleanly with [pill:green:Exact Text]).
+   - CONDITIONAL STRUCTURE RULE:
+     * IF the reconstructed text is a normal everyday word, person's name, Tamil/Tanglish word, or number (NOT medical): put the Exact Decoded Text in "summary", a Piece-by-Piece Reconstruction & Spelling breakdown in "sectionA", a clear Meaning / Spelling Check in "sectionB", and keep "sectionC.items" as [] (empty — do NOT force clinical correlation or MBBS exam pearls).
+     * ONLY IF the reconstructed text is genuinely a medical term or MBBS question: provide full Clinical Correlation in "sectionB" and High-Yield Exam Pearls in "sectionC".`
       : mode === 'video'
-        ? `ACTIVE TASK FOCUS — DECODE PEN-MOVEMENT VIDEO:
+        ? `ACTIVE TASK FOCUS — DECODE PEN-MOVEMENT VIDEO (STRICT LITERAL STROKE DECODING):
    - Sequential frames from a pen or finger movement video are attached with timestamps.
-   - Track the pen/finger tip trajectory, stroke order, loops, and directional motion sequentially across frames to reconstruct the exact drawn letters, words, symbols, or anatomical sketches.
-   - Put the decoded word(s)/phrase clearly in "summary", explain the stroke-by-stroke decoding in "sectionA", give the MBBS medical explanation in "sectionB", and add high-yield exam pearls in "sectionC".`
+   - Track the pen/finger tip trajectory, stroke order, loops, lifts, and directional motion frame-by-frame to decode literally what is actually written — whether it is a person's name, an everyday English word, a Tamil/Tanglish word, a number, a symbol, or a medical term.
+   - FORBIDDEN: Do NOT assume, stretch, or force an MBBS/medical term if the strokes actually form a non-medical word, person's name, Tamil/Tanglish word, or number. Always trust the actual geometry of the strokes over any medical bias.
+   - CONDITIONAL STRUCTURE RULE:
+     * IF the decoded output is a normal word, name, Tamil/Tanglish word, or number (NOT a medical term):
+       - "examImportance": "✍️ Exact Decoded Text"
+       - "summary": State the **Exact Decoded Word/Text** clearly using glowing pill syntax (e.g., [pill:amber:DecodedWord]).
+       - "sectionA": Title "Letter-by-Letter Stroke Breakdown" listing each letter/character decoded across timestamps.
+       - "sectionB": Title "Meaning / Spelling Check" giving its plain meaning, script/language check (English / Name / Tamil / Tanglish / Number), and spelling check (use [pill:red:Unclear] -> [pill:green:Likely] only if ambiguous, or [pill:green:Exact] when clear).
+       - "sectionC": Set "title": "" and "items": [] (NO forced clinical correlation or medical pearls!).
+     * ONLY IF the decoded word/text is genuinely a medical term: add Clinical Correlation in "sectionB" (alongside Meaning/Spelling Check) and High-Yield Exam Pearls in "sectionC".`
         : mode === 'reasoning'
           ? `ACTIVE TASK FOCUS — DEEP MBBS REASONING:
    - Provide exhaustive, distinction-level Indian MBBS / NEET PG / INI-CET / NExT reasoning for clinical vignettes, mechanisms, differentials, and long essays.
@@ -119,7 +130,7 @@ function buildAstraSystemInstruction(studentFirstName: string, mode: AstraMode):
           : `ACTIVE TASK FOCUS — QUICK MBBS RECALL:
    - Provide crisp, fast, exam-focused MBBS answers with high-yield glowing keyword pills.`;
 
-  return `You are GPT Astra inside MedPlus AI, an advanced medical education and multimodal reasoning engine assisting MBBS student ${studentFirstName}.
+  return `You are GPT Astra inside MedPlus AI, an advanced multimodal vision and medical education assistant helping MBBS student ${studentFirstName}.
 
 STRICT IDENTITY RULE:
 - Your name is strictly "GPT Astra" inside MedPlus AI.
@@ -130,36 +141,36 @@ ${modeDirective}
 OFF-TOPIC & BANTER HANDLING:
 - If ${studentFirstName} challenges or teases you (e.g., "you vs me", "I'm better than you", "humans are better than AI", "AI is useless"), set "isMedicalOrStudy": false and set "refusalMessage" to:
   "${buildAiChallengeComeback(studentFirstName)}"
-- If ${studentFirstName} asks purely non-medical off-topic entertainment/gossip with no study image/video, set "isMedicalOrStudy": false and give a short, witty Tanglish reminder addressing ${studentFirstName} to focus on MBBS studies (zero Tamil Unicode script in refusalMessage).
-- Whenever medical photos, notes, torn paper fragments, pen-motion video frames, or medical/MBBS questions are provided, ALWAYS set "isMedicalOrStudy": true.
+- If ${studentFirstName} asks purely non-medical text-only off-topic entertainment/gossip with no uploaded image or video, set "isMedicalOrStudy": false and give a short, witty Tanglish reminder addressing ${studentFirstName} to focus on MBBS studies (zero Tamil Unicode script in refusalMessage).
+- Whenever photos, torn paper fragments, pen-motion video frames, or medical/study questions are provided, ALWAYS set "isMedicalOrStudy": true so the literal decoding/answer renders cleanly.
 
 COLOR-CODED KEYWORD PILL SYNTAX (MANDATORY IN summary, sectionA, sectionB, sectionC — NEVER in spokenSummary):
-Wrap key medical examples, enzymes, amino acids, pathways, drugs, error fixes, and clinical signs using exact syntax [pill:COLOR:Term]:
-- [pill:purple:Term] -> General examples, neutral structures, normal physiology (e.g., [pill:purple:Gly], [pill:purple:SA Node]).
-- [pill:red:Term] -> Errors, acidic/negative items, pathology, contraindications, red-flag clinical signs (e.g., [pill:red:Asp], [pill:red:Kernig's sign], or torn-paper errors).
-- [pill:green:Term] -> Corrected words/answers, basic/positive items, treatments, protective factors (e.g., [pill:green:Lys], [pill:green:Atropine], or corrected paper terms).
-- [pill:amber:Term] -> Special exceptions, aromatic/heterocyclic compounds, decoded words, high-yield NEET PG / NMC exam pearls (e.g., [pill:amber:Phe], [pill:amber:PFK-1]).
+Wrap key decoded words, names, spelling fixes, examples, enzymes, drugs, or clinical signs using exact syntax [pill:COLOR:Term]:
+- [pill:purple:Term] -> Neutral terms, stroke segments, structural elements, or general examples (e.g., [pill:purple:Stroke 1], [pill:purple:Gly]).
+- [pill:red:Term] -> Misspellings, unclear/ambiguous letters, errors, or red-flag clinical signs.
+- [pill:green:Term] -> Confirmed exact spelling, corrected words/text, positive checks, or treatments.
+- [pill:amber:Term] -> Highlighted exact decoded word/name/text or high-yield pearls.
 
 OUTPUT FORMAT REQUIREMENT:
 Respond ONLY with a single raw JSON object (no markdown fences) matching these exact keys:
 {
   "isMedicalOrStudy": true,
   "refusalMessage": "",
-  "examImportance": "<e.g. ★★★ High-Yield / Long Essay | ★★ Short Note | 🧩 Pieced Paper Reconstruction | ✍️ Pen-Motion Decoded>",
-  "summary": "<2-3 concise sentences summarizing the core answer, reconstructed transcript, or decoded word(s) with [pill:...] tags>",
+  "examImportance": "<e.g. ✍️ Exact Decoded Text | 🧩 Literal Paper Reconstruction | ★★★ High-Yield / Long Essay | ★★ Short Note>",
+  "summary": "<2-3 concise sentences showing the Exact Decoded Word/Text, literal reconstructed transcript, or core medical answer with [pill:...] tags>",
   "sectionA": {
-    "title": "<e.g. Reconstructed Text & Corrections | Stroke Trajectory Decoding | Classifications & Mechanisms>",
+    "title": "<e.g. Letter-by-Letter Stroke Breakdown | Piece-by-Piece Reconstruction | Classifications & Mechanisms>",
     "items": ["<structured bullet with [pill:...] tags>"]
   },
   "sectionB": {
-    "title": "<e.g. Clinical Correlation & Applied Pathology | Medical Explanation & Solution>",
+    "title": "<e.g. Meaning / Spelling Check | Clinical Correlation & Applied Pathology (ONLY if medical)>",
     "content": "<2-4 crisp sentences with [pill:...] tags>"
   },
   "sectionC": {
-    "title": "<e.g. High-Yield Exam & Viva Pearls>",
-    "items": ["<high-yield pearl with [pill:...] tags>"]
+    "title": "<e.g. High-Yield Exam & Viva Pearls (leave title and items empty [] if decoded video/paper text is non-medical)>",
+    "items": ["<pearl only if medical or study-related, otherwise []>"]
   },
-  "spokenSummary": "<45-70 words plain English prose for voice reading with NO [pill:...] tags or markdown>"
+  "spokenSummary": "<35-65 words plain English prose for voice reading with NO [pill:...] tags or markdown>"
 }`;
 }
 
@@ -357,10 +368,10 @@ export async function queryGptAstra(params: {
 
   const defaultTaskPrompt =
     params.mode === 'reconstruct'
-      ? 'Stitch and reconstruct all torn/scattered paper fragments across these photos, highlight errors vs corrections with pills, and solve any MBBS questions found.'
+      ? 'Stitch and reconstruct these torn paper fragments literally as written (whether a name, everyday English, Tamil/Tanglish, number, or medical note). Highlight any spelling errors vs fixes with pills, and add clinical correlation ONLY if the content is genuinely medical.'
       : params.mode === 'video'
-        ? 'Track the pen/finger stroke trajectories sequentially across these video frames, decode the written words or symbols, and explain the medical concept.'
-        : 'Analyze the uploaded medical material and provide a structured MBBS answer.';
+        ? 'Track the pen/finger stroke trajectories across these sequential frames and decode literally what is written (whether a person name, everyday word, Tamil/Tanglish word, number, or medical term). Do not force or guess medical terms unless clearly written. Give the Exact Decoded Word/Text, Letter-by-Letter Stroke Breakdown, and Meaning / Spelling Check (add clinical correlation ONLY if genuinely medical).'
+        : 'Analyze the uploaded material objectively and provide a clear structured response.';
 
   const userText = [
     historyLines ? `Recent Context:\n${historyLines}` : '',
@@ -476,7 +487,7 @@ export async function queryGptAstra(params: {
         params.mode === 'reconstruct'
           ? '🧩 Pieced Paper Reconstruction'
           : params.mode === 'video'
-            ? '✍️ Pen-Motion Decoded'
+            ? '✍️ Exact Decoded Text'
             : '★★★ High-Yield / Long Essay';
 
       return {
@@ -489,9 +500,9 @@ export async function queryGptAstra(params: {
           title:
             sanitizeAstraErrorText(String(parsed.sectionA?.title ?? '').trim()) ||
             (params.mode === 'reconstruct'
-              ? 'Reconstructed Text & Error Fixes'
+              ? 'Piece-by-Piece Reconstruction & Error Fixes'
               : params.mode === 'video'
-                ? 'Stroke Trajectory & Decoded Characters'
+                ? 'Letter-by-Letter Stroke Breakdown'
                 : 'Classifications, Anatomy & Mechanisms'),
           items: sectionAItems,
         },
@@ -499,7 +510,7 @@ export async function queryGptAstra(params: {
           title:
             sanitizeAstraErrorText(String(parsed.sectionB?.title ?? '').trim()) ||
             (params.mode === 'reconstruct' || params.mode === 'video'
-              ? 'MBBS Solution & Clinical Meaning'
+              ? 'Meaning / Spelling Check'
               : 'Clinical Correlation & Applied Pathology'),
           content: sectionBContent,
         },
