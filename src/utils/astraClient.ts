@@ -63,9 +63,36 @@ export interface AstraChatMessage {
 export const ASTRA_API_KEY_ERROR_MESSAGE =
   'GPT Astra API key missing or invalid — check VITE_ASTRA_API_KEY in Vercel and redeploy.';
 
-const ASTRA_HEAVY_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'] as const;
-const ASTRA_FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
+const ASTRA_HEAVY_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+] as const;
+const ASTRA_FAST_MODELS = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+] as const;
 const PRIMARY_STALL_FALLBACK_MS = 45000;
+const FALLBACK_RETRY_DELAY_MS = 800;
+
+function waitForRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('GPT Astra request was cancelled.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('GPT Astra request was cancelled.'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export function getAstraApiKey(): string {
   const raw =
@@ -419,12 +446,12 @@ export async function queryGptAstra(params: {
       params.signal.addEventListener('abort', onUserAbort, { once: true });
     }
 
-    // No global 30s cutoff: only switch cleanly from heavy primary to fast fallback if primary stalls
+    // No global 30s cutoff: only switch cleanly from primary to backup if primary stalls
     const fallbackTimer =
-      hasNextFallback && candidateModel === 'gemini-3.8-flash'
+      hasNextFallback && i === 0
         ? setTimeout(() => {
             switchedToFallback = true;
-            attemptController.abort(new Error('Switching to fast Astra fallback engine.'));
+            attemptController.abort(new Error('Switching to backup Astra engine.'));
           }, PRIMARY_STALL_FALLBACK_MS)
         : null;
 
@@ -531,7 +558,13 @@ export async function queryGptAstra(params: {
       if (typedErr?.isApiKeyError) {
         throw new Error(ASTRA_API_KEY_ERROR_MESSAGE);
       }
-      if (hasNextFallback && (switchedToFallback || !typedErr?.isApiKeyError)) {
+      const status = typedErr?.status ?? 0;
+      const shouldWaitBeforeRetry =
+        status === 429 || status === 503 || status === 404 || switchedToFallback;
+      if (hasNextFallback) {
+        if (shouldWaitBeforeRetry) {
+          await waitForRetryDelay(FALLBACK_RETRY_DELAY_MS, params.signal);
+        }
         continue;
       }
       break;
@@ -552,7 +585,8 @@ export async function queryGptAstra(params: {
 }
 
 /**
- * Compresses an uploaded image file to a clean JPEG base64 payload (preserving handwriting legibility).
+ * Compresses an uploaded torn-paper/handwriting image to max 1280px width at 0.85 JPEG quality
+ * while ensuring payload size stays under ~350 KB for fast mobile uploads and clear ink reading.
  */
 export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachment> {
   return new Promise((resolve, reject) => {
@@ -563,10 +597,11 @@ export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachmen
       const img = new Image();
       img.onerror = () => reject(new Error(`Invalid image file "${file.name}".`));
       img.onload = () => {
-        const maxDim = 1600;
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
+        const rawW = img.width || 1;
+        const rawH = img.height || 1;
+        const scale = rawW > 1280 ? 1280 / rawW : 1;
+        const w = Math.max(1, Math.round(rawW * scale));
+        const h = Math.max(1, Math.round(rawH * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
@@ -576,8 +611,19 @@ export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachmen
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        const compressedUrl = canvas.toDataURL('image/jpeg', 0.88);
-        const base64Data = compressedUrl.split(',')[1] ?? '';
+
+        const maxBytes = 350 * 1024;
+        const qualitySteps = [0.85, 0.78, 0.72];
+        let compressedUrl = canvas.toDataURL('image/jpeg', qualitySteps[0]);
+        let base64Data = compressedUrl.split(',')[1] ?? '';
+
+        for (let q = 1; q < qualitySteps.length; q++) {
+          const estimatedBytes = Math.ceil((base64Data.length * 3) / 4);
+          if (estimatedBytes <= maxBytes) break;
+          compressedUrl = canvas.toDataURL('image/jpeg', qualitySteps[q]);
+          base64Data = compressedUrl.split(',')[1] ?? '';
+        }
+
         resolve({
           id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           kind: 'image',

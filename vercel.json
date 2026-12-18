@@ -52,11 +52,24 @@
           "value": "public, max-age=0, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/slides/:file*",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/pdf"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "inline"
+        }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!sitemap\\.xml|robots\\.txt|google88dbd771f8b611f3\\.html|privacy\\.html|manifest\\.json|sw\\.js|favicon\\.ico|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|icon\\.svg|assets/|src/assets/|models/|draco/).*)",
+      "source": "/((?!sitemap\\.xml|robots\\.txt|google88dbd771f8b611f3\\.html|privacy\\.html|manifest\\.json|sw\\.js|favicon\\.ico|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|icon\\.svg|assets/|src/assets/|models/|draco/|slides/).*)",
       "destination": "/index.html"
     }
   ]

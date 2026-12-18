@@ -15,6 +15,7 @@ import { MedicalImageLibrary } from './components/MedicalImageLibrary';
 import { OsceVivaHub } from './components/OsceVivaHub';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SavedViewsManager } from './components/SavedViewsManager';
+import { SlideIdentificationView } from './components/SlideIdentificationView';
 import { StudentProfileMenu } from './components/StudentProfileMenu';
 import { StudyTimerView } from './components/StudyTimerView';
 import { Subjects19PyqBank } from './components/Subjects19PyqBank';
@@ -63,6 +64,7 @@ type AppView =
   | 'curriculum'
   | 'atlas3d'
   | 'library'
+  | 'slides'
   | 'osce'
   | 'gptAstra'
   | 'saved'
@@ -597,6 +599,7 @@ export default function App() {
     { id: 'curriculum', label: 'Curriculum' },
     { id: 'atlas3d', label: '3D Atlas' },
     { id: 'library', label: 'Image Library' },
+    { id: 'slides', label: 'Slide Identification' },
     { id: 'osce', label: 'OSCE & Viva' },
     { id: 'gptAstra', label: 'GPT Astra' },
     { id: 'saved', label: 'Saved Views' },
@@ -815,6 +818,8 @@ export default function App() {
             onRefreshCacheCount={refreshCacheCount}
           />
         )}
+
+        {activeView === 'slides' && <SlideIdentificationView />}
 
         {activeView === 'osce' && (
           <OsceVivaHub

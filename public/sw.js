@@ -36,6 +36,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/slides/')) return;
 
   if (request.mode === 'navigate') {
     if (url.pathname === '/privacy.html' || url.pathname === '/google88dbd771f8b611f3.html') {
