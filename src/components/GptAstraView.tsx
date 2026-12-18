@@ -12,10 +12,12 @@ import {
   Video,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import {
+  ASTRA_API_KEY_ERROR_MESSAGE,
   AstraChatMessage,
   AstraMediaAttachment,
   AstraMode,
@@ -23,6 +25,7 @@ import {
   encodeImageFileForAstra,
   extractPenMotionFramesForAstra,
   getAstraApiKey,
+  isAstraApiKeyErrorMessage,
   queryGptAstra,
   sanitizeAstraErrorText,
 } from '../utils/astraClient';
@@ -189,7 +192,9 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
 
-  const hasApiKey = Boolean(getAstraApiKey());
+  const [apiKeyError, setApiKeyError] = useState<string | null>(() =>
+    getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
+  );
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
 
   useEffect(() => {
@@ -240,12 +245,18 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     setPreparingMedia(true);
     setMediaStatusNotice(null);
     try {
-      const frames = await extractPenMotionFramesForAstra(file, 10);
+      const frames = await extractPenMotionFramesForAstra(file, 6);
       if (!mountedRef.current) return;
+      const totalKb = Math.max(
+        1,
+        Math.round(
+          frames.reduce((sum, frame) => sum + Math.ceil((frame.base64Data.length * 3) / 4), 0) / 1024
+        )
+      );
       setAttachments((prev) => [...prev.filter((a) => a.kind !== 'video-frame'), ...frames]);
       setMode('video');
       setMediaStatusNotice(
-        `Extracted ${frames.length} pen-movement trajectory frames from "${file.name}".`
+        `Extracted ${frames.length} key frames (~${totalKb} KB) from "${file.name}" for fast upload.`
       );
     } catch (err) {
       setMediaStatusNotice(
@@ -339,6 +350,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       });
 
       if (!mountedRef.current) return;
+      setApiKeyError(null);
 
       if (!result.isMedicalOrStudy) {
         const refusalId = `astra-ai-${Date.now()}`;
@@ -382,17 +394,23 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       }
     } catch (err) {
       if (!mountedRef.current) return;
-      const errText =
-        err instanceof Error
+      const wasCancelled = controller.signal.aborted;
+      const errText = wasCancelled
+        ? 'GPT Astra analysis cancelled.'
+        : err instanceof Error
           ? sanitizeAstraErrorText(err.message)
           : 'GPT Astra encountered an unexpected error. Please retry.';
+      if (!wasCancelled && isAstraApiKeyErrorMessage(errText)) {
+        setApiKeyError(ASTRA_API_KEY_ERROR_MESSAGE);
+      }
       setMessages((prev) => [
         ...prev,
         {
           id: `astra-err-${Date.now()}`,
           role: 'assistant',
           text: errText,
-          isError: true,
+          isError: !wasCancelled,
+          isCancelled: wasCancelled,
         },
       ]);
     } finally {
@@ -401,6 +419,10 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       }
       if (mountedRef.current) setLoading(false);
     }
+  };
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
   };
 
   const handlePresetClick = (presetId: AstraMode) => {
@@ -583,9 +605,9 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       {/* Main Conversation Workspace */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
         <div className="max-w-5xl mx-auto space-y-5">
-          {!hasApiKey && (
-            <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              GPT Astra requires its dedicated key: configure <code className="font-mono text-amber-100">VITE_ASTRA_API_KEY</code> in environment settings to enable live Astra Vision &amp; Reasoning.
+          {apiKeyError && (
+            <div className="rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-3 text-xs sm:text-sm font-medium text-amber-100">
+              {apiKeyError}
             </div>
           )}
 
@@ -612,7 +634,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
               );
             }
 
-            if (msg.isWelcome || msg.isRefusal || msg.isError) {
+            if (msg.isWelcome || msg.isRefusal || msg.isError || msg.isCancelled) {
               const isSpeaking = speakingId === msg.id;
               return (
                 <div
@@ -630,7 +652,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
                       <Orbit className="w-3.5 h-3.5" />
                       <span>GPT Astra</span>
                     </span>
-                    {!msg.isError && (
+                    {!msg.isError && !msg.isCancelled && (
                       <button
                         type="button"
                         onClick={() => handleToggleSpeech(msg)}
@@ -806,9 +828,19 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           )}
 
           {loading && (
-            <div className="rounded-2xl border border-purple-400/35 bg-[#121629] p-5 flex items-center gap-3 text-sm text-purple-100 shadow-[0_0_24px_rgba(168,85,247,0.16)]">
-              <Loader2 className="w-4 h-4 text-purple-300 animate-spin shrink-0" />
-              <span>GPT Astra is analyzing...</span>
+            <div className="rounded-2xl border border-purple-400/35 bg-[#121629] p-5 flex items-center justify-between gap-3 text-sm text-purple-100 shadow-[0_0_24px_rgba(168,85,247,0.16)]">
+              <div className="flex items-center gap-3">
+                <Loader2 className="w-4 h-4 text-purple-300 animate-spin shrink-0" />
+                <span>GPT Astra is analyzing...</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-100 transition-colors shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
             </div>
           )}
 
@@ -828,14 +860,25 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             aria-label="Ask GPT Astra"
             className="flex-1 resize-none rounded-xl border border-indigo-400/30 bg-[#121629] px-4 py-3 text-sm sm:text-base text-white placeholder:text-indigo-200/45 focus:outline-none focus:border-purple-400 max-h-32"
           />
-          <button
-            type="submit"
-            disabled={(!input.trim() && attachments.length === 0) || loading || preparingMedia}
-            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_16px_rgba(168,85,247,0.3)] transition-all whitespace-nowrap shrink-0"
-          >
-            <Send className="w-4 h-4" />
-            <span className="hidden sm:inline">Ask GPT Astra</span>
-          </button>
+          {loading ? (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-rose-400/50 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 text-sm font-semibold transition-all whitespace-nowrap shrink-0"
+            >
+              <X className="w-4 h-4" />
+              <span>Cancel</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={(!input.trim() && attachments.length === 0) || preparingMedia}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_16px_rgba(168,85,247,0.3)] transition-all whitespace-nowrap shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Ask GPT Astra</span>
+            </button>
+          )}
         </form>
       </div>
     </div>
