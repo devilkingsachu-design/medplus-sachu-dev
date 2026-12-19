@@ -121,8 +121,8 @@ const PRESET_MODES: Array<{
   {
     id: 'reconstruct',
     label: '🧩 Reconstruct & Correct Pieced Paper',
-    shortDesc: 'Stitch torn paper photos literally (any word, name, or note) & fix errors',
-    placeholder: 'Optional hint (e.g., "Stitch these torn paper pieces and verify exact spelling")...',
+    shortDesc: '3-step grid & line transcription, torn-edge alignment, and honest incomplete fragments',
+    placeholder: 'Optional hint (e.g., "Check Top-Right & Middle-Left torn edges and list unmatched scraps")...',
     icon: Puzzle,
     accentClass:
       'border-purple-400/50 bg-purple-500/15 text-purple-100 shadow-[0_0_16px_rgba(168,85,247,0.22)]',
@@ -155,6 +155,11 @@ const PRESET_MODES: Array<{
       'border-emerald-400/50 bg-emerald-500/15 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.2)]',
   },
 ];
+
+const TORN_EDGE_MATCHING_RULES = `Apply strict Horizontal + Vertical Torn-Edge Matching Rules:
+- Step 1 (Grid & Line Transcription): Identify each paper scrap by its position (e.g., Top-Left, Top-Right, Middle-Left) and list EVERY line of text on that scrap separately from top to bottom (e.g., Line 1: "SAC" | Line 2: "KIS"). Explicitly note if any scrap is completely blank (possibly flipped face-down).
+- Step 2 (Pairwise Edge & Line Alignment): Match left-edge fragments with right-edge fragments ONLY when their vertical line positions and torn paper shapes align (e.g., Top-Right Line 1: SAC + Middle-Left Line 1: HU -> SACHU, and Line 2: KIS + Line 2: HORE -> KISHORE).
+- Step 3 (No Guessing Incomplete Scraps): If a fragment like "JA" or "SIKH" has no matching partner visible (or its partner scrap is flipped blank-side up), list it honestly as an incomplete fragment (JA..., ...SIKH) instead of hallucinating a fake word.`;
 
 const QUICK_PROMPTS = [
   'Classify Amino Acids by side chain with metabolic fates & exceptions',
@@ -301,10 +306,15 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     const displayPrompt =
       trimmed ||
       (effectiveMode === 'reconstruct'
-        ? 'Reconstruct these torn paper fragments literally and check spelling.'
+        ? 'Reconstruct these torn paper fragments using 3-step grid, edge & line alignment.'
         : effectiveMode === 'video'
           ? 'Decode literally what is written across these pen-movement video frames.'
           : 'Analyze attached study material.');
+
+    const promptForAstra =
+      effectiveMode === 'reconstruct'
+        ? [trimmed, TORN_EDGE_MATCHING_RULES].filter(Boolean).join('\n\n')
+        : trimmed;
 
     const userMsg: AstraChatMessage = {
       id: `astra-user-${Date.now()}`,
@@ -341,7 +351,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
 
     try {
       const result = await queryGptAstra({
-        prompt: trimmed,
+        prompt: promptForAstra,
         mode: effectiveMode,
         studentFirstName,
         attachments: attachedSnapshot,

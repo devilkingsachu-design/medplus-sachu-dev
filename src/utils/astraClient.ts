@@ -63,6 +63,11 @@ export interface AstraChatMessage {
 export const ASTRA_API_KEY_ERROR_MESSAGE =
   'GPT Astra API key missing or invalid — check VITE_ASTRA_API_KEY in Vercel and redeploy.';
 
+const ASTRA_VISION_MODELS = [
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+] as const;
 const ASTRA_HEAVY_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
@@ -73,7 +78,7 @@ const ASTRA_FAST_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.0-flash',
 ] as const;
-const PRIMARY_STALL_FALLBACK_MS = 45000;
+const PRIMARY_STALL_FALLBACK_MS = 60000;
 const FALLBACK_RETRY_DELAY_MS = 800;
 
 function waitForRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -129,13 +134,18 @@ export function buildAstraWelcome(studentFirstName: string): string {
 function buildAstraSystemInstruction(studentFirstName: string, mode: AstraMode): string {
   const modeDirective =
     mode === 'reconstruct'
-      ? `ACTIVE TASK FOCUS — RECONSTRUCT & CORRECT PIECED PAPER (STRICT LITERAL READING):
-   - Carefully inspect all uploaded torn/scattered paper photos across the sequence.
+      ? `ACTIVE TASK FOCUS — RECONSTRUCT & CORRECT PIECED PAPER (STRICT SPATIAL & LITERAL PROTOCOL):
+   - Carefully inspect all uploaded torn/scattered paper photos across the sequence with strict geometric discipline.
    - Read and stitch the fragmented text 100% objectively and literally as written — whether it is a person's name, an everyday English word, a Tamil/Tanglish phrase, a number/date, general study notes, or a medical term.
    - FORBIDDEN: NEVER guess, invent, or force a medical/MBBS term if the torn paper actually contains a normal word, name, non-medical phrase, or number.
+   - MANDATORY 3-STEP HORIZONTAL + VERTICAL TORN-EDGE MATCHING RULES:
+     * **Step 1 (Grid & Line Transcription):** Identify EVERY paper scrap by its exact spatial position (e.g., Top-Left, Top-Right, Middle-Left, Middle-Right, Bottom-Left, Bottom-Right) and list EVERY line of text on that scrap separately from top to bottom (e.g., \`Line 1: "SAC" | Line 2: "KIS"\`). Explicitly note if any scrap is completely blank (possibly flipped face-down or torn from blank margin).
+     * **Step 2 (Pairwise Edge & Line Alignment):** Match left-edge fragments with right-edge fragments ONLY when their vertical line positions, baseline height, handwriting slant/ink, and torn paper edge shapes align (e.g., matching Top-Right \`Line 1: SAC\` + Middle-Left \`Line 1: HU\` -> \`SACHU\`, and \`Line 2: KIS\` + \`Line 2: HORE\` -> \`KISHORE\`). Never merge text from different line numbers unless torn edges physically prove a wrap/tilt.
+     * **Step 3 (No Guessing Incomplete Scraps):** If a fragment like \`"JA"\` or \`"SIKH"\` has no matching partner visible (or its partner scrap is flipped blank-side up), list it honestly as an incomplete fragment (\`JA...\`, \`...SIKH\`) instead of hallucinating or forcing a fake completed word.
    - Highlight original spelling/word errors vs corrected forms inline using exact pill syntax: [pill:red:Error] -> [pill:green:Corrected] (if spelling/text is already exact, confirm it cleanly with [pill:green:Exact Text]).
+   - Place Step 1, Step 2, and Step 3 clearly as numbered items inside "sectionA" (Title: "3-Step Grid, Edge & Line Alignment"). Put reconstructed complete words + honest incomplete fragments clearly in "summary".
    - CONDITIONAL STRUCTURE RULE:
-     * IF the reconstructed text is a normal everyday word, person's name, Tamil/Tanglish word, or number (NOT medical): put the Exact Decoded Text in "summary", a Piece-by-Piece Reconstruction & Spelling breakdown in "sectionA", a clear Meaning / Spelling Check in "sectionB", and keep "sectionC.items" as [] (empty — do NOT force clinical correlation or MBBS exam pearls).
+     * IF the reconstructed text is a normal everyday word, person's name, Tamil/Tanglish word, or number (NOT medical): put the Exact Reconstructed Text & Incomplete Fragments in "summary", the 3-step breakdown in "sectionA", a clear Meaning / Spelling Check in "sectionB", and keep "sectionC" empty ("title": "", "items": [] — do NOT force clinical correlation or MBBS exam pearls).
      * ONLY IF the reconstructed text is genuinely a medical term or MBBS question: provide full Clinical Correlation in "sectionB" and High-Yield Exam Pearls in "sectionC".`
       : mode === 'video'
         ? `ACTIVE TASK FOCUS — DECODE PEN-MOVEMENT VIDEO (STRICT LITERAL STROKE DECODING):
@@ -395,7 +405,7 @@ export async function queryGptAstra(params: {
 
   const defaultTaskPrompt =
     params.mode === 'reconstruct'
-      ? 'Stitch and reconstruct these torn paper fragments literally as written (whether a name, everyday English, Tamil/Tanglish, number, or medical note). Highlight any spelling errors vs fixes with pills, and add clinical correlation ONLY if the content is genuinely medical.'
+      ? 'Follow the strict 3-step torn-edge matching protocol: Step 1 (Grid & Line Transcription) identify every scrap by spatial position and transcribe every line top-to-bottom noting any blank/flipped scraps; Step 2 (Pairwise Edge & Line Alignment) join left/right fragments ONLY where vertical line positions and torn edge shapes align; Step 3 (No Guessing Incomplete Scraps) list unmatched pieces honestly as incomplete fragments (e.g., JA..., ...SIKH). Highlight spelling errors vs fixes with pills and add clinical correlation ONLY if genuinely medical.'
       : params.mode === 'video'
         ? 'Track the pen/finger stroke trajectories across these sequential frames and decode literally what is written (whether a person name, everyday word, Tamil/Tanglish word, number, or medical term). Do not force or guess medical terms unless clearly written. Give the Exact Decoded Word/Text, Letter-by-Letter Stroke Breakdown, and Meaning / Spelling Check (add clinical correlation ONLY if genuinely medical).'
         : 'Analyze the uploaded material objectively and provide a clear structured response.';
@@ -420,12 +430,16 @@ export async function queryGptAstra(params: {
     });
   }
 
-  const useHeavyEngine =
+  const isVisionTask =
     attachments.length > 0 ||
     params.mode === 'reconstruct' ||
-    params.mode === 'video' ||
-    params.mode === 'reasoning';
-  const modelCascade = useHeavyEngine ? ASTRA_HEAVY_MODELS : ASTRA_FAST_MODELS;
+    params.mode === 'video';
+  const useHeavyEngine = isVisionTask || params.mode === 'reasoning';
+  const modelCascade = isVisionTask
+    ? ASTRA_VISION_MODELS
+    : useHeavyEngine
+      ? ASTRA_HEAVY_MODELS
+      : ASTRA_FAST_MODELS;
 
   let lastError: unknown = null;
 
@@ -462,8 +476,8 @@ export async function queryGptAstra(params: {
         systemInstruction,
         parts: requestParts,
         signal: attemptController.signal,
-        maxOutputTokens: useHeavyEngine ? 2200 : 1400,
-        temperature: params.mode === 'reconstruct' || params.mode === 'video' ? 0.35 : 0.6,
+        maxOutputTokens: isVisionTask ? 4096 : useHeavyEngine ? 2200 : 1400,
+        temperature: isVisionTask ? 0.1 : 0.6,
       });
 
       const parsed = extractJsonObject<{
@@ -585,8 +599,8 @@ export async function queryGptAstra(params: {
 }
 
 /**
- * Compresses an uploaded torn-paper/handwriting image to max 1280px width at 0.85 JPEG quality
- * while ensuring payload size stays under ~350 KB for fast mobile uploads and clear ink reading.
+ * Encodes uploaded torn-paper/handwriting images sharply at max 1600px width/height
+ * and 0.92 JPEG quality to preserve faint ink, handwriting baselines, and torn edge contours.
  */
 export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachment> {
   return new Promise((resolve, reject) => {
@@ -599,7 +613,8 @@ export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachmen
       img.onload = () => {
         const rawW = img.width || 1;
         const rawH = img.height || 1;
-        const scale = rawW > 1280 ? 1280 / rawW : 1;
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
         const w = Math.max(1, Math.round(rawW * scale));
         const h = Math.max(1, Math.round(rawH * scale));
         const canvas = document.createElement('canvas');
@@ -612,17 +627,8 @@ export function encodeImageFileForAstra(file: File): Promise<AstraMediaAttachmen
         }
         ctx.drawImage(img, 0, 0, w, h);
 
-        const maxBytes = 350 * 1024;
-        const qualitySteps = [0.85, 0.78, 0.72];
-        let compressedUrl = canvas.toDataURL('image/jpeg', qualitySteps[0]);
-        let base64Data = compressedUrl.split(',')[1] ?? '';
-
-        for (let q = 1; q < qualitySteps.length; q++) {
-          const estimatedBytes = Math.ceil((base64Data.length * 3) / 4);
-          if (estimatedBytes <= maxBytes) break;
-          compressedUrl = canvas.toDataURL('image/jpeg', qualitySteps[q]);
-          base64Data = compressedUrl.split(',')[1] ?? '';
-        }
+        const compressedUrl = canvas.toDataURL('image/jpeg', 0.92);
+        const base64Data = compressedUrl.split(',')[1] ?? '';
 
         resolve({
           id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
