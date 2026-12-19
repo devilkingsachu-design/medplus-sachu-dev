@@ -17,7 +17,9 @@ interface PlasmaStateConfig {
   outerHex: number;
   innerHex: number;
   centerHex: number;
-  speedMult: number;
+  innerSpeed: number;
+  midSpeed: number;
+  outerSpeed: number;
   targetScale: number;
   sparkScatter: number;
   pulseFreq: number;
@@ -26,62 +28,76 @@ interface PlasmaStateConfig {
   haloOpacity: number;
 }
 
-// Strict two-color palette: Electric Blue (#0088FF / #00D4FF) & Ultron Crimson Red (#FF1A1A / #FF4D4D) + #FFFFFF core
-const BASE_CORE_SCALE = 0.65;
+// Compact scale (-40% outer radius) so the orb sits cleanly in pitch-black space without crowding cards
+const BASE_CORE_SCALE = 0.40;
 
+// Strict two-color palette:
+// Idle / Online / Listening -> Deep Electric Blue (#0066FF outer arcs, #00C8FF inner plasma, #FFFFFF pinpoint core)
+// Thinking / Speaking       -> Deep Ultron Crimson Red (#D90429 outer arcs, #FF2A2A inner plasma, #FFFFFF pinpoint core)
 const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   idle: {
-    outerHex: 0x0088ff,
-    innerHex: 0x00d4ff,
+    outerHex: 0x0066ff,
+    innerHex: 0x00c8ff,
     centerHex: 0xffffff,
-    speedMult: 1.0,
+    innerSpeed: 1.0,
+    midSpeed: 0.72,
+    outerSpeed: 0.25,
     targetScale: 1.0,
-    sparkScatter: 0.96,
+    sparkScatter: 1.0,
     pulseFreq: 1.6,
-    pulseAmp: 0.04,
-    bloomStrength: 0.92,
-    haloOpacity: 0.56,
+    pulseAmp: 0.03,
+    bloomStrength: 0.42,
+    haloOpacity: 0.16,
   },
   listening: {
-    outerHex: 0x0088ff,
-    innerHex: 0x00d4ff,
+    outerHex: 0x0066ff,
+    innerHex: 0x00c8ff,
     centerHex: 0xffffff,
-    speedMult: 1.85,
-    targetScale: 1.08,
-    sparkScatter: 1.1,
-    pulseFreq: 5.2,
-    pulseAmp: 0.08,
-    bloomStrength: 1.1,
-    haloOpacity: 0.72,
+    innerSpeed: 1.55,
+    midSpeed: 1.15,
+    outerSpeed: 0.42,
+    targetScale: 1.05,
+    sparkScatter: 1.06,
+    pulseFreq: 4.8,
+    pulseAmp: 0.05,
+    bloomStrength: 0.48,
+    haloOpacity: 0.20,
   },
   thinking: {
-    outerHex: 0xff1a1a,
-    innerHex: 0xff4d4d,
+    outerHex: 0xd90429,
+    innerHex: 0xff2a2a,
     centerHex: 0xffffff,
-    speedMult: 3.1,
-    targetScale: 1.14,
-    sparkScatter: 1.16,
-    pulseFreq: 6.2,
-    pulseAmp: 0.1,
-    bloomStrength: 1.24,
-    haloOpacity: 0.76,
+    innerSpeed: 2.35,
+    midSpeed: 1.65,
+    outerSpeed: 0.55,
+    targetScale: 1.07,
+    sparkScatter: 1.08,
+    pulseFreq: 5.8,
+    pulseAmp: 0.06,
+    bloomStrength: 0.54,
+    haloOpacity: 0.22,
   },
   speaking: {
-    outerHex: 0xff1a1a,
-    innerHex: 0xff4d4d,
+    outerHex: 0xd90429,
+    innerHex: 0xff2a2a,
     centerHex: 0xffffff,
-    speedMult: 3.6,
-    targetScale: 1.26,
-    sparkScatter: 1.3,
-    pulseFreq: 8.4,
-    pulseAmp: 0.12,
-    bloomStrength: 1.38,
-    haloOpacity: 0.86,
+    innerSpeed: 2.65,
+    midSpeed: 1.9,
+    outerSpeed: 0.65,
+    targetScale: 1.10,
+    sparkScatter: 1.12,
+    pulseFreq: 7.4,
+    pulseAmp: 0.065,
+    bloomStrength: 0.58,
+    haloOpacity: 0.24,
   },
 };
 
-function createSoftParticleTexture(): THREE.CanvasTexture {
-  const size = 64;
+/**
+ * Razor-sharp pinpoint particle texture with steep radial falloff (zero mushy blur).
+ */
+function createCrispParticleTexture(): THREE.CanvasTexture {
+  const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -89,8 +105,9 @@ function createSoftParticleTexture(): THREE.CanvasTexture {
   if (ctx) {
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.22, 'rgba(255,255,255,0.88)');
-    g.addColorStop(0.55, 'rgba(255,255,255,0.22)');
+    g.addColorStop(0.16, 'rgba(255,255,255,0.92)');
+    g.addColorStop(0.34, 'rgba(255,255,255,0.28)');
+    g.addColorStop(0.65, 'rgba(255,255,255,0.03)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
@@ -100,8 +117,11 @@ function createSoftParticleTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createHaloGlowTexture(): THREE.CanvasTexture {
-  const size = 256;
+/**
+ * Tight radial core glow sprite with steep exponential falloff so it never washes out the threads.
+ */
+function createTightGlowTexture(): THREE.CanvasTexture {
+  const size = 192;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -109,9 +129,9 @@ function createHaloGlowTexture(): THREE.CanvasTexture {
   if (ctx) {
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.14, 'rgba(255,255,255,0.85)');
-    g.addColorStop(0.32, 'rgba(255,255,255,0.34)');
-    g.addColorStop(0.62, 'rgba(255,255,255,0.08)');
+    g.addColorStop(0.09, 'rgba(255,255,255,0.78)');
+    g.addColorStop(0.22, 'rgba(255,255,255,0.24)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.04)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
@@ -122,7 +142,7 @@ function createHaloGlowTexture(): THREE.CanvasTexture {
 }
 
 function createMicroSparkTexture(): THREE.CanvasTexture {
-  const size = 32;
+  const size = 24;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -130,12 +150,12 @@ function createMicroSparkTexture(): THREE.CanvasTexture {
   if (ctx) {
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.45, 'rgba(255,255,255,0.45)');
+    g.addColorStop(0.28, 'rgba(255,255,255,0.45)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = 'rgba(255,255,255,0.95)';
-    ctx.fillRect(size / 2 - 2.5, size / 2 - 2.5, 5, 5);
+    ctx.fillStyle = 'rgba(255,255,255,1)';
+    ctx.fillRect(size / 2 - 1.5, size / 2 - 1.5, 3, 3);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -143,8 +163,8 @@ function createMicroSparkTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates thin glowing curved plasma filaments & orbital light trails as vertex-colored
- * THREE.LineSegments with bright leading heads and soft fading tails.
+ * Generates razor-thin curved plasma filaments & magnetic arcs as vertex-colored
+ * THREE.LineSegments with varying opacity/brightness (0.25–0.85) so intersections glow naturally.
  */
 function buildPlasmaFilaments(
   arcCount: number,
@@ -152,7 +172,8 @@ function buildPlasmaFilaments(
   rMin: number,
   rMax: number,
   arcSpanMin: number,
-  arcSpanMax: number
+  arcSpanMax: number,
+  waveScale: number
 ): THREE.BufferGeometry {
   const totalVerts = arcCount * segmentsPerArc * 2;
   const positions = new Float32Array(totalVerts * 3);
@@ -169,8 +190,9 @@ function buildPlasmaFilaments(
     const arcSpan = arcSpanMin + Math.random() * (arcSpanMax - arcSpanMin);
     const startAngle = Math.random() * Math.PI * 2;
     const waveFreq = 2 + Math.floor(Math.random() * 4);
-    const waveAmp = 0.03 + Math.random() * 0.08;
+    const waveAmp = (0.018 + Math.random() * 0.048) * waveScale;
     const wavePhase = Math.random() * Math.PI * 2;
+    const arcPeak = 0.28 + Math.random() * 0.57; // 0.28 to 0.85 varying arc contrast
 
     euler.set(
       (Math.random() - 0.5) * Math.PI * 2,
@@ -187,8 +209,8 @@ function buildPlasmaFilaments(
 
       const r0 = radius + Math.sin(t0 * Math.PI * waveFreq + wavePhase) * waveAmp;
       const r1 = radius + Math.sin(t1 * Math.PI * waveFreq + wavePhase) * waveAmp;
-      const y0 = Math.cos(t0 * Math.PI * (waveFreq - 0.5) + wavePhase) * waveAmp * 1.1;
-      const y1 = Math.cos(t1 * Math.PI * (waveFreq - 0.5) + wavePhase) * waveAmp * 1.1;
+      const y0 = Math.cos(t0 * Math.PI * (waveFreq - 0.5) + wavePhase) * waveAmp * 1.15;
+      const y1 = Math.cos(t1 * Math.PI * (waveFreq - 0.5) + wavePhase) * waveAmp * 1.15;
 
       p0.set(Math.cos(ang0) * r0, y0, Math.sin(ang0) * r0).applyQuaternion(quat);
       p1.set(Math.cos(ang1) * r1, y1, Math.sin(ang1) * r1).applyQuaternion(quat);
@@ -196,7 +218,7 @@ function buildPlasmaFilaments(
       positions[ptr * 3] = p0.x;
       positions[ptr * 3 + 1] = p0.y;
       positions[ptr * 3 + 2] = p0.z;
-      const fade0 = Math.sin(t0 * Math.PI) * (0.28 + 0.72 * t0);
+      const fade0 = Math.sin(t0 * Math.PI) * (0.22 + 0.78 * t0) * arcPeak;
       intensities[ptr * 3] = fade0;
       intensities[ptr * 3 + 1] = fade0;
       intensities[ptr * 3 + 2] = fade0;
@@ -205,7 +227,7 @@ function buildPlasmaFilaments(
       positions[ptr * 3] = p1.x;
       positions[ptr * 3 + 1] = p1.y;
       positions[ptr * 3 + 2] = p1.z;
-      const fade1 = Math.sin(t1 * Math.PI) * (0.28 + 0.72 * t1);
+      const fade1 = Math.sin(t1 * Math.PI) * (0.22 + 0.78 * t1) * arcPeak;
       intensities[ptr * 3] = fade1;
       intensities[ptr * 3 + 1] = fade1;
       intensities[ptr * 3 + 2] = fade1;
@@ -220,8 +242,9 @@ function buildPlasmaFilaments(
 }
 
 /**
- * Generates an orbital cloud of fine glowing plasma particles distributed across tilted
- * intersecting orbital planes so it swirls organically like a high-energy Vision/Ultron core.
+ * Generates an orbital particle cloud across tilted intersecting planes with per-vertex
+ * brightness weights between 0.25 and 0.85 so additive overlaps form crisp bright intersections
+ * without washing out into a solid glowing ball.
  */
 function buildOrbitalParticleCloud(
   count: number,
@@ -231,12 +254,13 @@ function buildOrbitalParticleCloud(
   verticalSpread: number
 ): THREE.BufferGeometry {
   const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
   const quats: THREE.Quaternion[] = [];
   for (let p = 0; p < planeCount; p++) {
     const e = new THREE.Euler(
-      (Math.random() - 0.5) * Math.PI * 1.85,
-      (Math.random() - 0.5) * Math.PI * 1.85,
-      (Math.random() - 0.5) * Math.PI * 1.85
+      (Math.random() - 0.5) * Math.PI * 1.9,
+      (Math.random() - 0.5) * Math.PI * 1.9,
+      (Math.random() - 0.5) * Math.PI * 1.9
     );
     quats.push(new THREE.Quaternion().setFromEuler(e));
   }
@@ -244,22 +268,29 @@ function buildOrbitalParticleCloud(
   const v = new THREE.Vector3();
   for (let i = 0; i < count; i++) {
     const q = quats[i % planeCount];
-    const r = rMin + Math.pow(Math.random(), 0.9) * (rMax - rMin);
+    const r = rMin + Math.pow(Math.random(), 0.92) * (rMax - rMin);
     const theta = Math.random() * Math.PI * 2;
     const jitterY = (Math.random() - 0.5) * verticalSpread;
     v.set(Math.cos(theta) * r, jitterY, Math.sin(theta) * r).applyQuaternion(q);
     positions[i * 3] = v.x;
     positions[i * 3 + 1] = v.y;
     positions[i * 3 + 2] = v.z;
+
+    // Varying opacity/intensity 0.25 to 0.85
+    const alpha = 0.25 + Math.pow(Math.random(), 1.35) * 0.60;
+    colors[i * 3] = alpha;
+    colors[i * 3 + 1] = alpha;
+    colors[i * 3 + 2] = alpha;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return geo;
 }
 
 /**
- * Generates scattered outer data sparks drifting radially away from the plasma core.
+ * Generates sparse, slow-drifting outer micro-sparks with per-vertex intensity (0.25–0.80).
  */
 function buildOuterSparkField(count: number, rMin: number, rMax: number): {
   geometry: THREE.BufferGeometry;
@@ -268,6 +299,7 @@ function buildOuterSparkField(count: number, rMin: number, rMax: number): {
   driftSeeds: Float32Array;
 } {
   const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
   const baseDirections = new Float32Array(count * 3);
   const baseRadii = new Float32Array(count);
   const driftSeeds = new Float32Array(count);
@@ -278,7 +310,8 @@ function buildOuterSparkField(count: number, rMin: number, rMax: number): {
     const dx = Math.sin(phi) * Math.cos(theta);
     const dy = Math.cos(phi);
     const dz = Math.sin(phi) * Math.sin(theta);
-    const r = rMin + Math.pow(Math.random(), 1.15) * (rMax - rMin);
+    const t = Math.pow(Math.random(), 1.15);
+    const r = rMin + t * (rMax - rMin);
 
     baseDirections[i * 3] = dx;
     baseDirections[i * 3 + 1] = dy;
@@ -289,18 +322,25 @@ function buildOuterSparkField(count: number, rMin: number, rMax: number): {
     positions[i * 3] = dx * r;
     positions[i * 3 + 1] = dy * r;
     positions[i * 3 + 2] = dz * r;
+
+    // Farther sparks fade subtly while staying between 0.25 and 0.80
+    const alpha = Math.max(0.25, Math.min(0.80, (1 - t * 0.55) * (0.35 + Math.random() * 0.48)));
+    colors[i * 3] = alpha;
+    colors[i * 3 + 1] = alpha;
+    colors[i * 3 + 2] = alpha;
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return { geometry, baseDirections, baseRadii, driftSeeds };
 }
 
 /**
- * High-energy cinematic Vision / Ultron plasma particle core powered by Three.js.
- * Pure #000000 background, strict Electric Blue (#0088FF / #00D4FF) and Ultron Crimson Red
- * (#FF1A1A / #FF4D4D) two-color palette with a white-hot #FFFFFF core, 3,650+ swirling particles,
- * thin plasma filaments, additive bloom halos, and full touch/mouse X/Y/Z rotation + zoom.
+ * Compact, razor-sharp 3-layer parallax plasma core powered by Three.js.
+ * Pure #000000 background, strict Deep Electric Blue (#0066FF / #00C8FF) and Deep Ultron Crimson Red
+ * (#D90429 / #FF2A2A) states with a crisp pinpoint #FFFFFF core (~15% radius), tight low-bleed bloom,
+ * 3,650 varied-opacity particles (0.25–0.85), real-time AnalyserNode pulsing, and full X/Y/Z touch/mouse controls.
  */
 export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHologram3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -341,7 +381,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 0.98;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0x000000, 1);
     renderer.domElement.style.display = 'block';
@@ -358,8 +398,8 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     const initialH = Math.max(container.clientHeight, 1);
     renderer.setSize(initialW, initialH, false);
 
-    const camera = new THREE.PerspectiveCamera(44, initialW / initialH, 0.1, 80);
-    camera.position.set(0, 0.25, 6.4);
+    const camera = new THREE.PerspectiveCamera(42, initialW / initialH, 0.1, 80);
+    camera.position.set(0, 0.2, 6.2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -367,7 +407,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.enablePan = false;
-    controls.minDistance = 2.0;
+    controls.minDistance = 1.6;
     controls.maxDistance = 10.5;
     controls.rotateSpeed = 0.85;
     controls.zoomSpeed = 0.9;
@@ -381,7 +421,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     controls.addEventListener('start', onControlStart);
     controls.addEventListener('end', onControlEnd);
 
-    // Optional real UnrealBloomPass post-processing on hardware GPU (multi-layer glow sprites always active)
+    // Controlled, tight UnrealBloomPass (high threshold + small radius prevents washed-out blobs)
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     if (!isSoftwareGl) {
@@ -391,8 +431,8 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
         bloomPass = new UnrealBloomPass(
           new THREE.Vector2(initialW, initialH),
           PLASMA_STATE_CONFIG[stateRef.current].bloomStrength,
-          0.62,
-          0.16
+          0.26, // razor-tight halo radius
+          0.42  // high threshold so only bright intersections & pinpoint core glow
         );
         composer.addPass(bloomPass);
       } catch {
@@ -407,8 +447,8 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       return res;
     };
 
-    const softParticleTex = track(createSoftParticleTexture());
-    const haloGlowTex = track(createHaloGlowTexture());
+    const crispParticleTex = track(createCrispParticleTexture());
+    const tightGlowTex = track(createTightGlowTexture());
     const sparkTex = track(createMicroSparkTexture());
 
     const initCfg = PLASMA_STATE_CONFIG[stateRef.current];
@@ -420,44 +460,58 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     rootGroup.scale.setScalar(BASE_CORE_SCALE);
     scene.add(rootGroup);
 
-    // Inner swirling energy core assembly
-    const innerGroup = new THREE.Group();
+    // 3 Distinct Concentric Depth-Parallax Layers:
+    const innerGroup = new THREE.Group();     // Layer 1: Inner fast plasma core & pinpoint center
+    const midGroup = new THREE.Group();       // Layer 2: Mid-layer swirling magnetic arcs
+    const outerSparkGroup = new THREE.Group();// Layer 3: Sparse, slow-drifting outer micro-sparks
     rootGroup.add(innerGroup);
+    rootGroup.add(midGroup);
+    rootGroup.add(outerSparkGroup);
 
-    // Outer expanding orbital streaks & particle assembly (scales 1.0 -> 1.35 when speaking)
-    const outerGroup = new THREE.Group();
-    rootGroup.add(outerGroup);
-
-    // 1. Dense pulsing white-hot center sphere + multi-layer radial additive bloom sprites
-    const centerCoreGeo = track(new THREE.SphereGeometry(0.28, 28, 28));
+    // === LAYER 1: Pinpoint White-Hot Core (~15% of orb radius) & Inner Fast Plasma ===
+    const centerCoreGeo = track(new THREE.SphereGeometry(0.24, 28, 28));
     const centerCoreMat = track(
       new THREE.MeshBasicMaterial({
         color: centerColor.clone(),
         transparent: true,
-        opacity: 1.0,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.96,
       })
     );
     const centerCoreMesh = new THREE.Mesh(centerCoreGeo, centerCoreMat);
     innerGroup.add(centerCoreMesh);
 
+    const whitePinpointMat = track(
+      new THREE.SpriteMaterial({
+        map: tightGlowTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const whitePinpointSprite = new THREE.Sprite(whitePinpointMat);
+    whitePinpointSprite.scale.set(0.76, 0.76, 1);
+    innerGroup.add(whitePinpointSprite);
+
     const innerBloomMat = track(
       new THREE.SpriteMaterial({
-        map: haloGlowTex,
+        map: tightGlowTex,
         color: innerColor.clone(),
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.42,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     const innerBloomSprite = new THREE.Sprite(innerBloomMat);
-    innerBloomSprite.scale.set(2.25, 2.25, 1);
+    innerBloomSprite.scale.set(1.38, 1.38, 1);
     innerGroup.add(innerBloomSprite);
 
+    // Very subtle tight ambient aura so black space stays deep pitch black
     const outerHaloMat = track(
       new THREE.SpriteMaterial({
-        map: haloGlowTex,
+        map: tightGlowTex,
         color: outerColor.clone(),
         transparent: true,
         opacity: initCfg.haloOpacity,
@@ -466,32 +520,19 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       })
     );
     const outerHaloSprite = new THREE.Sprite(outerHaloMat);
-    outerHaloSprite.scale.set(4.9, 4.9, 1);
-    outerGroup.add(outerHaloSprite);
+    outerHaloSprite.scale.set(3.2, 3.2, 1);
+    midGroup.add(outerHaloSprite);
 
-    const whiteHotSpriteMat = track(
-      new THREE.SpriteMaterial({
-        map: haloGlowTex,
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const whiteHotSprite = new THREE.Sprite(whiteHotSpriteMat);
-    whiteHotSprite.scale.set(1.15, 1.15, 1);
-    innerGroup.add(whiteHotSprite);
-
-    // 2. Dense inner plasma particle cloud (1,400 fine particles)
-    const innerPlasmaGeo = track(buildOrbitalParticleCloud(1400, 9, 0.36, 1.05, 0.42));
+    // Dense inner plasma particle cloud (1,450 crisp varied-opacity particles)
+    const innerPlasmaGeo = track(buildOrbitalParticleCloud(1450, 10, 0.30, 0.86, 0.24));
     const innerPlasmaMat = track(
       new THREE.PointsMaterial({
-        map: softParticleTex,
+        map: crispParticleTex,
         color: innerColor.clone(),
-        size: 0.068,
+        vertexColors: true,
+        size: 0.044,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         sizeAttenuation: true,
@@ -500,122 +541,126 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     const innerPlasmaPoints = new THREE.Points(innerPlasmaGeo, innerPlasmaMat);
     innerGroup.add(innerPlasmaPoints);
 
-    // 3. Tangled, fast-moving inner plasma filaments
-    const innerFilamentGeo = track(buildPlasmaFilaments(85, 16, 0.44, 1.12, Math.PI * 0.65, Math.PI * 1.45));
-    const innerFilamentMat = track(
+    // Tightly woven inner plasma filaments
+    const innerFilamentGeoA = track(buildPlasmaFilaments(90, 18, 0.34, 0.88, Math.PI * 0.72, Math.PI * 1.5, 0.85));
+    const innerFilamentMatA = track(
       new THREE.LineBasicMaterial({
         color: innerColor.clone(),
         vertexColors: true,
         transparent: true,
-        opacity: 0.64,
+        opacity: 0.76,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const innerFilamentsA = new THREE.LineSegments(innerFilamentGeo, innerFilamentMat);
+    const innerFilamentsA = new THREE.LineSegments(innerFilamentGeoA, innerFilamentMatA);
     innerGroup.add(innerFilamentsA);
 
-    const innerFilamentsBGeo = track(buildPlasmaFilaments(60, 14, 0.56, 1.24, Math.PI * 0.45, Math.PI * 1.1));
-    const innerFilamentsBMat = track(
+    const innerFilamentGeoB = track(buildPlasmaFilaments(55, 16, 0.42, 0.94, Math.PI * 0.55, Math.PI * 1.2, 0.7));
+    const innerFilamentMatB = track(
       new THREE.LineBasicMaterial({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.28,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const innerFilamentsB = new THREE.LineSegments(innerFilamentsBGeo, innerFilamentsBMat);
+    const innerFilamentsB = new THREE.LineSegments(innerFilamentGeoB, innerFilamentMatB);
     innerGroup.add(innerFilamentsB);
 
-    // 4. Outer tilted intersecting orbital particle streaks (1,600 fine particles)
-    const outerSwirlGeoA = track(buildOrbitalParticleCloud(950, 7, 1.12, 2.08, 0.14));
-    const outerSwirlMatA = track(
+    // === LAYER 2: Mid-Layer Swirling Magnetic Arcs & Intersecting Streams ===
+    const midSwirlGeoA = track(buildOrbitalParticleCloud(1000, 8, 0.92, 1.66, 0.09));
+    const midSwirlMatA = track(
       new THREE.PointsMaterial({
-        map: softParticleTex,
+        map: crispParticleTex,
         color: outerColor.clone(),
-        size: 0.056,
+        vertexColors: true,
+        size: 0.042,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         sizeAttenuation: true,
       })
     );
-    const outerSwirlA = new THREE.Points(outerSwirlGeoA, outerSwirlMatA);
-    outerGroup.add(outerSwirlA);
+    const midSwirlA = new THREE.Points(midSwirlGeoA, midSwirlMatA);
+    midGroup.add(midSwirlA);
 
-    const outerSwirlGeoB = track(buildOrbitalParticleCloud(650, 6, 1.38, 2.38, 0.18));
-    const outerSwirlMatB = track(
+    const midSwirlGeoB = track(buildOrbitalParticleCloud(650, 7, 1.12, 1.82, 0.11));
+    const midSwirlMatB = track(
       new THREE.PointsMaterial({
-        map: softParticleTex,
+        map: crispParticleTex,
         color: innerColor.clone(),
-        size: 0.046,
+        vertexColors: true,
+        size: 0.036,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.85,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         sizeAttenuation: true,
       })
     );
-    const outerSwirlB = new THREE.Points(outerSwirlGeoB, outerSwirlMatB);
-    outerGroup.add(outerSwirlB);
+    const midSwirlB = new THREE.Points(midSwirlGeoB, midSwirlMatB);
+    midGroup.add(midSwirlB);
 
-    // 5. Thin glowing outer orbital plasma light trails (two counter-rotating layers)
-    const outerTrailsGeoA = track(buildPlasmaFilaments(95, 18, 1.16, 2.25, Math.PI * 0.55, Math.PI * 1.35));
-    const outerTrailsMatA = track(
+    const midArcsGeoA = track(buildPlasmaFilaments(110, 20, 0.94, 1.72, Math.PI * 0.58, Math.PI * 1.42, 0.95));
+    const midArcsMatA = track(
       new THREE.LineBasicMaterial({
         color: outerColor.clone(),
         vertexColors: true,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.86,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const outerTrailsA = new THREE.LineSegments(outerTrailsGeoA, outerTrailsMatA);
-    outerGroup.add(outerTrailsA);
+    const midArcsA = new THREE.LineSegments(midArcsGeoA, midArcsMatA);
+    midGroup.add(midArcsA);
 
-    const outerTrailsGeoB = track(buildPlasmaFilaments(65, 14, 1.48, 2.52, Math.PI * 0.32, Math.PI * 0.95));
-    const outerTrailsMatB = track(
+    const midArcsGeoB = track(buildPlasmaFilaments(70, 16, 1.18, 1.88, Math.PI * 0.36, Math.PI * 1.02, 0.85));
+    const midArcsMatB = track(
       new THREE.LineBasicMaterial({
         color: innerColor.clone(),
         vertexColors: true,
         transparent: true,
-        opacity: 0.48,
+        opacity: 0.58,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const outerTrailsB = new THREE.LineSegments(outerTrailsGeoB, outerTrailsMatB);
-    outerGroup.add(outerTrailsB);
+    const midArcsB = new THREE.LineSegments(midArcsGeoB, midArcsMatB);
+    midGroup.add(midArcsB);
 
-    // 6. Scattered outer data sparks drifting radially (650 micro-square/dot particles -> total 3,650 particles)
-    const sparkData = buildOuterSparkField(650, 1.65, 3.65);
+    // === LAYER 3: Sparse, Slow-Drifting Outer Micro-Sparks (total 3,650 crisp particles) ===
+    const sparkData = buildOuterSparkField(550, 1.88, 2.86);
     track(sparkData.geometry);
     const sparksMat = track(
       new THREE.PointsMaterial({
         map: sparkTex,
         color: outerColor.clone(),
-        size: 0.088,
+        vertexColors: true,
+        size: 0.056,
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         sizeAttenuation: true,
       })
     );
     const sparkPoints = new THREE.Points(sparkData.geometry, sparksMat);
-    rootGroup.add(sparkPoints);
+    outerSparkGroup.add(sparkPoints);
 
     const sparkPosAttr = sparkData.geometry.getAttribute('position') as THREE.BufferAttribute;
 
     const targetOuterColor = new THREE.Color();
     const targetInnerColor = new THREE.Color();
-    let currentOuterScale = initCfg.targetScale;
+    let currentMidScale = initCfg.targetScale;
     let currentSparkScatter = initCfg.sparkScatter;
-    let currentSpeed = initCfg.speedMult;
+    let currentInnerSpeed = initCfg.innerSpeed;
+    let currentMidSpeed = initCfg.midSpeed;
+    let currentOuterSpeed = initCfg.outerSpeed;
     let currentBloom = initCfg.bloomStrength;
     let currentHaloOpacity = initCfg.haloOpacity;
 
@@ -655,101 +700,102 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
       const activeState = stateRef.current;
       const cfg = PLASMA_STATE_CONFIG[activeState];
-      const lerpAlpha = Math.min(1, dt * 3.8);
+      const lerpAlpha = Math.min(1, dt * 4.0);
 
-      // Smooth Blue <-> Red color interpolation (never purple/yellow/orange/teal)
+      // Smooth interpolation between Deep Electric Blue and Deep Ultron Crimson Red
       targetOuterColor.setHex(cfg.outerHex);
       targetInnerColor.setHex(cfg.innerHex);
       outerColor.lerp(targetOuterColor, lerpAlpha);
       innerColor.lerp(targetInnerColor, lerpAlpha);
 
-      outerSwirlMatA.color.copy(outerColor);
-      outerTrailsMatA.color.copy(outerColor);
+      midSwirlMatA.color.copy(outerColor);
+      midArcsMatA.color.copy(outerColor);
       outerHaloMat.color.copy(outerColor);
       sparksMat.color.copy(outerColor);
 
       innerPlasmaMat.color.copy(innerColor);
-      innerFilamentMat.color.copy(innerColor);
-      outerSwirlMatB.color.copy(innerColor);
-      outerTrailsMatB.color.copy(innerColor);
+      innerFilamentMatA.color.copy(innerColor);
+      midSwirlMatB.color.copy(innerColor);
+      midArcsMatB.color.copy(innerColor);
       innerBloomMat.color.copy(innerColor);
 
-      // Real-time AnalyserNode speech amplitude drives the crimson red plasma orb with every word spoken;
-      // falls back seamlessly to a smooth synthetic wave if browser speechSynthesis is used instead.
+      // Controlled audio-reactive pulsing from Web Audio AnalyserNode (never over-expands or blurs out)
       const liveAudioLevel = getUltronAudioLevel();
       const usingLiveAnalyser = activeState === 'speaking' && (isUltronAudioPlaying() || liveAudioLevel > 0.02);
 
       const speechSurge =
         activeState === 'speaking'
           ? usingLiveAnalyser
-            ? liveAudioLevel * 0.34
-            : 0.085 * Math.sin(elapsed * 11.5) + 0.05 * Math.sin(elapsed * 19.3)
+            ? liveAudioLevel * 0.14
+            : 0.045 * Math.sin(elapsed * 10.5) + 0.025 * Math.sin(elapsed * 17.8)
           : activeState === 'listening'
-            ? 0.045 * Math.sin(elapsed * 6.5)
+            ? 0.028 * Math.sin(elapsed * 5.8)
             : activeState === 'thinking'
-              ? 0.055 * Math.sin(elapsed * 8.2)
-              : 0.015 * Math.sin(elapsed * 1.4);
+              ? 0.032 * Math.sin(elapsed * 7.2)
+              : 0.01 * Math.sin(elapsed * 1.3);
 
-      const desiredScale = Math.max(0.96, cfg.targetScale + speechSurge);
-      currentOuterScale += (desiredScale - currentOuterScale) * Math.min(1, dt * (usingLiveAnalyser ? 12.0 : 5.2));
-      currentSparkScatter += (cfg.sparkScatter + speechSurge * 0.9 - currentSparkScatter) * Math.min(1, dt * (usingLiveAnalyser ? 10.0 : 4.2));
-      currentSpeed += (cfg.speedMult + (usingLiveAnalyser ? liveAudioLevel * 1.8 : 0) - currentSpeed) * Math.min(1, dt * 4.2);
+      const desiredScale = Math.max(0.97, cfg.targetScale + speechSurge);
+      currentMidScale += (desiredScale - currentMidScale) * Math.min(1, dt * (usingLiveAnalyser ? 12.0 : 5.5));
+      currentSparkScatter += (cfg.sparkScatter + speechSurge * 0.55 - currentSparkScatter) * Math.min(1, dt * (usingLiveAnalyser ? 9.0 : 4.2));
+      currentInnerSpeed += (cfg.innerSpeed + (usingLiveAnalyser ? liveAudioLevel * 1.15 : 0) - currentInnerSpeed) * Math.min(1, dt * 4.5);
+      currentMidSpeed += (cfg.midSpeed + (usingLiveAnalyser ? liveAudioLevel * 0.72 : 0) - currentMidSpeed) * Math.min(1, dt * 4.0);
+      currentOuterSpeed += (cfg.outerSpeed - currentOuterSpeed) * Math.min(1, dt * 3.5);
       currentHaloOpacity += (cfg.haloOpacity - currentHaloOpacity) * lerpAlpha;
 
-      outerGroup.scale.setScalar(currentOuterScale);
-      outerHaloMat.opacity = Math.min(1, currentHaloOpacity + speechSurge * 0.85);
-      const haloSize = 4.5 + currentOuterScale * 0.85 + (usingLiveAnalyser ? liveAudioLevel * 1.15 : Math.sin(elapsed * cfg.pulseFreq) * 0.25);
+      midGroup.scale.setScalar(currentMidScale);
+      outerHaloMat.opacity = Math.min(0.32, currentHaloOpacity + speechSurge * 0.25);
+      const haloSize = 3.05 + currentMidScale * 0.35 + (usingLiveAnalyser ? liveAudioLevel * 0.35 : 0);
       outerHaloSprite.scale.set(haloSize, haloSize, 1);
 
       const corePulse =
         1 +
-        Math.sin(elapsed * cfg.pulseFreq) * (usingLiveAnalyser ? cfg.pulseAmp * 0.45 : cfg.pulseAmp) +
-        speechSurge * (usingLiveAnalyser ? 1.05 : 0.65);
+        Math.sin(elapsed * cfg.pulseFreq) * (usingLiveAnalyser ? cfg.pulseAmp * 0.4 : cfg.pulseAmp) +
+        speechSurge * (usingLiveAnalyser ? 0.65 : 0.4);
       centerCoreMesh.scale.setScalar(corePulse);
-      whiteHotSprite.scale.setScalar(1.08 + corePulse * 0.38);
-      innerBloomSprite.scale.setScalar(1.95 + corePulse * 0.62);
+      whitePinpointSprite.scale.setScalar(0.68 + corePulse * 0.14);
+      innerBloomSprite.scale.setScalar(1.22 + corePulse * 0.22);
 
       if (bloomPass) {
-        currentBloom += (cfg.bloomStrength + speechSurge * 1.45 - currentBloom) * Math.min(1, dt * (usingLiveAnalyser ? 10.0 : 4.8));
-        bloomPass.strength = Math.max(0.6, currentBloom);
+        currentBloom += (cfg.bloomStrength + speechSurge * 0.48 - currentBloom) * Math.min(1, dt * (usingLiveAnalyser ? 10.0 : 5.0));
+        bloomPass.strength = Math.min(0.72, Math.max(0.32, currentBloom));
       }
 
-      // Fast, tangled multi-axis orbital plasma rotation
-      innerPlasmaPoints.rotation.y += dt * 0.42 * currentSpeed;
-      innerPlasmaPoints.rotation.x += dt * 0.16 * currentSpeed;
-      innerFilamentsA.rotation.y -= dt * 0.56 * currentSpeed;
-      innerFilamentsA.rotation.z += dt * 0.28 * currentSpeed;
-      innerFilamentsB.rotation.x += dt * 0.64 * currentSpeed;
-      innerFilamentsB.rotation.y += dt * 0.32 * currentSpeed;
+      // Layer 1: Inner fast plasma core rotation (distinct depth parallax)
+      innerPlasmaPoints.rotation.y += dt * 0.54 * currentInnerSpeed;
+      innerPlasmaPoints.rotation.x += dt * 0.22 * currentInnerSpeed;
+      innerFilamentsA.rotation.y -= dt * 0.68 * currentInnerSpeed;
+      innerFilamentsA.rotation.z += dt * 0.34 * currentInnerSpeed;
+      innerFilamentsB.rotation.x += dt * 0.78 * currentInnerSpeed;
+      innerFilamentsB.rotation.y += dt * 0.38 * currentInnerSpeed;
 
-      outerSwirlA.rotation.y += dt * 0.22 * currentSpeed;
-      outerSwirlA.rotation.z -= dt * 0.08 * currentSpeed;
-      outerSwirlB.rotation.y -= dt * 0.18 * currentSpeed;
-      outerSwirlB.rotation.x += dt * 0.11 * currentSpeed;
+      // Layer 2: Mid-layer swirling magnetic arcs (opposing counter-rotation)
+      midSwirlA.rotation.y += dt * 0.24 * currentMidSpeed;
+      midSwirlA.rotation.z -= dt * 0.10 * currentMidSpeed;
+      midSwirlB.rotation.y -= dt * 0.19 * currentMidSpeed;
+      midSwirlB.rotation.x += dt * 0.13 * currentMidSpeed;
+      midArcsA.rotation.y += dt * 0.28 * currentMidSpeed;
+      midArcsA.rotation.x -= dt * 0.11 * currentMidSpeed;
+      midArcsB.rotation.z += dt * 0.22 * currentMidSpeed;
+      midArcsB.rotation.y -= dt * 0.15 * currentMidSpeed;
 
-      outerTrailsA.rotation.y += dt * 0.26 * currentSpeed;
-      outerTrailsA.rotation.x -= dt * 0.09 * currentSpeed;
-      outerTrailsB.rotation.z += dt * 0.21 * currentSpeed;
-      outerTrailsB.rotation.y -= dt * 0.14 * currentSpeed;
+      // Layer 3: Sparse, slow-drifting outer micro-sparks
+      outerSparkGroup.rotation.y += dt * 0.08 * currentOuterSpeed;
+      outerSparkGroup.rotation.x = Math.sin(elapsed * 0.18) * 0.09;
 
-      sparkPoints.rotation.y += dt * 0.08 * currentSpeed;
-      sparkPoints.rotation.x = Math.sin(elapsed * 0.22) * 0.12;
-
-      // Animate outer data sparks drifting outward dynamically
       const posArr = sparkPosAttr.array as Float32Array;
       const dirs = sparkData.baseDirections;
       const radii = sparkData.baseRadii;
       const seeds = sparkData.driftSeeds;
       for (let i = 0; i < radii.length; i++) {
-        const wave = ((elapsed * (0.16 + 0.09 * currentSpeed) + seeds[i]) % 1);
-        const r = radii[i] * currentSparkScatter + wave * (activeState === 'speaking' ? 0.85 : 0.38);
+        const wave = (elapsed * (0.09 + 0.04 * currentOuterSpeed) + seeds[i]) % 1;
+        const r = radii[i] * currentSparkScatter + wave * (activeState === 'speaking' ? 0.34 : 0.22);
         posArr[i * 3] = dirs[i * 3] * r;
         posArr[i * 3 + 1] = dirs[i * 3 + 1] * r;
         posArr[i * 3 + 2] = dirs[i * 3 + 2] * r;
       }
       sparkPosAttr.needsUpdate = true;
 
-      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.04 + 0.04;
+      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.03 + 0.03;
 
       controls.update();
       renderFrame();

@@ -8,7 +8,7 @@ interface JarvisCoreOrbProps {
   className?: string;
 }
 
-// Strict two-color palette: Electric Blue (#0088FF / #00D4FF) & Ultron Crimson Red (#FF1A1A / #FF4D4D) + #FFFFFF core
+// Strict two-color palette: Deep Electric Blue (#0066FF / #00C8FF) & Deep Ultron Crimson Red (#D90429 / #FF2A2A) + #FFFFFF core
 const STATE_PALETTE: Record<
   JarvisCoreState,
   {
@@ -26,11 +26,11 @@ const STATE_PALETTE: Record<
   }
 > = {
   idle: {
-    primary: '#00D4FF',
-    secondary: '#0088FF',
+    primary: '#00C8FF',
+    secondary: '#0066FF',
     coreInner: '#FFFFFF',
-    glow: 'rgba(0, 136, 255, 0.55)',
-    spark: '#00D4FF',
+    glow: 'rgba(0, 102, 255, 0.36)',
+    spark: '#00C8FF',
     outerDuration: '16s',
     midDuration: '22s',
     innerDuration: '9s',
@@ -39,10 +39,10 @@ const STATE_PALETTE: Record<
     orbitDuration: '7s',
   },
   listening: {
-    primary: '#00D4FF',
-    secondary: '#0088FF',
+    primary: '#00C8FF',
+    secondary: '#0066FF',
     coreInner: '#FFFFFF',
-    glow: 'rgba(0, 212, 255, 0.78)',
+    glow: 'rgba(0, 200, 255, 0.50)',
     spark: '#FFFFFF',
     outerDuration: '5.5s',
     midDuration: '4.5s',
@@ -52,11 +52,11 @@ const STATE_PALETTE: Record<
     orbitDuration: '3.0s',
   },
   thinking: {
-    primary: '#FF4D4D',
-    secondary: '#FF1A1A',
+    primary: '#FF2A2A',
+    secondary: '#D90429',
     coreInner: '#FFFFFF',
-    glow: 'rgba(255, 26, 26, 0.78)',
-    spark: '#FF4D4D',
+    glow: 'rgba(217, 4, 41, 0.52)',
+    spark: '#FF2A2A',
     outerDuration: '2.0s',
     midDuration: '1.5s',
     innerDuration: '1.0s',
@@ -65,10 +65,10 @@ const STATE_PALETTE: Record<
     orbitDuration: '1.6s',
   },
   speaking: {
-    primary: '#FF4D4D',
-    secondary: '#FF1A1A',
+    primary: '#FF2A2A',
+    secondary: '#D90429',
     coreInner: '#FFFFFF',
-    glow: 'rgba(255, 26, 26, 0.85)',
+    glow: 'rgba(217, 4, 41, 0.58)',
     spark: '#FFFFFF',
     outerDuration: '3.2s',
     midDuration: '2.4s',
@@ -303,8 +303,8 @@ interface HudCornerBracketsProps {
 export function HudCornerBrackets({ tone = 'cyan', className = '' }: HudCornerBracketsProps) {
   const isRed = tone === 'red' || tone === 'amber';
   const borderClass = isRed
-    ? 'border-[#FF1A1A]/80 shadow-[0_0_8px_rgba(255,26,26,0.45)]'
-    : 'border-[#00D4FF]/70 shadow-[0_0_8px_rgba(0,212,255,0.35)]';
+    ? 'border-[#D90429]/85 shadow-[0_0_6px_rgba(217,4,41,0.35)]'
+    : 'border-[#00C8FF]/70 shadow-[0_0_6px_rgba(0,102,255,0.28)]';
 
   return (
     <div className={`pointer-events-none absolute inset-0 ${className}`} aria-hidden="true">
@@ -334,12 +334,12 @@ const STATE_STATUS_LABEL: Record<JarvisCoreState, string> = {
 export function HudTelemetryPill({ prefix, state }: HudTelemetryPillProps) {
   const isRed = state === 'speaking' || state === 'thinking';
   const toneClass = isRed
-    ? 'border-[#FF1A1A]/65 bg-[#FF1A1A]/15 text-[#FF4D4D] shadow-[0_0_14px_rgba(255,26,26,0.35)]'
-    : 'border-[#00D4FF]/55 bg-[#0088FF]/15 text-[#00D4FF] shadow-[0_0_12px_rgba(0,136,255,0.3)]';
+    ? 'border-[#D90429]/70 bg-black text-[#FF2A2A] shadow-[0_0_10px_rgba(217,4,41,0.28)]'
+    : 'border-[#0066FF]/70 bg-black text-[#00C8FF] shadow-[0_0_10px_rgba(0,102,255,0.25)]';
 
   const dotClass = isRed
-    ? 'bg-[#FF1A1A] shadow-[0_0_8px_#FF1A1A]'
-    : 'bg-[#00D4FF] shadow-[0_0_8px_#00D4FF]';
+    ? 'bg-[#FF2A2A] shadow-[0_0_6px_#D90429]'
+    : 'bg-[#00C8FF] shadow-[0_0_6px_#0066FF]';
 
   return (
     <span
