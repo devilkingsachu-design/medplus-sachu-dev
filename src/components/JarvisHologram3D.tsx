@@ -14,6 +14,7 @@ interface JarvisHologram3DProps {
   className?: string;
   handTargetRef?: React.MutableRefObject<HandGestureTarget>;
   activeThemeColorRef?: React.MutableRefObject<ActiveThemeColorRefValue>;
+  isCoreSplitRef?: React.MutableRefObject<boolean>;
 }
 
 interface PlasmaStateConfig {
@@ -353,16 +354,19 @@ export function JarvisHologram3D({
   className = '',
   handTargetRef,
   activeThemeColorRef,
+  isCoreSplitRef,
 }: JarvisHologram3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<JarvisCoreState>(state);
   const ambientRef = useRef<boolean>(ambient);
   const handPropRef = useRef(handTargetRef);
   const themePropRef = useRef(activeThemeColorRef);
+  const splitPropRef = useRef(isCoreSplitRef);
   stateRef.current = state;
   ambientRef.current = ambient;
   handPropRef.current = handTargetRef;
   themePropRef.current = activeThemeColorRef;
+  splitPropRef.current = isCoreSplitRef;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -788,6 +792,180 @@ export function JarvisHologram3D({
 
     const sparkPosAttr = sparkData.geometry.getAttribute('position') as THREE.BufferAttribute;
 
+    // === SYMMETRICAL DUAL-CORE SPLIT ASSEMBLIES (leftPlasmaGroup & rightPlasmaGroup) ===
+    const createSubCoreAssembly = () => {
+      const group = new THREE.Group();
+      group.visible = false;
+      group.scale.setScalar(0.01);
+
+      const coreGeo = track(new THREE.SphereGeometry(0.22, 22, 22));
+      const coreMat = track(
+        new THREE.MeshBasicMaterial({
+          color: coreWhiteColor.clone(),
+          transparent: true,
+          opacity: 0.96,
+        })
+      );
+      const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+      group.add(coreMesh);
+
+      const pinMat = track(
+        new THREE.SpriteMaterial({
+          map: tightGlowTex,
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.88,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const pinSprite = new THREE.Sprite(pinMat);
+      pinSprite.scale.set(0.68, 0.68, 1);
+      group.add(pinSprite);
+
+      const bloomMat = track(
+        new THREE.SpriteMaterial({
+          map: tightGlowTex,
+          color: innerColor.clone(),
+          transparent: true,
+          opacity: 0.46,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const bloomSprite = new THREE.Sprite(bloomMat);
+      bloomSprite.scale.set(1.42, 1.42, 1);
+      group.add(bloomSprite);
+
+      const cloudGeo = track(buildOrbitalParticleCloud(460, 6, 0.28, 0.86, 0.18));
+      const cloudMat = track(
+        new THREE.PointsMaterial({
+          map: crispParticleTex,
+          color: innerColor.clone(),
+          vertexColors: true,
+          size: 0.044,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          sizeAttenuation: true,
+        })
+      );
+      const cloudPoints = new THREE.Points(cloudGeo, cloudMat);
+      group.add(cloudPoints);
+
+      const filGeo = track(
+        buildPlasmaFilaments(42, 14, 0.34, 0.92, Math.PI * 0.65, Math.PI * 1.38, 0.8)
+      );
+      const filMat = track(
+        new THREE.LineBasicMaterial({
+          color: outerColor.clone(),
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const filLines = new THREE.LineSegments(filGeo, filMat);
+      group.add(filLines);
+
+      // Dual ultra-thin tilted holographic gimbal rings
+      const gimbalGeoA = track(new THREE.TorusGeometry(0.96, 0.012, 8, 72));
+      const gimbalMatA = track(
+        new THREE.MeshBasicMaterial({
+          color: innerColor.clone(),
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const gimbalA = new THREE.Mesh(gimbalGeoA, gimbalMatA);
+      gimbalA.rotation.set(Math.PI * 0.35, 0, 0);
+      group.add(gimbalA);
+
+      const gimbalGeoB = track(new THREE.TorusGeometry(1.18, 0.009, 8, 84));
+      const gimbalMatB = track(
+        new THREE.MeshBasicMaterial({
+          color: outerColor.clone(),
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const gimbalB = new THREE.Mesh(gimbalGeoB, gimbalMatB);
+      gimbalB.rotation.set(-Math.PI * 0.25, Math.PI * 0.4, 0);
+      group.add(gimbalB);
+
+      const subLight = new THREE.PointLight(innerColor.clone(), 1.5, 9);
+      group.add(subLight);
+
+      scene.add(group);
+      return {
+        group,
+        coreMesh,
+        coreMat,
+        pinMat,
+        bloomMat,
+        cloudPoints,
+        cloudMat,
+        filLines,
+        filMat,
+        gimbalA,
+        gimbalMatA,
+        gimbalB,
+        gimbalMatB,
+        subLight,
+      };
+    };
+
+    const leftPlasma = createSubCoreAssembly();
+    const rightPlasma = createSubCoreAssembly();
+    const leftPlasmaGroup = leftPlasma.group;
+    const rightPlasmaGroup = rightPlasma.group;
+
+    // Subtle glowing energy bridge linking both separated plasma cores
+    const bridgeGeo = track(new THREE.BufferGeometry());
+    const bridgePositions = new Float32Array(6);
+    bridgeGeo.setAttribute('position', new THREE.BufferAttribute(bridgePositions, 3));
+    const bridgeMat = track(
+      new THREE.LineBasicMaterial({
+        color: innerColor.clone(),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const bridgeLine = new THREE.Line(bridgeGeo, bridgeMat);
+    bridgeLine.visible = false;
+    scene.add(bridgeLine);
+
+    // Bright expanding fusion pulse ring triggered when 2 hands fuse both cores back together
+    const fusionRingGeo = track(new THREE.TorusGeometry(0.42, 0.022, 10, 72));
+    const fusionRingMat = track(
+      new THREE.MeshBasicMaterial({
+        color: coreWhiteColor.clone(),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const fusionRing = new THREE.Mesh(fusionRingGeo, fusionRingMat);
+    fusionRing.visible = false;
+    scene.add(fusionRing);
+
+    const leftTargetPos = new THREE.Vector3(-1.26, -0.14, 0);
+    const rightTargetPos = new THREE.Vector3(1.26, -0.14, 0);
+    const subQuat = new THREE.Quaternion();
+    const subEuler = new THREE.Euler();
+    let splitMix = 0;
+    let lastFusionCount = 0;
+    let fusionFlash = 0;
+
     const targetOuterColor = new THREE.Color();
     const targetInnerColor = new THREE.Color();
     let currentMidScale = initCfg.targetScale;
@@ -948,8 +1126,190 @@ export function JarvisHologram3D({
       const hand = handPropRef.current?.current;
       const handDriving = Boolean(hand && hand.active && !isDragging && !ambientRef.current);
 
-      if (handDriving && hand) {
-        // Silky lerp damping mapping palm X/Y/roll to X/Y/Z 3D quaternion rotation
+      // Detect newly triggered fusion pulse when both hands come back together (< 0.16)
+      if (hand && hand.fusionPulseCount > lastFusionCount) {
+        lastFusionCount = hand.fusionPulseCount;
+        fusionFlash = 1.0;
+        fusionRing.visible = true;
+        fusionRing.position.set(0, ambientRef.current ? 0 : -0.16, 0);
+      }
+
+      // Sticky dual-core separation driven by persistent isCoreSplitRef
+      const desiredSplit =
+        !ambientRef.current &&
+        Boolean(splitPropRef.current?.current ?? hand?.isSplit ?? false);
+      splitMix += ((desiredSplit ? 1 : 0) - splitMix) * Math.min(1, dt * 6.0);
+      if (splitMix < 0.002 && !desiredSplit) splitMix = 0;
+
+      // Sync live lerped theme colors to BOTH split sub-cores, gimbal rings, bridge, and fusion ring
+      for (const sub of [leftPlasma, rightPlasma]) {
+        sub.coreMat.color.copy(coreBlendedColor);
+        sub.pinMat.color.copy(coreBlendedColor);
+        sub.bloomMat.color.copy(innerColor);
+        sub.cloudMat.color.copy(innerColor);
+        sub.gimbalMatA.color.copy(innerColor);
+        sub.filMat.color.copy(outerColor);
+        sub.gimbalMatB.color.copy(outerColor);
+        sub.subLight.color.copy(innerColor);
+      }
+      bridgeMat.color.copy(innerColor);
+      fusionRingMat.color.copy(coreBlendedColor);
+
+      // Scale down unified center core cleanly while split cores separate (0.0 -> 1.0)
+      const unifiedScale = BASE_CORE_SCALE * (1 - splitMix * 0.94);
+      rootGroup.scale.setScalar(Math.max(0.001, unifiedScale));
+      rootGroup.visible = unifiedScale > 0.015;
+
+      // Animate symmetrical leftPlasmaGroup & rightPlasmaGroup when split
+      if (splitMix > 0.008) {
+        leftPlasmaGroup.visible = true;
+        rightPlasmaGroup.visible = true;
+
+        const subScale =
+          BASE_CORE_SCALE * 0.84 * splitMix * (0.97 + speechSurge * 0.48);
+        leftPlasmaGroup.scale.setScalar(subScale);
+        rightPlasmaGroup.scale.setScalar(subScale);
+
+        const posLerp = Math.min(1, dt * 6.5);
+        const rotLerp = Math.min(1, dt * 7.5);
+
+        if (handDriving && hand && hand.handCount === 2 && hand.leftHand && hand.rightHand) {
+          // Dual-hand tracking: each core follows its own hand in 3D X/Y/Z
+          leftTargetPos.set(
+            hand.leftHand.x * 2.05,
+            -hand.leftHand.y * 1.05 - 0.14,
+            hand.leftHand.z * 1.1
+          );
+          rightTargetPos.set(
+            hand.rightHand.x * 2.05,
+            -hand.rightHand.y * 1.05 - 0.14,
+            hand.rightHand.z * 1.1
+          );
+
+          subEuler.set(
+            hand.leftHand.y * 1.4,
+            hand.leftHand.x * Math.PI,
+            -hand.leftHand.roll * 0.9,
+            'YXZ'
+          );
+          subQuat.setFromEuler(subEuler);
+          leftPlasmaGroup.quaternion.slerp(subQuat, rotLerp);
+
+          subEuler.set(
+            hand.rightHand.y * 1.4,
+            hand.rightHand.x * Math.PI,
+            -hand.rightHand.roll * 0.9,
+            'YXZ'
+          );
+          subQuat.setFromEuler(subEuler);
+          rightPlasmaGroup.quaternion.slerp(subQuat, rotLerp);
+
+          const desiredDualZoom = 9.2 - hand.pinchOpenness * (9.2 - 2.8);
+          targetZoom += (desiredDualZoom - targetZoom) * Math.min(1, dt * 6.0);
+        } else if (handDriving && hand && hand.handCount === 1) {
+          // Sticky separation: 1 hand left frame -> NEVER re-merge!
+          // Visible hand controls active core rotation/position/zoom; second core orbits nearby
+          const leftIsActive = Boolean(hand.leftHand);
+          const activePose = hand.leftHand ?? hand.rightHand;
+          const activeGroup = leftIsActive ? leftPlasmaGroup : rightPlasmaGroup;
+          const idleGroup = leftIsActive ? rightPlasmaGroup : leftPlasmaGroup;
+          const activeTarget = leftIsActive ? leftTargetPos : rightTargetPos;
+          const idleTarget = leftIsActive ? rightTargetPos : leftTargetPos;
+          const idleSide = leftIsActive ? 1 : -1;
+
+          if (activePose) {
+            activeTarget.set(
+              activePose.x * 1.85,
+              -activePose.y * 1.0 - 0.14,
+              activePose.z * 1.0
+            );
+            subEuler.set(
+              activePose.y * 1.45,
+              activePose.x * Math.PI,
+              -activePose.roll * 0.9,
+              'YXZ'
+            );
+            subQuat.setFromEuler(subEuler);
+            activeGroup.quaternion.slerp(subQuat, rotLerp);
+
+            const desiredHandZoom = 9.2 - activePose.pinchOpenness * (9.2 - 2.6);
+            targetZoom += (desiredHandZoom - targetZoom) * Math.min(1, dt * 6.5);
+          }
+
+          idleTarget.set(
+            idleSide * 1.38 + Math.cos(elapsed * 1.15) * 0.16,
+            -0.14 + Math.sin(elapsed * 1.35) * 0.22,
+            Math.sin(elapsed * 0.85) * 0.34
+          );
+          idleGroup.rotation.y -= dt * 0.65 * currentMidSpeed;
+          idleGroup.rotation.x += dt * 0.3 * currentInnerSpeed;
+        } else {
+          // 0 hands detected while sticky split is true: both cores hover separated & counter-orbit
+          leftTargetPos.set(
+            -1.26 + Math.cos(elapsed * 0.95) * 0.14,
+            -0.14 + Math.sin(elapsed * 1.15) * 0.18,
+            Math.sin(elapsed * 0.75) * 0.28
+          );
+          rightTargetPos.set(
+            1.26 - Math.cos(elapsed * 0.95) * 0.14,
+            -0.14 - Math.sin(elapsed * 1.15) * 0.18,
+            -Math.sin(elapsed * 0.75) * 0.28
+          );
+          leftPlasmaGroup.rotation.y += dt * 0.55 * currentInnerSpeed;
+          rightPlasmaGroup.rotation.y -= dt * 0.55 * currentInnerSpeed;
+        }
+
+        leftPlasmaGroup.position.lerp(leftTargetPos, posLerp);
+        rightPlasmaGroup.position.lerp(rightTargetPos, posLerp);
+
+        // Animate spinning internal clouds, filaments & gimbal rings inside both split cores
+        leftPlasma.cloudPoints.rotation.y += dt * 0.65 * currentInnerSpeed;
+        leftPlasma.filLines.rotation.x -= dt * 0.7 * currentMidSpeed;
+        leftPlasma.gimbalA.rotation.y += dt * 1.1 * currentMidSpeed;
+        leftPlasma.gimbalA.rotation.z += dt * 0.45 * currentMidSpeed;
+        leftPlasma.gimbalB.rotation.x -= dt * 0.95 * currentMidSpeed;
+        leftPlasma.gimbalB.rotation.y -= dt * 0.5 * currentMidSpeed;
+        leftPlasma.coreMesh.scale.setScalar(corePulse);
+
+        rightPlasma.cloudPoints.rotation.y -= dt * 0.65 * currentInnerSpeed;
+        rightPlasma.filLines.rotation.x += dt * 0.7 * currentMidSpeed;
+        rightPlasma.gimbalA.rotation.y -= dt * 1.1 * currentMidSpeed;
+        rightPlasma.gimbalA.rotation.z -= dt * 0.45 * currentMidSpeed;
+        rightPlasma.gimbalB.rotation.x += dt * 0.95 * currentMidSpeed;
+        rightPlasma.gimbalB.rotation.y += dt * 0.5 * currentMidSpeed;
+        rightPlasma.coreMesh.scale.setScalar(corePulse);
+
+        // Update energy bridge line between both separated cores
+        bridgeLine.visible = true;
+        bridgeMat.opacity = Math.min(0.45, splitMix * 0.42);
+        const bp = bridgeGeo.getAttribute('position') as THREE.BufferAttribute;
+        bp.setXYZ(0, leftPlasmaGroup.position.x, leftPlasmaGroup.position.y, leftPlasmaGroup.position.z);
+        bp.setXYZ(1, rightPlasmaGroup.position.x, rightPlasmaGroup.position.y, rightPlasmaGroup.position.z);
+        bp.needsUpdate = true;
+      } else {
+        leftPlasmaGroup.visible = false;
+        rightPlasmaGroup.visible = false;
+        bridgeLine.visible = false;
+        leftPlasmaGroup.position.set(0, -0.16, 0);
+        rightPlasmaGroup.position.set(0, -0.16, 0);
+      }
+
+      // Animate bright fusion energy pulse ring when cores re-combine
+      if (fusionFlash > 0.01) {
+        fusionFlash = Math.max(0, fusionFlash - dt * 1.9);
+        const expand = 1 + (1 - fusionFlash) * 4.2;
+        fusionRing.scale.setScalar(expand * BASE_CORE_SCALE * 1.5);
+        fusionRingMat.opacity = fusionFlash * 0.92;
+        if (bloomPass) {
+          bloomPass.strength = Math.min(0.95, bloomPass.strength + fusionFlash * 0.42);
+        }
+      } else {
+        fusionRing.visible = false;
+        fusionRingMat.opacity = 0;
+      }
+
+      if (handDriving && hand && splitMix < 0.25) {
+        // Unified single-core hand tracking: silky lerp mapping palm X/Y/roll to X/Y/Z quaternion
         const handLerp = Math.min(1, dt * 7.5);
         smoothHandX += (hand.handX - smoothHandX) * handLerp;
         smoothHandY += (hand.handY - smoothHandY) * handLerp;

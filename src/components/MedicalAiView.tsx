@@ -662,6 +662,7 @@ export function MedicalAiView({
             ambient={hasUserMessages}
             handTargetRef={handControl.gestureTargetRef}
             activeThemeColorRef={activeThemeColorRef}
+            isCoreSplitRef={handControl.isCoreSplitRef}
           />
         </div>
 
@@ -669,6 +670,7 @@ export function MedicalAiView({
         <HandTrackingHudPreview
           enabled={handControl.enabled}
           status={handControl.status}
+          isSplit={handControl.isSplit}
           errorMessage={handControl.errorMessage}
           videoRef={handControl.videoRef}
           overlayCanvasRef={handControl.overlayCanvasRef}
