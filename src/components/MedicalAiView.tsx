@@ -663,14 +663,19 @@ export function MedicalAiView({
             handTargetRef={handControl.gestureTargetRef}
             activeThemeColorRef={activeThemeColorRef}
             isCoreSplitRef={handControl.isCoreSplitRef}
+            isExplodedRef={handControl.isExplodedRef}
+            openPalmHoldMsRef={handControl.openPalmHoldMsRef}
           />
         </div>
 
-        {/* Optional Tiny Corner Hand Tracking Skeleton HUD Preview */}
+        {/* Optional Tiny Corner Dual-Tracker HUD Preview (Hands + Eye-Sync + 5s Reform) */}
         <HandTrackingHudPreview
           enabled={handControl.enabled}
           status={handControl.status}
           isSplit={handControl.isSplit}
+          isExploded={handControl.isExploded}
+          eyeSyncActive={handControl.eyeSyncActive}
+          reformingSeconds={handControl.reformingSeconds}
           errorMessage={handControl.errorMessage}
           videoRef={handControl.videoRef}
           overlayCanvasRef={handControl.overlayCanvasRef}
@@ -686,6 +691,9 @@ export function MedicalAiView({
             state={jarvisState}
             cssHex={resolvedTheme.cssHex}
             activeThemeColorRef={activeThemeColorRef}
+            leftEyeOpenRef={handControl.leftEyeOpenRef}
+            rightEyeOpenRef={handControl.rightEyeOpenRef}
+            faceActiveRef={handControl.faceActiveRef}
           />
           {bootStage === 'waking' && !hasUserMessages && (
             <WakingTelemetryText state={jarvisState} cssHex={resolvedTheme.cssHex} />
