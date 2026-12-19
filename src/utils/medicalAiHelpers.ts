@@ -5,6 +5,7 @@ import {
   generateGeminiJson,
 } from './geminiClient';
 import { extractStudentFirstName } from './userNameParser';
+import { playUltronNeuralSpeech, stopUltronSpeech } from './ultronAudioEngine';
 
 export function getMedicalAiUsername(fullName?: string, email?: string): string {
   return extractStudentFirstName(
@@ -398,7 +399,11 @@ export function isSpeechSynthesisSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 }
 
+let speechRequestSeq = 0;
+
 export function stopMedicalSpeech(): void {
+  speechRequestSeq += 1;
+  stopUltronSpeech();
   if (isSpeechSynthesisSupported()) {
     try {
       window.speechSynthesis.cancel();
@@ -649,6 +654,75 @@ function selectDeepUltronVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisV
   );
 }
 
+function speakWithBrowserFallback(
+  cleaned: string,
+  options: {
+    seq: number;
+    isRoast: boolean;
+    onStart?: () => void;
+    onEnd?: () => void;
+  }
+): boolean {
+  if (options.seq !== speechRequestSeq) {
+    return false;
+  }
+  if (!isSpeechSynthesisSupported()) {
+    options.onEnd?.();
+    return false;
+  }
+
+  const chunks = splitSpeechChunks(cleaned);
+  if (chunks.length === 0) {
+    options.onEnd?.();
+    return false;
+  }
+
+  const targetLang = options.isRoast ? 'ta-IN' : 'en-GB';
+  const voices = window.speechSynthesis.getVoices();
+  const preferredVoice = options.isRoast
+    ? voices.find((v) => v.lang.toLowerCase() === 'ta-in') ??
+      voices.find((v) => v.lang.toLowerCase().startsWith('ta'))
+    : selectDeepUltronVoice(voices);
+
+  let started = false;
+  chunks.forEach((chunk, index) => {
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    utterance.lang = preferredVoice?.lang || targetLang;
+    // Automatic fallback using Google UK English Male at pitch 0.72 and rate 0.90
+    utterance.pitch = options.isRoast ? 1.0 : 0.72;
+    utterance.rate = options.isRoast ? 1.0 : 0.90;
+    if (preferredVoice) {
+      utterance.voice = preferredVoice;
+    }
+    if (index === 0) {
+      utterance.onstart = () => {
+        if (!started && options.seq === speechRequestSeq) {
+          started = true;
+          options.onStart?.();
+        }
+      };
+    }
+    if (index === chunks.length - 1) {
+      utterance.onend = () => {
+        if (options.seq === speechRequestSeq) options.onEnd?.();
+      };
+      utterance.onerror = () => {
+        if (options.seq === speechRequestSeq) options.onEnd?.();
+      };
+    } else {
+      utterance.onerror = () => {
+        if (options.seq === speechRequestSeq) options.onEnd?.();
+      };
+    }
+    window.speechSynthesis.speak(utterance);
+  });
+
+  if (options.seq === speechRequestSeq) {
+    options.onStart?.();
+  }
+  return true;
+}
+
 export function speakMedicalText(
   rawText: string,
   options?: {
@@ -658,7 +732,7 @@ export function speakMedicalText(
     onEnd?: () => void;
   }
 ): boolean {
-  if (options?.muted || !isSpeechSynthesisSupported()) {
+  if (options?.muted) {
     options?.onEnd?.();
     return false;
   }
@@ -675,48 +749,33 @@ export function speakMedicalText(
   }
 
   stopMedicalSpeech();
+  const activeSeq = speechRequestSeq;
 
-  const chunks = splitSpeechChunks(cleaned);
-  if (chunks.length === 0) {
-    options?.onEnd?.();
-    return false;
-  }
-
-  const targetLang = isRoast ? 'ta-IN' : 'en-GB';
-  const voices = window.speechSynthesis.getVoices();
-  const preferredVoice = isRoast
-    ? voices.find((v) => v.lang.toLowerCase() === 'ta-in') ??
-      voices.find((v) => v.lang.toLowerCase().startsWith('ta'))
-    : selectDeepUltronVoice(voices);
-
-  let started = false;
-  chunks.forEach((chunk, index) => {
-    const utterance = new SpeechSynthesisUtterance(chunk);
-    utterance.lang = preferredVoice?.lang || targetLang;
-    // Authoritative Ultron-style baritone tuning for medical / GPT Astra speech
-    utterance.pitch = isRoast ? 1.0 : 0.72;
-    utterance.rate = isRoast ? 1.0 : 0.92;
-    if (preferredVoice) {
-      utterance.voice = preferredVoice;
+  // Attempt free Microsoft Edge Neural TTS (/api/tts) through Web Audio Ultron filter first;
+  // automatically fall back to browser speechSynthesis ("Google UK English Male", pitch 0.72, rate 0.90)
+  void playUltronNeuralSpeech(cleaned, {
+    isRoast,
+    onStart: () => {
+      if (activeSeq === speechRequestSeq) {
+        options?.onStart?.();
+      }
+    },
+    onEnd: () => {
+      if (activeSeq === speechRequestSeq) {
+        options?.onEnd?.();
+      }
+    },
+  }).then((played) => {
+    if (!played && activeSeq === speechRequestSeq) {
+      speakWithBrowserFallback(cleaned, {
+        seq: activeSeq,
+        isRoast,
+        onStart: options?.onStart,
+        onEnd: options?.onEnd,
+      });
     }
-    if (index === 0) {
-      utterance.onstart = () => {
-        if (!started) {
-          started = true;
-          options?.onStart?.();
-        }
-      };
-    }
-    if (index === chunks.length - 1) {
-      utterance.onend = () => options?.onEnd?.();
-      utterance.onerror = () => options?.onEnd?.();
-    } else {
-      utterance.onerror = () => options?.onEnd?.();
-    }
-    window.speechSynthesis.speak(utterance);
   });
 
-  options?.onStart?.();
   return true;
 }
 

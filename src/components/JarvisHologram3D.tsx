@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { getUltronAudioLevel, isUltronAudioPlaying } from '../utils/ultronAudioEngine';
 import type { JarvisCoreState } from './JarvisCoreOrb';
 
 interface JarvisHologram3DProps {
@@ -673,10 +674,16 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       outerTrailsMatB.color.copy(innerColor);
       innerBloomMat.color.copy(innerColor);
 
-      // Dynamic audio-reactive surge wave during SPEAKING (and listening/thinking)
+      // Real-time AnalyserNode speech amplitude drives the crimson red plasma orb with every word spoken;
+      // falls back seamlessly to a smooth synthetic wave if browser speechSynthesis is used instead.
+      const liveAudioLevel = getUltronAudioLevel();
+      const usingLiveAnalyser = activeState === 'speaking' && (isUltronAudioPlaying() || liveAudioLevel > 0.02);
+
       const speechSurge =
         activeState === 'speaking'
-          ? 0.085 * Math.sin(elapsed * 11.5) + 0.05 * Math.sin(elapsed * 19.3)
+          ? usingLiveAnalyser
+            ? liveAudioLevel * 0.34
+            : 0.085 * Math.sin(elapsed * 11.5) + 0.05 * Math.sin(elapsed * 19.3)
           : activeState === 'listening'
             ? 0.045 * Math.sin(elapsed * 6.5)
             : activeState === 'thinking'
@@ -684,23 +691,26 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
               : 0.015 * Math.sin(elapsed * 1.4);
 
       const desiredScale = Math.max(0.96, cfg.targetScale + speechSurge);
-      currentOuterScale += (desiredScale - currentOuterScale) * Math.min(1, dt * 5.2);
-      currentSparkScatter += (cfg.sparkScatter + speechSurge * 0.85 - currentSparkScatter) * Math.min(1, dt * 4.2);
-      currentSpeed += (cfg.speedMult - currentSpeed) * Math.min(1, dt * 3.4);
+      currentOuterScale += (desiredScale - currentOuterScale) * Math.min(1, dt * (usingLiveAnalyser ? 12.0 : 5.2));
+      currentSparkScatter += (cfg.sparkScatter + speechSurge * 0.9 - currentSparkScatter) * Math.min(1, dt * (usingLiveAnalyser ? 10.0 : 4.2));
+      currentSpeed += (cfg.speedMult + (usingLiveAnalyser ? liveAudioLevel * 1.8 : 0) - currentSpeed) * Math.min(1, dt * 4.2);
       currentHaloOpacity += (cfg.haloOpacity - currentHaloOpacity) * lerpAlpha;
 
       outerGroup.scale.setScalar(currentOuterScale);
-      outerHaloMat.opacity = currentHaloOpacity + speechSurge * 0.6;
-      const haloSize = 4.65 + currentOuterScale * 0.85 + Math.sin(elapsed * cfg.pulseFreq) * 0.25;
+      outerHaloMat.opacity = Math.min(1, currentHaloOpacity + speechSurge * 0.85);
+      const haloSize = 4.5 + currentOuterScale * 0.85 + (usingLiveAnalyser ? liveAudioLevel * 1.15 : Math.sin(elapsed * cfg.pulseFreq) * 0.25);
       outerHaloSprite.scale.set(haloSize, haloSize, 1);
 
-      const corePulse = 1 + Math.sin(elapsed * cfg.pulseFreq) * cfg.pulseAmp + speechSurge * 0.65;
+      const corePulse =
+        1 +
+        Math.sin(elapsed * cfg.pulseFreq) * (usingLiveAnalyser ? cfg.pulseAmp * 0.45 : cfg.pulseAmp) +
+        speechSurge * (usingLiveAnalyser ? 1.05 : 0.65);
       centerCoreMesh.scale.setScalar(corePulse);
-      whiteHotSprite.scale.setScalar(1.08 + corePulse * 0.35);
-      innerBloomSprite.scale.setScalar(1.95 + corePulse * 0.58);
+      whiteHotSprite.scale.setScalar(1.08 + corePulse * 0.38);
+      innerBloomSprite.scale.setScalar(1.95 + corePulse * 0.62);
 
       if (bloomPass) {
-        currentBloom += (cfg.bloomStrength + speechSurge * 1.15 - currentBloom) * Math.min(1, dt * 4.8);
+        currentBloom += (cfg.bloomStrength + speechSurge * 1.45 - currentBloom) * Math.min(1, dt * (usingLiveAnalyser ? 10.0 : 4.8));
         bloomPass.strength = Math.max(0.6, currentBloom);
       }
 

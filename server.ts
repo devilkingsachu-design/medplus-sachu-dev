@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -257,6 +258,124 @@ async function createServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
+  });
+
+  const escapeXmlForTts = (raw: string): string =>
+    raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  const synthesizeEdgeTtsMp3 = async (text: string, isRoast: boolean): Promise<Buffer> => {
+    const cleaned = text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ').trim().slice(0, 2000);
+    if (!cleaned) {
+      throw new Error('Text is required for speech synthesis.');
+    }
+
+    const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleaned);
+    const voice = isRoast && hasTamilScript ? 'ta-IN-ValluvarNeural' : 'en-US-ChristopherNeural';
+    const prosody =
+      voice === 'en-US-ChristopherNeural'
+        ? { pitch: '-12Hz', rate: '-4%' }
+        : { pitch: '-2Hz', rate: '0%' };
+
+    const tts = new MsEdgeTTS({
+      connectionTimeoutMs: 7000,
+      synthesisTimeoutMs: 18000,
+    });
+
+    try {
+      await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      const { audioStream } = tts.toStream(escapeXmlForTts(cleaned), prosody);
+
+      return await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const maxBytes = 4 * 1024 * 1024;
+        let settled = false;
+
+        const finish = (err?: unknown) => {
+          if (settled) return;
+          settled = true;
+          if (err) {
+            reject(err);
+          } else {
+            resolve(Buffer.concat(chunks));
+          }
+        };
+
+        audioStream.on('data', (chunk: Buffer) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > maxBytes) {
+            audioStream.destroy();
+            finish(new Error('Synthesized audio exceeded size limit.'));
+            return;
+          }
+          chunks.push(buf);
+        });
+        audioStream.on('end', () => finish());
+        audioStream.on('error', (err) => finish(err));
+        audioStream.on('close', () => {
+          if (!settled) {
+            if (chunks.length > 0) finish();
+            else finish(new Error('TTS stream closed without audio data.'));
+          }
+        });
+      });
+    } finally {
+      try {
+        tts.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+  };
+
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as { text?: unknown; isRoast?: unknown };
+      const text = typeof body?.text === 'string' ? body.text.trim() : '';
+      if (!text) {
+        res.status(400).json({ error: 'Text is required for TTS synthesis.' });
+        return;
+      }
+      const mp3Buffer = await synthesizeEdgeTtsMp3(text, Boolean(body?.isRoast));
+      if (mp3Buffer.length < 256) {
+        res.status(502).json({ error: 'Neural TTS returned empty audio.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Length', String(mp3Buffer.length));
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.status(200).end(mp3Buffer);
+    } catch {
+      res.status(502).json({ error: 'Neural TTS service is temporarily unavailable.' });
+    }
+  });
+
+  app.get('/api/tts', async (req: Request, res: Response) => {
+    try {
+      const text = typeof req.query.text === 'string' ? req.query.text.trim() : '';
+      if (!text) {
+        res.status(400).json({ error: 'Query parameter "text" is required.' });
+        return;
+      }
+      const isRoast = req.query.isRoast === '1' || req.query.isRoast === 'true';
+      const mp3Buffer = await synthesizeEdgeTtsMp3(text, isRoast);
+      if (mp3Buffer.length < 256) {
+        res.status(502).json({ error: 'Neural TTS returned empty audio.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Length', String(mp3Buffer.length));
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.status(200).end(mp3Buffer);
+    } catch {
+      res.status(502).json({ error: 'Neural TTS service is temporarily unavailable.' });
+    }
   });
 
   app.post('/api/medical-ai', async (req: Request, res: Response) => {
