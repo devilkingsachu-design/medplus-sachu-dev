@@ -3,10 +3,10 @@ import type { JarvisCoreState } from './JarvisCoreOrb';
 
 /**
  * 2-stage cinematic boot sequence stages:
- * - 'waking' (0.0s -> 2.2s): BMW Angel Eyes power on from thin line to full LED height;
+ * - 'waking' (0.0s -> 2.2s): Cybernetic angry robotic eyes open from thin slit to full fierce height;
  *                            "WAKING UP MEDPLUS..." pulses below; 3D plasma core invisible (opacity: 0)
  * - 'ready'  (2.2s -> ∞   ): "WAKING UP MEDPLUS..." unmounts instantly; 3D plasma core smoothly
- *                            fades in from opacity 0 -> 1 over 1.2s ease-out behind/around the Angel Eyes
+ *                            fades in from opacity 0 -> 1 over 1.2s ease-out behind/around the eyes
  */
 export type MedPlusBootStage = 'waking' | 'ready';
 
@@ -40,7 +40,7 @@ export function useMedPlusBootSequence(skipBoot = false): { stage: MedPlusBootSt
 
 /**
  * Sleek glowing sci-fi telemetry text rendered strictly during Stage 1 (0.0s -> 2.2s).
- * Unmounts the exact millisecond the BMW Angel Eyes reach full open at 2.2s.
+ * Unmounts the exact millisecond the cybernetic angry eyes reach full open at 2.2s.
  */
 export function WakingTelemetryText({ state: _state }: { state: JarvisCoreState }) {
   return (

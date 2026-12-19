@@ -640,7 +640,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         </div>
       </div>
 
-      {/* Main Conversation Workspace with BMW Angel Eyes Power-On -> Smooth 3D Core Fade-In -> Ambient Stage */}
+      {/* Main Conversation Workspace with Cybernetic Eyes Power-On -> Smooth 3D Core Fade-In -> Ambient Stage */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
         {/* 3D Plasma Core: invisible (opacity: 0) during Stage 1, smoothly fades in 0% -> 100% over 1.2s ease-out at 2.2s */}
         <div
@@ -657,7 +657,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           <JarvisHologram3D state={astraCoreState} ambient={hasUserMessages} />
         </div>
 
-        {/* Persistent Twin BMW Angel Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
+        {/* Persistent Cybernetic Angry Optical Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
         <div
           className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
           style={{ opacity: hasUserMessages ? 0.14 : 1 }}
