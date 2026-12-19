@@ -942,6 +942,7 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
 
       setSelectedId(structureId);
       setActiveDrawer('inspector');
+      // If isolated mode is active, keep true natural color (blue highlight is suppressed by the visibility/material effect)
     };
   }, [handleQuizPick]);
 
@@ -2040,9 +2041,12 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
         vis = layerOn && visceralOn && !isHidden;
       }
 
-      const isSelected =
+      const isIsolatedMode = isolatedId !== null || isolatedSystemId !== null;
+      const isHighlightedTarget =
         selectedId === id ||
         (quizActive && currentQuizTarget?.id === id && quizFeedback !== null);
+      const isSelected = !isIsolatedMode && isHighlightedTarget;
+      const isIsolatedTrueColor = isIsolatedMode && id === isolatedId;
 
       const applyPrimitiveState = (prim: {
         mesh: THREE.Mesh;
@@ -2060,6 +2064,18 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
           ov.depthWrite = true;
           ov.emissive.setHex(0x38bdf8);
           ov.emissiveIntensity = 0.55;
+          prim.mesh.material = ov;
+        } else if (isIsolatedTrueColor) {
+          if (!prim.overrideMaterial) {
+            prim.overrideMaterial = prim.sharedMaterial.clone();
+          }
+          const ov = prim.overrideMaterial;
+          ov.color.copy(prim.sharedMaterial.color);
+          ov.transparent = prim.sharedMaterial.transparent;
+          ov.opacity = prim.sharedMaterial.opacity;
+          ov.depthWrite = prim.sharedMaterial.depthWrite;
+          ov.emissive.setHex(0x000000);
+          ov.emissiveIntensity = 0;
           prim.mesh.material = ov;
         } else {
           if (prim.overrideMaterial) {
