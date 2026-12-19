@@ -63,20 +63,21 @@ export interface AstraChatMessage {
 export const ASTRA_API_KEY_ERROR_MESSAGE =
   'GPT Astra API key missing or invalid — check VITE_ASTRA_API_KEY in Vercel and redeploy.';
 
+// Exact active 2026 model IDs — never sanitize or alter these strings before building the REST URL.
 const ASTRA_VISION_MODELS = [
   'gemini-2.5-pro',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
 ] as const;
 const ASTRA_HEAVY_MODELS = [
+  'gemini-2.5-pro',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 const ASTRA_FAST_MODELS = [
-  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
+  'gemini-2.5-pro',
 ] as const;
 const PRIMARY_STALL_FALLBACK_MS = 60000;
 const FALLBACK_RETRY_DELAY_MS = 800;
@@ -111,6 +112,7 @@ export function getAstraApiKey(): string {
   return cleaned;
 }
 
+// Strictly for final human-readable UI responses and error messages — NEVER apply to API URLs or model IDs.
 export function sanitizeAstraErrorText(raw: string): string {
   return raw
     .replace(/\b(?:google\s+)?gemini[\w.-]*\b/gi, 'GPT Astra')
