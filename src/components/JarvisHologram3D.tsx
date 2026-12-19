@@ -26,6 +26,8 @@ interface PlasmaStateConfig {
 }
 
 // Strict two-color palette: Electric Blue (#0088FF / #00D4FF) & Ultron Crimson Red (#FF1A1A / #FF4D4D) + #FFFFFF core
+const BASE_CORE_SCALE = 0.65;
+
 const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   idle: {
     outerHex: 0x0088ff,
@@ -33,47 +35,47 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     centerHex: 0xffffff,
     speedMult: 1.0,
     targetScale: 1.0,
-    sparkScatter: 1.0,
+    sparkScatter: 0.96,
     pulseFreq: 1.6,
     pulseAmp: 0.04,
-    bloomStrength: 1.05,
-    haloOpacity: 0.62,
+    bloomStrength: 0.92,
+    haloOpacity: 0.56,
   },
   listening: {
     outerHex: 0x0088ff,
     innerHex: 0x00d4ff,
     centerHex: 0xffffff,
     speedMult: 1.85,
-    targetScale: 1.12,
-    sparkScatter: 1.18,
+    targetScale: 1.08,
+    sparkScatter: 1.1,
     pulseFreq: 5.2,
-    pulseAmp: 0.09,
-    bloomStrength: 1.25,
-    haloOpacity: 0.78,
+    pulseAmp: 0.08,
+    bloomStrength: 1.1,
+    haloOpacity: 0.72,
   },
   thinking: {
     outerHex: 0xff1a1a,
     innerHex: 0xff4d4d,
     centerHex: 0xffffff,
     speedMult: 3.1,
-    targetScale: 1.18,
-    sparkScatter: 1.26,
+    targetScale: 1.14,
+    sparkScatter: 1.16,
     pulseFreq: 6.2,
-    pulseAmp: 0.11,
-    bloomStrength: 1.38,
-    haloOpacity: 0.82,
+    pulseAmp: 0.1,
+    bloomStrength: 1.24,
+    haloOpacity: 0.76,
   },
   speaking: {
     outerHex: 0xff1a1a,
     innerHex: 0xff4d4d,
     centerHex: 0xffffff,
     speedMult: 3.6,
-    targetScale: 1.35,
-    sparkScatter: 1.48,
+    targetScale: 1.26,
+    sparkScatter: 1.3,
     pulseFreq: 8.4,
-    pulseAmp: 0.14,
-    bloomStrength: 1.55,
-    haloOpacity: 0.92,
+    pulseAmp: 0.12,
+    bloomStrength: 1.38,
+    haloOpacity: 0.86,
   },
 };
 
@@ -356,7 +358,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     renderer.setSize(initialW, initialH, false);
 
     const camera = new THREE.PerspectiveCamera(44, initialW / initialH, 0.1, 80);
-    camera.position.set(0, 0.4, 6.2);
+    camera.position.set(0, 0.25, 6.4);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -364,8 +366,8 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.enablePan = false;
-    controls.minDistance = 2.5;
-    controls.maxDistance = 11.5;
+    controls.minDistance = 2.0;
+    controls.maxDistance = 10.5;
     controls.rotateSpeed = 0.85;
     controls.zoomSpeed = 0.9;
 
@@ -414,6 +416,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     const centerColor = new THREE.Color(initCfg.centerHex);
 
     const rootGroup = new THREE.Group();
+    rootGroup.scale.setScalar(BASE_CORE_SCALE);
     scene.add(rootGroup);
 
     // Inner swirling energy core assembly
@@ -736,7 +739,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       }
       sparkPosAttr.needsUpdate = true;
 
-      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.06 + 0.12;
+      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.04 + 0.04;
 
       controls.update();
       renderFrame();

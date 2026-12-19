@@ -42,6 +42,10 @@ interface MedicalAiViewProps {
   onClose: () => void;
   studentName?: string;
   studentEmail?: string;
+  initialVoicePrompt?: { id: number; text: string } | null;
+  onConsumeVoicePrompt?: () => void;
+  onSpeakingChange?: (speaking: boolean) => void;
+  onManualListeningChange?: (listening: boolean) => void;
 }
 
 const STARTER_TOPICS = [
@@ -127,7 +131,15 @@ function renderRichMedicalText(text: string): React.ReactNode {
   return nodes.length > 0 ? nodes : text;
 }
 
-export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiViewProps) {
+export function MedicalAiView({
+  onClose,
+  studentName,
+  studentEmail,
+  initialVoicePrompt = null,
+  onConsumeVoicePrompt,
+  onSpeakingChange,
+  onManualListeningChange,
+}: MedicalAiViewProps) {
   const studentFirstName = extractStudentFirstName(
     studentName ?? auth.currentUser?.displayName ?? undefined,
     studentEmail ?? auth.currentUser?.email ?? undefined
@@ -167,6 +179,9 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
   const mountedRef = useRef(true);
   const activeAbortRef = useRef<AbortController | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const hadInitialVoicePromptRef = useRef<boolean>(Boolean(initialVoicePrompt?.text?.trim()));
+  const lastHandledVoicePromptIdRef = useRef<number | null>(null);
+  const submitQueryRef = useRef<(rawPrompt: string) => Promise<void>>(async () => undefined);
 
   const triggerSpeech = useCallback(
     (messageId: string, textToSpeak: string, isRoast = false) => {
@@ -182,10 +197,21 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
     []
   );
 
-  // Automatically speak the welcome message on open and stop speech / pending requests on unmount
+  // Sync speaking / manual listening state upward so global wake-word listener pauses cleanly
+  useEffect(() => {
+    onSpeakingChange?.(speakingMessageId !== null);
+  }, [speakingMessageId, onSpeakingChange]);
+
+  useEffect(() => {
+    onManualListeningChange?.(voiceInput.isListening);
+  }, [voiceInput.isListening, onManualListeningChange]);
+
+  // Automatically speak the welcome message on open (unless launched with a spoken question) and clean up on unmount
   useEffect(() => {
     mountedRef.current = true;
-    triggerSpeech('welcome-msg', welcomeText);
+    if (!hadInitialVoicePromptRef.current) {
+      triggerSpeech('welcome-msg', welcomeText);
+    }
     return () => {
       mountedRef.current = false;
       activeAbortRef.current?.abort();
@@ -193,9 +219,11 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
+      onSpeakingChange?.(false);
+      onManualListeningChange?.(false);
       stopMedicalSpeech();
     };
-  }, [triggerSpeech, welcomeText]);
+  }, [triggerSpeech, welcomeText, onSpeakingChange, onManualListeningChange]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -379,6 +407,21 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
     }
   };
 
+  submitQueryRef.current = submitQuery;
+
+  // Auto-submit any spoken question captured by global "Hey MedPlus" wake-word activation
+  useEffect(() => {
+    if (!initialVoicePrompt) return;
+    const text = initialVoicePrompt.text.trim();
+    if (!text) return;
+    if (lastHandledVoicePromptIdRef.current === initialVoicePrompt.id) return;
+    lastHandledVoicePromptIdRef.current = initialVoicePrompt.id;
+    mutedRef.current = false;
+    setMuted(false);
+    onConsumeVoicePrompt?.();
+    void submitQueryRef.current(text);
+  }, [initialVoicePrompt, onConsumeVoicePrompt]);
+
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void submitQuery(input);
@@ -406,28 +449,28 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       />
 
       {/* Top Holographic Jarvis HUD Header */}
-      <header className="relative h-16 px-4 sm:px-6 border-b border-[#0088FF]/30 bg-black/95 flex items-center justify-between gap-3 shrink-0 shadow-[0_6px_28px_rgba(0,136,255,0.12)]">
+      <header className="relative h-16 px-4 sm:px-6 border-b border-[#1E293B] bg-black flex items-center justify-between gap-3 shrink-0">
         <button
           type="button"
           onClick={handleBackToApp}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-slate-200 hover:text-white hover:bg-cyan-500/10 border border-cyan-400/25 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white bg-black hover:border-[#00D4FF]/60 border border-[#1E293B] transition-colors whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
           <span className="hidden sm:inline">Back to App</span>
         </button>
 
         <div className="flex items-center gap-3 min-w-0">
-          <JarvisCoreOrb state={jarvisState} size={46} />
+          <JarvisCoreOrb state={jarvisState} size={44} />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-lg font-semibold text-white font-display leading-tight truncate">
-                Medical AI
+                MedPlus AI
               </h1>
               <span className="hidden md:inline-flex">
                 <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
               </span>
             </div>
-            <p className="text-xs text-cyan-200/75 truncate">
+            <p className="text-xs text-[#00D4FF]/75 truncate">
               {modelMode === 'deep' ? 'Deep Reasoning Mode' : 'High-Quota Fast Mode'}
             </p>
           </div>
@@ -440,8 +483,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             aria-label={muted ? 'Unmute voice responses' : 'Mute voice responses'}
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
               muted
-                ? 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                : 'bg-[#0088FF]/15 border-[#00D4FF]/50 text-[#00D4FF] hover:bg-[#0088FF]/25'
+                ? 'bg-black border-[#1E293B] text-slate-400 hover:text-white'
+                : 'bg-black border-[#00D4FF]/55 text-[#00D4FF] hover:border-[#00D4FF]'
             }`}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -453,14 +496,14 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             onClick={() => setSettingsOpen((prev) => !prev)}
             aria-label="Medical AI model settings"
             aria-expanded={settingsOpen}
-            className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-900 border border-slate-800 transition-colors"
+            className="p-2 rounded-lg text-slate-300 hover:text-white bg-black hover:border-[#00D4FF]/50 border border-[#1E293B] transition-colors"
           >
             {settingsOpen ? <X className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
           </button>
         </div>
 
         {settingsOpen && (
-          <div className="absolute right-4 sm:right-6 top-16 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-xl z-20">
+          <div className="absolute right-4 sm:right-6 top-16 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#1E293B] bg-black p-4 shadow-[0_0_28px_rgba(0,0,0,0.9)] z-20">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-semibold text-white font-display">
                 Reasoning Model
@@ -484,8 +527,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                 }}
                 className={`w-full text-left p-3 rounded-lg border transition-colors ${
                   modelMode === 'fast'
-                    ? 'bg-teal-950/60 border-teal-500/60 text-white'
-                    : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+                    ? 'bg-black border-[#00D4FF]/70 text-white'
+                    : 'bg-black border-[#1E293B] text-slate-300 hover:border-[#0088FF]/50'
                 }`}
               >
                 <div className="text-sm font-medium">Fast / High-Quota</div>
@@ -502,8 +545,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                 }}
                 className={`w-full text-left p-3 rounded-lg border transition-colors ${
                   modelMode === 'deep'
-                    ? 'bg-teal-950/60 border-teal-500/60 text-white'
-                    : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+                    ? 'bg-black border-[#00D4FF]/70 text-white'
+                    : 'bg-black border-[#1E293B] text-slate-300 hover:border-[#0088FF]/50'
                 }`}
               >
                 <div className="text-sm font-medium">Balanced Clinical</div>
@@ -517,10 +560,10 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       </header>
 
       {/* Main Conversation Stream with Interactive 3D X/Y/Z Hologram -> Ambient Stage */}
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
         <JarvisHologram3D state={jarvisState} ambient={hasUserMessages} />
         <main
-          className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6 ${
+          className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 ${
             !hasUserMessages ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
@@ -530,7 +573,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             if (msg.role === 'user') {
               return (
                 <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl bg-teal-950/60 border border-teal-800/60 px-4 py-3 text-sm sm:text-base text-slate-100 leading-relaxed">
+                  <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl bg-black border border-[#0088FF]/50 px-4 py-3 text-sm sm:text-base text-white leading-relaxed">
                     {msg.text}
                   </div>
                 </div>
@@ -542,24 +585,24 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
               return (
                 <div
                   key={msg.id}
-                  className={`rounded-2xl border p-4 sm:p-5 ${
+                  className={`rounded-2xl border p-4 sm:p-5 bg-black ${
                     msg.isError
-                      ? 'bg-red-950/30 border-red-900/60 text-red-200'
+                      ? 'border-[#FF1A1A]/60 text-[#FF4D4D]'
                       : msg.isRefusal
-                        ? 'bg-amber-950/25 border-amber-800/50 text-amber-100'
-                        : 'bg-slate-900 border-slate-800 text-slate-100'
+                        ? 'border-[#FF1A1A]/45 text-white'
+                        : 'border-[#1E293B] text-white'
                   }`}
                 >
-                  <p className="text-sm sm:text-base leading-relaxed">{msg.text}</p>
+                  <p className="text-sm sm:text-base leading-relaxed text-white">{msg.text}</p>
                   {!msg.isError && (
-                    <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                    <div className="mt-3 pt-3 border-t border-[#1E293B] flex items-center justify-between gap-3">
                       <span className="text-xs text-slate-400">
                         {msg.isRefusal ? 'Medical-only access policy' : 'MedPlus AI Assistant'}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleBubbleSpeechToggle(msg)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-black border border-[#1E293B] hover:border-[#00D4FF]/60 text-white transition-colors whitespace-nowrap shrink-0"
                       >
                         {isSpeaking ? (
                           <>
@@ -587,14 +630,14 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             return (
               <article
                 key={msg.id}
-                className="rounded-2xl border border-indigo-400/25 bg-[#121629] p-4 sm:p-6 space-y-5 text-white shadow-[0_14px_40px_rgba(6,8,22,0.65)]"
+                className="rounded-2xl border border-[#1E293B] bg-black p-4 sm:p-6 space-y-5 text-white"
               >
                 {/* Top Exam-Importance Badge Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-indigo-400/15">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border border-amber-400/40 bg-amber-500/15 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.22)]">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-[#1E293B]">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border border-[#00D4FF]/45 bg-black text-[#00D4FF]">
                     {examImportanceLabel}
                   </span>
-                  <span className="text-xs font-medium text-indigo-200/80 truncate max-w-full sm:max-w-[60%]">
+                  <span className="text-xs font-medium text-slate-300 truncate max-w-full sm:max-w-[60%]">
                     {msg.text}
                   </span>
                 </div>
@@ -611,8 +654,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                   <div className="space-y-4">
                     {/* Prominent Full-Width Highlighted Summary Callout Banner */}
                     {sections.definition && (
-                      <section className="rounded-xl border border-purple-500/50 bg-purple-950/40 p-4 sm:p-5 shadow-[0_0_24px_rgba(168,85,247,0.14)]">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-purple-300 mb-1.5">
+                      <section className="rounded-xl border border-[#0088FF]/45 bg-black p-4 sm:p-5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#00D4FF] mb-1.5">
                           Core Summary &amp; Definition
                         </div>
                         <p className="text-sm sm:text-[15px] text-white leading-relaxed">
@@ -626,24 +669,24 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                       sections.clinicalCorrelation ||
                       sections.examPoints.length > 0) && (
                       <div className="flex items-center gap-3 py-0.5 select-none" aria-hidden="true">
-                        <div className="h-px flex-1 bg-purple-500/35" />
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-purple-300/90">
+                        <div className="h-px flex-1 bg-[#1E293B]" />
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[#00D4FF]/85">
                           <span>▼</span>
                           <span>Exam Breakdown</span>
                         </span>
-                        <div className="h-px flex-1 bg-purple-500/35" />
+                        <div className="h-px flex-1 bg-[#1E293B]" />
                       </div>
                     )}
 
-                    {/* Organized A, B, C Sections with Continuous Glowing Left-Accent Line */}
+                    {/* Organized A, B, C Sections with Continuous Left-Accent Line */}
                     {(sections.keyConcepts.length > 0 ||
                       sections.clinicalCorrelation ||
                       sections.examPoints.length > 0) && (
-                      <div className="border-l-2 border-purple-400 shadow-[-2px_0_12px_rgba(192,132,252,0.28)] pl-4 sm:pl-5 space-y-4">
+                      <div className="border-l-2 border-[#0088FF] pl-4 sm:pl-5 space-y-4">
                         {sections.keyConcepts.length > 0 && (
-                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2.5">
-                            <h3 className="text-xs font-bold tracking-wide uppercase text-purple-300 flex items-center gap-2">
-                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-purple-500/25 border border-purple-400/40 text-purple-100 text-[11px]">
+                          <section className="rounded-xl bg-black border border-[#1E293B] p-4 space-y-2.5">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-[#00D4FF] flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-black border border-[#0088FF]/55 text-[#00D4FF] text-[11px]">
                                 A
                               </span>
                               <span>Classifications, Anatomy &amp; Mechanisms</span>
@@ -651,7 +694,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                             <ul className="space-y-2.5 text-sm sm:text-[15px] text-white leading-relaxed">
                               {sections.keyConcepts.map((point, idx) => (
                                 <li key={idx} className="flex items-start gap-2.5">
-                                  <span className="font-mono text-xs text-purple-300/90 mt-1 tabular-nums shrink-0">
+                                  <span className="font-mono text-xs text-[#00D4FF] mt-1 tabular-nums shrink-0">
                                     {String(idx + 1).padStart(2, '0')}.
                                   </span>
                                   <span>{renderRichMedicalText(point)}</span>
@@ -662,9 +705,9 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                         )}
 
                         {sections.clinicalCorrelation && (
-                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2">
-                            <h3 className="text-xs font-bold tracking-wide uppercase text-rose-300 flex items-center gap-2">
-                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-rose-500/20 border border-rose-400/40 text-rose-100 text-[11px]">
+                          <section className="rounded-xl bg-black border border-[#1E293B] p-4 space-y-2">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-[#FF4D4D] flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-black border border-[#FF1A1A]/55 text-[#FF4D4D] text-[11px]">
                                 B
                               </span>
                               <span>Clinical Correlation &amp; Applied Pathology</span>
@@ -676,9 +719,9 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                         )}
 
                         {sections.examPoints.length > 0 && (
-                          <section className="rounded-xl bg-[#181d36] border border-indigo-400/20 p-4 space-y-2.5">
-                            <h3 className="text-xs font-bold tracking-wide uppercase text-amber-300 flex items-center gap-2">
-                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-100 text-[11px]">
+                          <section className="rounded-xl bg-black border border-[#1E293B] p-4 space-y-2.5">
+                            <h3 className="text-xs font-bold tracking-wide uppercase text-[#00D4FF] flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-black border border-[#00D4FF]/55 text-[#00D4FF] text-[11px]">
                                 C
                               </span>
                               <span>High-Yield Exam &amp; Viva Pearls</span>
@@ -686,7 +729,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                             <ul className="space-y-2 text-sm sm:text-[15px] text-white leading-relaxed">
                               {sections.examPoints.map((pearl, idx) => (
                                 <li key={idx} className="flex items-start gap-2.5">
-                                  <span className="text-emerald-300 mt-0.5 shrink-0">•</span>
+                                  <span className="text-[#00D4FF] mt-0.5 shrink-0">•</span>
                                   <span>{renderRichMedicalText(pearl)}</span>
                                 </li>
                               ))}
@@ -698,8 +741,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                   </div>
                 )}
 
-                <div className="pt-3.5 border-t border-indigo-400/15 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs text-indigo-200/75">
+                <div className="pt-3.5 border-t border-[#1E293B] flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs text-slate-400">
                     <span>{msg.modelUsed || 'gemini-3.5-flash-lite'}</span>
                     {msg.fallbackUsed && (
                       <>
@@ -711,7 +754,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                   <button
                     type="button"
                     onClick={() => handleBubbleSpeechToggle(msg)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#181d36] hover:bg-indigo-900/70 border border-indigo-400/25 text-white transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-black hover:border-[#00D4FF]/60 border border-[#1E293B] text-white transition-colors whitespace-nowrap shrink-0"
                   >
                     {isSpeaking ? (
                       <>
@@ -733,17 +776,17 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             </div>
 
           {!hasUserMessages && !loading && (
-            <div className="mt-auto pt-4 flex flex-col gap-5">
+            <div className="mt-auto pt-3 flex flex-col gap-4">
               {/* Open interactive 3D viewport window — drag X/Y/Z or pinch/scroll zoom directly */}
-              <div className="min-h-[280px] sm:min-h-[340px] flex flex-col items-center justify-end gap-1.5 pb-1 pointer-events-none select-none">
+              <div className="min-h-[250px] sm:min-h-[300px] flex flex-col items-center justify-end gap-1.5 pb-1 pointer-events-none select-none">
                 <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
-                <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-cyan-200/70">
+                <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00D4FF]/70">
                   Drag to rotate X / Y / Z · Pinch or scroll to zoom
                 </span>
               </div>
 
               <section className="space-y-2.5 pointer-events-auto">
-                <h2 className="text-xs font-medium text-cyan-200/75 text-center sm:text-left">
+                <h2 className="text-xs font-medium text-slate-400 text-center sm:text-left">
                   Suggested Medical Topics
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -752,7 +795,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
                       key={topic}
                       type="button"
                       onClick={() => void submitQuery(topic)}
-                      className="text-left px-4 py-3 rounded-xl border border-cyan-400/20 bg-[#081026]/80 backdrop-blur-sm hover:bg-[#0e1a3a]/90 hover:border-cyan-400/55 text-sm text-slate-100 transition-colors"
+                      className="text-left px-4 py-3 rounded-xl border border-[#1E293B] bg-black hover:border-[#00D4FF]/60 text-sm text-white transition-colors"
                     >
                       {topic}
                     </button>
@@ -782,7 +825,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       </div>
 
       {/* Bottom Query Composer */}
-      <footer className="border-t border-[#0088FF]/25 bg-black px-4 sm:px-6 py-3 shrink-0">
+      <footer className="border-t border-[#1E293B] bg-black px-4 sm:px-6 py-3 shrink-0">
         <form
           onSubmit={handleFormSubmit}
           className="max-w-4xl mx-auto flex items-end gap-2.5"
@@ -794,7 +837,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             rows={1}
             placeholder="Ask any medical, anatomy, physiology, pathology, or MBBS question..."
             aria-label="Ask a medical question"
-            className="flex-1 resize-none rounded-xl border border-[#0088FF]/35 bg-black/90 px-4 py-3 text-sm sm:text-base text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D4FF] max-h-32"
+            className="flex-1 resize-none rounded-xl border border-[#1E293B] bg-black px-4 py-3 text-sm sm:text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00D4FF] max-h-32"
           />
           {voiceInput.supported && (
             <button
@@ -805,8 +848,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
               title={voiceInput.isListening ? 'Stop voice input' : 'Voice input'}
               className={`inline-flex items-center justify-center p-3 rounded-xl border transition-all shrink-0 disabled:opacity-45 ${
                 voiceInput.isListening
-                  ? 'border-[#00D4FF] bg-[#0088FF]/25 text-white shadow-[0_0_16px_rgba(0,212,255,0.5)]'
-                  : 'border-[#0088FF]/35 bg-black/90 text-[#00D4FF] hover:bg-[#0088FF]/15'
+                  ? 'border-[#00D4FF] bg-black text-white shadow-[0_0_16px_rgba(0,212,255,0.5)]'
+                  : 'border-[#1E293B] bg-black text-[#00D4FF] hover:border-[#00D4FF]/60'
               }`}
             >
               {voiceInput.isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}

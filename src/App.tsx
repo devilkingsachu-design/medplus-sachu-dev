@@ -59,6 +59,7 @@ import {
   savePerformanceProfile,
   saveTopicProgress,
 } from './utils/mobileCache';
+import { useGlobalWakeWord } from './utils/useGlobalWakeWord';
 
 type AppView =
   | 'curriculum'
@@ -78,6 +79,9 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [medicalAiOpen, setMedicalAiOpen] = useState(false);
+  const [pendingVoicePrompt, setPendingVoicePrompt] = useState<{ id: number; text: string } | null>(null);
+  const [medicalAiSpeaking, setMedicalAiSpeaking] = useState(false);
+  const [medicalAiManualListening, setMedicalAiManualListening] = useState(false);
   const [upgradeViewOpen, setUpgradeViewOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [dismissingReceipt, setDismissingReceipt] = useState(false);
@@ -98,6 +102,7 @@ export default function App() {
   const [active3DTarget, setActive3DTarget] = useState<Topic3DTarget | null>(null);
   const [activeImageId, setActiveImageId] = useState<string | null>(null);
   const [pendingSavedView, setPendingSavedView] = useState<SavedModelView | null>(null);
+  const voicePromptSeqRef = useRef(0);
 
   // Persistent local state
   const [savedViews, setSavedViews] = useState<SavedModelView[]>(() => loadSavedViews());
@@ -487,6 +492,30 @@ export default function App() {
     setActiveView('atlas3d');
     setMobileMenuOpen(false);
   };
+
+  const handleGlobalWakeWord = useCallback((spokenQuestion?: string) => {
+    const cleaned = spokenQuestion?.trim();
+    if (cleaned) {
+      voicePromptSeqRef.current += 1;
+      setPendingVoicePrompt({ id: voicePromptSeqRef.current, text: cleaned });
+    }
+    setMobileMenuOpen(false);
+    setQuizModalOpen(false);
+    setUpgradeViewOpen(false);
+    setMedicalAiOpen(true);
+  }, []);
+
+  const handleConsumeVoicePrompt = useCallback(() => {
+    setPendingVoicePrompt(null);
+  }, []);
+
+  // Global hands-free "Hey MedPlus" voice activation across every page once signed in with access
+  const wakeWordEnabled = Boolean(authUser && userProfile && hasActiveAccess(userProfile));
+  useGlobalWakeWord({
+    enabled: wakeWordEnabled,
+    paused: medicalAiSpeaking || medicalAiManualListening,
+    onWakeWord: handleGlobalWakeWord,
+  });
 
   // Strict Google-Only Authentication Gate: block all app content until signed in
   if (authLoading || !authUser) {
@@ -890,7 +919,16 @@ export default function App() {
         <MedicalAiView
           studentName={userProfile.name}
           studentEmail={userProfile.email}
-          onClose={() => setMedicalAiOpen(false)}
+          initialVoicePrompt={pendingVoicePrompt}
+          onConsumeVoicePrompt={handleConsumeVoicePrompt}
+          onSpeakingChange={setMedicalAiSpeaking}
+          onManualListeningChange={setMedicalAiManualListening}
+          onClose={() => {
+            setPendingVoicePrompt(null);
+            setMedicalAiSpeaking(false);
+            setMedicalAiManualListening(false);
+            setMedicalAiOpen(false);
+          }}
         />
       )}
 
