@@ -40,6 +40,12 @@ import {
   JarvisCoreState,
 } from './JarvisCoreOrb';
 import { JarvisHologram3D } from './JarvisHologram3D';
+import {
+  PlasmaShockwaveBurst,
+  useMedPlusBootSequence,
+  WakingTelemetryText,
+} from './MedPlusBootEffects';
+import { UltronVisorEyes } from './UltronVisorEyes';
 
 interface GptAstraViewProps {
   studentName?: string;
@@ -212,6 +218,8 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
   const hasUserMessages = messages.some((m) => m.role === 'user');
+  const { stage: bootStage, showShockwave } = useMedPlusBootSequence(hasUserMessages);
+  const coreRevealed = bootStage === 'ready' || hasUserMessages;
   const astraCoreState: JarvisCoreState =
     loading || preparingMedia
       ? 'thinking'
@@ -633,9 +641,41 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         </div>
       </div>
 
-      {/* Main Conversation Workspace with Interactive 3D X/Y/Z Hologram -> Ambient Stage */}
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-        <JarvisHologram3D state={astraCoreState} ambient={hasUserMessages} />
+      {/* Main Conversation Workspace with 3-Stage Boot Sequence -> Interactive 3D X/Y/Z Hologram -> Ambient Stage */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
+        {/* 3D Plasma Core: strictly hidden (opacity: 0, scale: 0) during Stages 1 & 2, ignites with spring overshoot at 2.6s */}
+        <div
+          className={`absolute inset-0 z-0 ${
+            !coreRevealed || hasUserMessages
+              ? 'pointer-events-none [&_*]:!pointer-events-none'
+              : 'pointer-events-auto'
+          }`}
+          style={{
+            transformOrigin: '50% 53%',
+            transform: coreRevealed ? 'scale(1)' : 'scale(0)',
+            opacity: coreRevealed ? 1 : 0,
+            transition: coreRevealed
+              ? 'transform 680ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 420ms ease-out'
+              : 'none',
+          }}
+        >
+          <JarvisHologram3D state={astraCoreState} ambient={hasUserMessages} />
+        </div>
+
+        {/* Stage 2 (2.2s -> 2.65s): Radial plasma shockwave flash & particle burst */}
+        <PlasmaShockwaveBurst active={showShockwave} state={astraCoreState} />
+
+        {/* Persistent Mechanical Optical Visor Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
+        <div
+          className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
+          style={{ opacity: hasUserMessages ? 0.14 : 1 }}
+        >
+          <UltronVisorEyes state={astraCoreState} />
+          {bootStage === 'waking' && !hasUserMessages && (
+            <WakingTelemetryText state={astraCoreState} />
+          )}
+        </div>
+
         <div
           className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6 ${
             !hasUserMessages ? 'pointer-events-none' : 'pointer-events-auto'
@@ -848,13 +888,19 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             </div>
 
           {!hasUserMessages && !loading && (
-            <div className="mt-auto pt-4 flex flex-col gap-5">
-              {/* Open interactive 3D viewport window — drag X/Y/Z or pinch/scroll zoom directly */}
-              <div className="min-h-[280px] sm:min-h-[340px] flex flex-col items-center justify-end gap-1.5 pb-1 pointer-events-none select-none">
-                <HudTelemetryPill prefix="ASTRA-CORE" state={astraCoreState} />
-                <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-cyan-200/70">
-                  Drag to rotate X / Y / Z · Pinch or scroll to zoom
-                </span>
+            <div className="mt-auto pt-2 flex flex-col gap-4">
+              {/* Open interactive 3D viewport window — eyes & 3D core sit in the centered boot stage behind this spacer */}
+              <div className="min-h-[300px] sm:min-h-[340px] flex flex-col items-center justify-end py-2 pointer-events-none select-none">
+                <div
+                  className={`flex flex-col items-center gap-1.5 transition-opacity duration-500 ease-out ${
+                    bootStage === 'ready' ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <HudTelemetryPill prefix="ASTRA-CORE" state={astraCoreState} />
+                  <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00C8FF]/70">
+                    Drag to rotate X / Y / Z · Pinch or scroll to zoom
+                  </span>
+                </div>
               </div>
 
               <section className="space-y-2.5 pointer-events-auto">
