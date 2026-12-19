@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Loader2,
+  Mic,
+  MicOff,
   Send,
   Settings,
   Square,
-  Stethoscope,
   Volume2,
   VolumeX,
   X,
@@ -27,6 +28,13 @@ import {
   stopMedicalSpeech,
 } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { useVoiceInput } from '../utils/useVoiceInput';
+import {
+  HudCornerBrackets,
+  HudTelemetryPill,
+  JarvisCoreOrb,
+  JarvisCoreState,
+} from './JarvisCoreOrb';
 import { MedicalReferenceCard } from './MedicalReferenceCard';
 
 interface MedicalAiViewProps {
@@ -139,12 +147,24 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [modelMode, setModelMode] = useState<MedicalAiModelMode>('fast');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+
+  const voiceInput = useVoiceInput((transcript) => setInput(transcript));
+
+  const jarvisState: JarvisCoreState = loading
+    ? 'thinking'
+    : voiceInput.isListening
+      ? 'listening'
+      : speakingMessageId !== null
+        ? 'speaking'
+        : 'idle';
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const mountedRef = useRef(true);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
 
   const triggerSpeech = useCallback(
     (messageId: string, textToSpeak: string, isRoast = false) => {
@@ -168,6 +188,9 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       mountedRef.current = false;
       activeAbortRef.current?.abort();
       activeAbortRef.current = null;
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
       stopMedicalSpeech();
     };
   }, [triggerSpeech, welcomeText]);
@@ -177,9 +200,14 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
   }, [messages, loading]);
 
   const handleBackToApp = () => {
+    if (isClosing) return;
+    voiceInput.stopListening();
     stopMedicalSpeech();
     setSpeakingMessageId(null);
-    onClose();
+    setIsClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      onClose();
+    }, 190);
   };
 
   const handleToggleMute = () => {
@@ -363,29 +391,38 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
 
   return (
     <div
-      className="fixed inset-0 z-[9998] bg-slate-950 text-slate-100 flex flex-col"
+      className={`fixed inset-0 z-[9998] bg-[#040816] text-slate-100 flex flex-col ${
+        isClosing ? 'jarvis-panel-exit' : 'jarvis-panel-enter'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Medical AI Assistant"
     >
-      {/* Top Header */}
-      <header className="relative h-16 px-4 sm:px-6 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-4 shrink-0">
+      <HudCornerBrackets tone={jarvisState === 'thinking' ? 'amber' : 'cyan'} className="z-20" />
+
+      {/* Top Holographic Jarvis HUD Header */}
+      <header className="relative h-16 px-4 sm:px-6 border-b border-cyan-500/25 bg-gradient-to-r from-[#060d22] via-[#0b1330] to-[#110e2d] flex items-center justify-between gap-3 shrink-0 shadow-[0_6px_28px_rgba(0,240,255,0.08)]">
         <button
           type="button"
           onClick={handleBackToApp}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-slate-200 hover:text-white hover:bg-slate-900 border border-slate-800 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-slate-200 hover:text-white hover:bg-cyan-500/10 border border-cyan-400/25 transition-colors whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to App</span>
+          <span className="hidden sm:inline">Back to App</span>
         </button>
 
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Stethoscope className="w-5 h-5 text-teal-400 shrink-0" />
+        <div className="flex items-center gap-3 min-w-0">
+          <JarvisCoreOrb state={jarvisState} size={46} />
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-semibold text-white font-display leading-tight truncate">
-              Medical AI
-            </h1>
-            <p className="text-xs text-slate-400 truncate">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-base sm:text-lg font-semibold text-white font-display leading-tight truncate">
+                Medical AI
+              </h1>
+              <span className="hidden md:inline-flex">
+                <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
+              </span>
+            </div>
+            <p className="text-xs text-cyan-200/75 truncate">
               {modelMode === 'deep' ? 'Deep Reasoning Mode' : 'High-Quota Fast Mode'}
             </p>
           </div>
@@ -702,9 +739,16 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
           )}
 
           {loading && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 flex items-center gap-3 text-sm text-slate-300">
-              <Loader2 className="w-4 h-4 text-teal-400 animate-spin shrink-0" />
-              <span>Getting medical answer...</span>
+            <div className="relative rounded-2xl border border-amber-400/40 bg-[#0d1329]/95 p-4 flex items-center gap-4 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.16)]">
+              <HudCornerBrackets tone="amber" />
+              <JarvisCoreOrb state="thinking" size={44} />
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-medium text-white">Getting medical answer...</span>
+                  <HudTelemetryPill prefix="JARVIS HUD" state="thinking" />
+                </div>
+                <p className="text-xs text-amber-200/75">Synthesizing structured MBBS study notes</p>
+              </div>
             </div>
           )}
 
@@ -713,7 +757,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       </main>
 
       {/* Bottom Query Composer */}
-      <footer className="border-t border-slate-800 bg-slate-950 px-4 sm:px-6 py-3 shrink-0">
+      <footer className="border-t border-cyan-500/20 bg-[#050a1c] px-4 sm:px-6 py-3 shrink-0">
         <form
           onSubmit={handleFormSubmit}
           className="max-w-4xl mx-auto flex items-end gap-2.5"
@@ -725,14 +769,30 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             rows={1}
             placeholder="Ask any medical, anatomy, physiology, pathology, or MBBS question..."
             aria-label="Ask a medical question"
-            className="flex-1 resize-none rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm sm:text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-teal-500 max-h-32"
+            className="flex-1 resize-none rounded-xl border border-cyan-400/25 bg-[#0c142d] px-4 py-3 text-sm sm:text-base text-white placeholder:text-slate-400 focus:outline-none focus:border-cyan-400 max-h-32"
           />
+          {voiceInput.supported && (
+            <button
+              type="button"
+              onClick={voiceInput.toggleListening}
+              disabled={loading}
+              aria-label={voiceInput.isListening ? 'Stop voice input' : 'Start voice input'}
+              title={voiceInput.isListening ? 'Stop voice input' : 'Voice input'}
+              className={`inline-flex items-center justify-center p-3 rounded-xl border transition-all shrink-0 disabled:opacity-45 ${
+                voiceInput.isListening
+                  ? 'border-cyan-300 bg-cyan-500/25 text-cyan-100 shadow-[0_0_16px_rgba(0,240,255,0.45)]'
+                  : 'border-cyan-400/25 bg-[#0c142d] text-cyan-200 hover:bg-cyan-500/15'
+              }`}
+            >
+              {voiceInput.isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+          )}
           <button
             type="submit"
             disabled={!input.trim() || loading}
-            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-violet-600 hover:from-cyan-500 hover:to-violet-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_18px_rgba(0,240,255,0.22)] transition-all whitespace-nowrap shrink-0"
           >
-            <Send className="w-4 h-4" />
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             <span className="hidden sm:inline">Ask AI</span>
           </button>
         </form>

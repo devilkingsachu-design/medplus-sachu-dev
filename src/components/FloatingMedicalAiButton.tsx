@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Stethoscope } from 'lucide-react';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { JarvisCoreOrb } from './JarvisCoreOrb';
 
 interface FloatingMedicalAiButtonProps {
   onOpen: () => void;
@@ -8,7 +8,7 @@ interface FloatingMedicalAiButtonProps {
   studentEmail?: string;
 }
 
-const BUTTON_SIZE = 56;
+const BUTTON_SIZE = 64;
 const EDGE_MARGIN = 16;
 const TOP_SAFE_MARGIN = 76;
 const BOTTOM_SAFE_MARGIN = 20;
@@ -201,14 +201,12 @@ export function FloatingMedicalAiButton({
         height: `${BUTTON_SIZE}px`,
         touchAction: 'none',
       }}
-      className={`fixed z-[9999] flex flex-col items-center justify-center rounded-full bg-slate-900 text-white border border-teal-400/50 shadow-lg select-none cursor-grab active:cursor-grabbing hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 ${
-        isDragging ? 'scale-105' : 'transition-[left,top,transform] duration-200 ease-out'
+      className={`group fixed z-[9999] flex items-center justify-center rounded-full bg-[#050b1d]/90 backdrop-blur-md border border-cyan-400/50 shadow-[0_0_24px_rgba(0,240,255,0.34),0_0_40px_rgba(139,92,246,0.22)] select-none cursor-grab active:cursor-grabbing hover:border-cyan-300/80 hover:shadow-[0_0_32px_rgba(0,240,255,0.52),0_0_52px_rgba(139,92,246,0.32)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+        isDragging ? 'scale-105' : 'hover:scale-105 transition-[left,top,transform,box-shadow,border-color] duration-200 ease-out'
       }`}
     >
-      <Stethoscope className="w-5 h-5 text-teal-300" />
-      <span className="text-[10px] font-semibold tracking-tight leading-none mt-0.5 text-slate-100">
-        AI
-      </span>
+      <JarvisCoreOrb state={isDragging ? 'thinking' : 'idle'} size={54} />
+      <span className="sr-only">Open Jarvis Medical AI</span>
     </button>
   );
 }

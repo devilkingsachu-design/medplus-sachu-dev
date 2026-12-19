@@ -3,7 +3,8 @@ import {
   Brain,
   Camera,
   Loader2,
-  Orbit,
+  Mic,
+  MicOff,
   Puzzle,
   Send,
   Sparkles,
@@ -31,6 +32,13 @@ import {
 } from '../utils/astraClient';
 import { speakMedicalText, stopMedicalSpeech } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { useVoiceInput } from '../utils/useVoiceInput';
+import {
+  HudCornerBrackets,
+  HudTelemetryPill,
+  JarvisCoreOrb,
+  JarvisCoreState,
+} from './JarvisCoreOrb';
 
 interface GptAstraViewProps {
   studentName?: string;
@@ -200,7 +208,16 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const [apiKeyError, setApiKeyError] = useState<string | null>(() =>
     getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
   );
+  const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
+  const astraCoreState: JarvisCoreState =
+    loading || preparingMedia
+      ? 'thinking'
+      : voiceInput.isListening
+        ? 'listening'
+        : speakingId !== null
+          ? 'speaking'
+          : 'idle';
 
   useEffect(() => {
     mountedRef.current = true;
@@ -456,24 +473,24 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-[#090d1c] text-white flex flex-col">
-      {/* Top GPT Astra Cosmic Studio Header */}
-      <div className="border-b border-indigo-500/20 bg-gradient-to-r from-[#0e1329] via-[#141834] to-[#1a1333] px-4 sm:px-6 py-4">
-        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500/30 to-indigo-500/30 border border-purple-400/50 shadow-[0_0_20px_rgba(168,85,247,0.35)] flex items-center justify-center shrink-0">
-              <Orbit className="w-5 h-5 text-purple-200" />
-            </div>
+      {/* Top GPT Astra Holographic HUD Header */}
+      <div className="relative border-b border-cyan-500/25 bg-gradient-to-r from-[#071026] via-[#101635] to-[#1a1136] px-4 sm:px-6 py-4 shadow-[0_8px_32px_rgba(0,240,255,0.08)]">
+        <HudCornerBrackets tone={astraCoreState === 'thinking' ? 'amber' : 'cyan'} />
+        <div className="relative max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <JarvisCoreOrb state={astraCoreState} size={56} />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg sm:text-xl font-bold tracking-tight font-display text-white">
                   GPT Astra
                 </h1>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-purple-400/40 bg-purple-500/20 text-purple-200 shadow-[0_0_12px_rgba(168,85,247,0.3)]">
+                <HudTelemetryPill prefix="ASTRA-CORE" state={astraCoreState} />
+                <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-purple-400/40 bg-purple-500/20 text-purple-200 shadow-[0_0_12px_rgba(168,85,247,0.3)]">
                   <Sparkles className="w-3 h-3" />
                   <span>Astra Vision &amp; Reasoning</span>
                 </span>
               </div>
-              <p className="text-xs text-indigo-200/80 mt-0.5 truncate">
+              <p className="text-xs text-cyan-100/75 mt-0.5 truncate">
                 Hi {studentFirstName} · Torn-paper reconstruction, pen-motion decoding &amp; MBBS clinical reasoning
               </p>
             </div>
@@ -658,8 +675,8 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-300">
-                      <Orbit className="w-3.5 h-3.5" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-200">
+                      <JarvisCoreOrb state={isSpeaking ? 'speaking' : 'idle'} size={22} />
                       <span>GPT Astra</span>
                     </span>
                     {!msg.isError && !msg.isCancelled && (
@@ -692,8 +709,8 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border border-amber-400/40 bg-amber-500/15 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.22)]">
                       {resp?.examImportance || '★★★ High-Yield / Long Essay'}
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border border-purple-400/40 bg-purple-500/20 text-purple-200 shadow-[0_0_10px_rgba(168,85,247,0.25)]">
-                      <Orbit className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border border-cyan-400/40 bg-cyan-500/15 text-cyan-100 shadow-[0_0_12px_rgba(0,240,255,0.2)]">
+                      <JarvisCoreOrb state={isSpeaking ? 'speaking' : 'idle'} size={18} />
                       <span>{resp?.engineBadge || 'GPT Astra'}</span>
                     </span>
                   </div>
@@ -838,15 +855,24 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           )}
 
           {loading && (
-            <div className="rounded-2xl border border-purple-400/35 bg-[#121629] p-5 flex items-center justify-between gap-3 text-sm text-purple-100 shadow-[0_0_24px_rgba(168,85,247,0.16)]">
-              <div className="flex items-center gap-3">
-                <Loader2 className="w-4 h-4 text-purple-300 animate-spin shrink-0" />
-                <span>GPT Astra is analyzing...</span>
+            <div className="relative rounded-2xl border border-amber-400/45 bg-[#0e142b]/95 p-4 sm:p-5 flex items-center justify-between gap-3 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.18)]">
+              <HudCornerBrackets tone="amber" />
+              <div className="flex items-center gap-3.5 min-w-0">
+                <JarvisCoreOrb state="thinking" size={48} />
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-medium text-white">GPT Astra is analyzing...</span>
+                    <HudTelemetryPill prefix="ASTRA-CORE" state="thinking" />
+                  </div>
+                  <p className="text-xs text-amber-200/75 truncate">
+                    Processing spatial vision, strokes &amp; deep reasoning
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={handleCancel}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-100 transition-colors shrink-0"
+                className="relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-100 transition-colors shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Cancel</span>
@@ -859,7 +885,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       </div>
 
       {/* Bottom Composer */}
-      <div className="border-t border-indigo-500/20 bg-[#0d1122] px-4 sm:px-6 py-3.5">
+      <div className="border-t border-cyan-500/20 bg-[#070d20] px-4 sm:px-6 py-3.5">
         <form onSubmit={handleFormSubmit} className="max-w-5xl mx-auto flex items-end gap-2.5">
           <textarea
             value={input}
@@ -868,8 +894,23 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             rows={1}
             placeholder={activePreset.placeholder}
             aria-label="Ask GPT Astra"
-            className="flex-1 resize-none rounded-xl border border-indigo-400/30 bg-[#121629] px-4 py-3 text-sm sm:text-base text-white placeholder:text-indigo-200/45 focus:outline-none focus:border-purple-400 max-h-32"
+            className="flex-1 resize-none rounded-xl border border-cyan-400/25 bg-[#121629] px-4 py-3 text-sm sm:text-base text-white placeholder:text-indigo-200/45 focus:outline-none focus:border-cyan-400 max-h-32"
           />
+          {voiceInput.supported && !loading && (
+            <button
+              type="button"
+              onClick={voiceInput.toggleListening}
+              aria-label={voiceInput.isListening ? 'Stop voice input' : 'Start voice input'}
+              title={voiceInput.isListening ? 'Stop voice input' : 'Voice input'}
+              className={`inline-flex items-center justify-center p-3 rounded-xl border transition-all shrink-0 ${
+                voiceInput.isListening
+                  ? 'border-cyan-300 bg-cyan-500/25 text-cyan-100 shadow-[0_0_16px_rgba(0,240,255,0.45)]'
+                  : 'border-cyan-400/25 bg-[#121629] text-cyan-200 hover:bg-cyan-500/15'
+              }`}
+            >
+              {voiceInput.isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+          )}
           {loading ? (
             <button
               type="button"
@@ -883,7 +924,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             <button
               type="submit"
               disabled={(!input.trim() && attachments.length === 0) || preparingMedia}
-              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_16px_rgba(168,85,247,0.3)] transition-all whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-cyan-600 via-indigo-600 to-purple-600 hover:from-cyan-500 hover:via-indigo-500 hover:to-purple-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_18px_rgba(0,240,255,0.26)] transition-all whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">Ask GPT Astra</span>
