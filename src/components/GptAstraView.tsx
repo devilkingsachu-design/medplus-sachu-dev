@@ -41,7 +41,6 @@ import {
 } from './JarvisCoreOrb';
 import { JarvisHologram3D } from './JarvisHologram3D';
 import {
-  PlasmaShockwaveBurst,
   useMedPlusBootSequence,
   WakingTelemetryText,
 } from './MedPlusBootEffects';
@@ -218,7 +217,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
   const hasUserMessages = messages.some((m) => m.role === 'user');
-  const { stage: bootStage, showShockwave } = useMedPlusBootSequence(hasUserMessages);
+  const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
   const coreRevealed = bootStage === 'ready' || hasUserMessages;
   const astraCoreState: JarvisCoreState =
     loading || preparingMedia
@@ -641,9 +640,9 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         </div>
       </div>
 
-      {/* Main Conversation Workspace with 3-Stage Boot Sequence -> Interactive 3D X/Y/Z Hologram -> Ambient Stage */}
+      {/* Main Conversation Workspace with BMW Angel Eyes Power-On -> Smooth 3D Core Fade-In -> Ambient Stage */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
-        {/* 3D Plasma Core: strictly hidden (opacity: 0, scale: 0) during Stages 1 & 2, ignites with spring overshoot at 2.6s */}
+        {/* 3D Plasma Core: invisible (opacity: 0) during Stage 1, smoothly fades in 0% -> 100% over 1.2s ease-out at 2.2s */}
         <div
           className={`absolute inset-0 z-0 ${
             !coreRevealed || hasUserMessages
@@ -651,21 +650,14 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
               : 'pointer-events-auto'
           }`}
           style={{
-            transformOrigin: '50% 53%',
-            transform: coreRevealed ? 'scale(1)' : 'scale(0)',
             opacity: coreRevealed ? 1 : 0,
-            transition: coreRevealed
-              ? 'transform 680ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 420ms ease-out'
-              : 'none',
+            transition: 'opacity 1200ms ease-out',
           }}
         >
           <JarvisHologram3D state={astraCoreState} ambient={hasUserMessages} />
         </div>
 
-        {/* Stage 2 (2.2s -> 2.65s): Radial plasma shockwave flash & particle burst */}
-        <PlasmaShockwaveBurst active={showShockwave} state={astraCoreState} />
-
-        {/* Persistent Mechanical Optical Visor Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
+        {/* Persistent Twin BMW Angel Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
         <div
           className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
           style={{ opacity: hasUserMessages ? 0.14 : 1 }}
