@@ -42,13 +42,33 @@ export function useMedPlusBootSequence(skipBoot = false): { stage: MedPlusBootSt
  * Sleek glowing sci-fi telemetry text rendered strictly during Stage 1 (0.0s -> 2.2s).
  * Unmounts the exact millisecond the cybernetic angry eyes reach full open at 2.2s.
  */
-export function WakingTelemetryText({ state: _state }: { state: JarvisCoreState }) {
+const TELEMETRY_COLORS: Record<JarvisCoreState, { color: string; shadow: string }> = {
+  idle: {
+    color: '#00f0ff',
+    shadow: '0 0 10px rgba(0, 240, 255, 0.85), 0 0 22px rgba(139, 92, 246, 0.72)',
+  },
+  listening: {
+    color: '#10b981',
+    shadow: '0 0 10px rgba(16, 185, 129, 0.85), 0 0 22px rgba(5, 150, 105, 0.72)',
+  },
+  thinking: {
+    color: '#f59e0b',
+    shadow: '0 0 10px rgba(245, 158, 11, 0.85), 0 0 22px rgba(217, 119, 6, 0.72)',
+  },
+  speaking: {
+    color: '#ff4d4d',
+    shadow: '0 0 10px rgba(255, 30, 30, 0.85), 0 0 22px rgba(217, 4, 41, 0.72)',
+  },
+};
+
+export function WakingTelemetryText({ state }: { state: JarvisCoreState }) {
+  const theme = TELEMETRY_COLORS[state];
   return (
     <div
-      className="pointer-events-none select-none flex items-center justify-center gap-0.5 text-[11px] sm:text-xs font-mono font-semibold uppercase"
+      className="pointer-events-none select-none flex items-center justify-center gap-0.5 text-[11px] sm:text-xs font-mono font-semibold uppercase transition-colors duration-300"
       style={{
-        color: '#ff4d4d',
-        textShadow: '0 0 10px rgba(255, 30, 30, 0.85), 0 0 22px rgba(220, 38, 38, 0.72)',
+        color: theme.color,
+        textShadow: theme.shadow,
       }}
       role="status"
       aria-live="polite"

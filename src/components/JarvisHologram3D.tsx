@@ -30,14 +30,16 @@ interface PlasmaStateConfig {
 // Compact scale (-40% outer radius) so the orb sits cleanly in pitch-black space without crowding cards
 const BASE_CORE_SCALE = 0.40;
 
-// Unified fiery crimson-red palette matching the BMW M3/M4 LED DRL eyes:
-// Idle / Online  -> Crimson Red (#DC2626 outer arcs, #FF1E1E inner plasma, #FFF5F5 pinpoint core)
-// Active / Speak -> Intensified White-Orange / Crimson core
+// Dynamic multi-color plasma palette smoothly lerped every frame:
+// Idle / Ready -> Electric cyan (#00f0ff) & cosmic violet (#8b5cf6)
+// Listening    -> Vibrant emerald-cyan (#10b981)
+// Thinking     -> Glowing golden-amber (#f59e0b)
+// Speaking     -> Deep fiery crimson-red (#ff1e1e)
 const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   idle: {
-    outerHex: 0xdc2626,
-    innerHex: 0xff1e1e,
-    centerHex: 0xfff5f5,
+    outerHex: 0x8b5cf6,
+    innerHex: 0x00f0ff,
+    centerHex: 0xffffff,
     innerSpeed: 1.0,
     midSpeed: 0.72,
     outerSpeed: 0.25,
@@ -49,9 +51,9 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.17,
   },
   listening: {
-    outerHex: 0xdc2626,
-    innerHex: 0xff4526,
-    centerHex: 0xfff5f5,
+    outerHex: 0x059669,
+    innerHex: 0x10b981,
+    centerHex: 0xffffff,
     innerSpeed: 1.55,
     midSpeed: 1.15,
     outerSpeed: 0.42,
@@ -63,8 +65,8 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.21,
   },
   thinking: {
-    outerHex: 0xb91c1c,
-    innerHex: 0xff6b35,
+    outerHex: 0xd97706,
+    innerHex: 0xf59e0b,
     centerHex: 0xffffff,
     innerSpeed: 2.35,
     midSpeed: 1.65,
@@ -79,7 +81,7 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   speaking: {
     outerHex: 0xd90429,
     innerHex: 0xff1e1e,
-    centerHex: 0xfff5f5,
+    centerHex: 0xffffff,
     innerSpeed: 2.65,
     midSpeed: 1.9,
     outerSpeed: 0.65,
@@ -759,6 +761,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
     const targetOuterColor = new THREE.Color();
     const targetInnerColor = new THREE.Color();
+    const targetCenterColor = new THREE.Color();
     let currentMidScale = initCfg.targetScale;
     let currentSparkScatter = initCfg.sparkScatter;
     let currentInnerSpeed = initCfg.innerSpeed;
@@ -805,12 +808,15 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       const cfg = PLASMA_STATE_CONFIG[activeState];
       const lerpAlpha = Math.min(1, dt * 4.0);
 
-      // Smooth interpolation between Deep Electric Blue and Deep Ultron Crimson Red
+      // Smooth per-frame interpolation across Idle (cyan/violet), Listening (emerald), Thinking (amber), and Speaking (crimson)
       targetOuterColor.setHex(cfg.outerHex);
       targetInnerColor.setHex(cfg.innerHex);
+      targetCenterColor.setHex(cfg.centerHex);
       outerColor.lerp(targetOuterColor, lerpAlpha);
       innerColor.lerp(targetInnerColor, lerpAlpha);
+      centerColor.lerp(targetCenterColor, lerpAlpha);
 
+      centerCoreMat.color.copy(centerColor);
       midSwirlMatA.color.copy(outerColor);
       midArcsMatA.color.copy(outerColor);
       outerHaloMat.color.copy(outerColor);
@@ -818,6 +824,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
       innerPlasmaMat.color.copy(innerColor);
       innerFilamentMatA.color.copy(innerColor);
+      innerFilamentMatB.color.copy(centerColor);
       midSwirlMatB.color.copy(innerColor);
       midArcsMatB.color.copy(innerColor);
       innerBloomMat.color.copy(innerColor);
