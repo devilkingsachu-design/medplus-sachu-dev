@@ -37,6 +37,7 @@ import {
 } from './JarvisCoreOrb';
 import { JarvisHologram3D } from './JarvisHologram3D';
 import { MedicalReferenceCard } from './MedicalReferenceCard';
+import { UltronVisorEyes } from './UltronVisorEyes';
 
 interface MedicalAiViewProps {
   onClose: () => void;
@@ -776,13 +777,16 @@ export function MedicalAiView({
             </div>
 
           {!hasUserMessages && !loading && (
-            <div className="mt-auto pt-3 flex flex-col gap-4">
-              {/* Open interactive 3D viewport window — drag X/Y/Z or pinch/scroll zoom directly */}
-              <div className="min-h-[250px] sm:min-h-[300px] flex flex-col items-center justify-end gap-1.5 pb-1 pointer-events-none select-none">
-                <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
-                <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00D4FF]/70">
-                  Drag to rotate X / Y / Z · Pinch or scroll to zoom
-                </span>
+            <div className="mt-auto pt-4 flex flex-col gap-4">
+              {/* Open interactive 3D viewport window — Ultron visor eyes centered cleanly above the 3D plasma core */}
+              <div className="min-h-[300px] sm:min-h-[340px] flex flex-col items-center justify-between gap-2 pt-2 pb-1 pointer-events-none select-none">
+                <UltronVisorEyes state={jarvisState} />
+                <div className="flex flex-col items-center gap-1.5">
+                  <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
+                  <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00C8FF]/70">
+                    Drag to rotate X / Y / Z · Pinch or scroll to zoom
+                  </span>
+                </div>
               </div>
 
               <section className="space-y-2.5 pointer-events-auto">

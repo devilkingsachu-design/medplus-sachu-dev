@@ -144,12 +144,49 @@
   animation: jarvis-panel-exit 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
+@keyframes ultron-eye-wakeup {
+  0% {
+    transform: scaleY(0.05) scaleX(0.92);
+    opacity: 0.25;
+  }
+  18% {
+    transform: scaleY(0.18) scaleX(1.02);
+    opacity: 1;
+  }
+  26% {
+    transform: scaleY(0.07) scaleX(0.98);
+    opacity: 0.48;
+  }
+  44% {
+    transform: scaleY(0.76) scaleX(1.01);
+    opacity: 1;
+  }
+  56% {
+    transform: scaleY(0.58) scaleX(1);
+    opacity: 0.82;
+  }
+  78% {
+    transform: scaleY(1.06) scaleX(1.01);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1) scaleX(1);
+    opacity: 1;
+  }
+}
+
+.ultron-eye-wakeup {
+  transform-origin: center center;
+  animation: ultron-eye-wakeup 600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
 
-  .jarvis-anim {
+  .jarvis-anim,
+  .ultron-eye-wakeup {
     animation: none !important;
   }
 }

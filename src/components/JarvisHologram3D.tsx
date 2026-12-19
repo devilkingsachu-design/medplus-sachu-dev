@@ -898,7 +898,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       }
       sparkPosAttr.needsUpdate = true;
 
-      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.03 + 0.03;
+      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.03 - 0.16;
 
       // Apply smooth momentum/inertia damping with zero pole lock across X, Y, and Z
       if (!isDragging) {
