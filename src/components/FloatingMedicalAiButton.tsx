@@ -201,7 +201,7 @@ export function FloatingMedicalAiButton({
         height: `${BUTTON_SIZE}px`,
         touchAction: 'none',
       }}
-      className={`group fixed z-[9999] flex items-center justify-center rounded-full bg-[#050b1d]/90 backdrop-blur-md border border-cyan-400/50 shadow-[0_0_24px_rgba(0,240,255,0.34),0_0_40px_rgba(139,92,246,0.22)] select-none cursor-grab active:cursor-grabbing hover:border-cyan-300/80 hover:shadow-[0_0_32px_rgba(0,240,255,0.52),0_0_52px_rgba(139,92,246,0.32)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+      className={`group fixed z-[9999] flex items-center justify-center rounded-full bg-black/95 backdrop-blur-md border border-[#00D4FF]/55 shadow-[0_0_24px_rgba(0,136,255,0.45),0_0_42px_rgba(0,212,255,0.28)] select-none cursor-grab active:cursor-grabbing hover:border-[#00D4FF]/90 hover:shadow-[0_0_32px_rgba(0,212,255,0.6),0_0_54px_rgba(0,136,255,0.4)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00D4FF] ${
         isDragging ? 'scale-105' : 'hover:scale-105 transition-[left,top,transform,box-shadow,border-color] duration-200 ease-out'
       }`}
     >

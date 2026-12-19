@@ -393,17 +393,20 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
 
   return (
     <div
-      className={`fixed inset-0 z-[9998] bg-[#040816] text-slate-100 flex flex-col ${
+      className={`fixed inset-0 z-[9998] bg-black text-slate-100 flex flex-col ${
         isClosing ? 'jarvis-panel-exit' : 'jarvis-panel-enter'
       }`}
       role="dialog"
       aria-modal="true"
       aria-label="Medical AI Assistant"
     >
-      <HudCornerBrackets tone={jarvisState === 'thinking' ? 'amber' : 'cyan'} className="z-20" />
+      <HudCornerBrackets
+        tone={jarvisState === 'thinking' || jarvisState === 'speaking' ? 'red' : 'cyan'}
+        className="z-20"
+      />
 
       {/* Top Holographic Jarvis HUD Header */}
-      <header className="relative h-16 px-4 sm:px-6 border-b border-cyan-500/25 bg-gradient-to-r from-[#060d22] via-[#0b1330] to-[#110e2d] flex items-center justify-between gap-3 shrink-0 shadow-[0_6px_28px_rgba(0,240,255,0.08)]">
+      <header className="relative h-16 px-4 sm:px-6 border-b border-[#0088FF]/30 bg-black/95 flex items-center justify-between gap-3 shrink-0 shadow-[0_6px_28px_rgba(0,136,255,0.12)]">
         <button
           type="button"
           onClick={handleBackToApp}
@@ -438,7 +441,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
               muted
                 ? 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                : 'bg-teal-950/60 border-teal-700/50 text-teal-300 hover:bg-teal-900/60'
+                : 'bg-[#0088FF]/15 border-[#00D4FF]/50 text-[#00D4FF] hover:bg-[#0088FF]/25'
             }`}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -760,15 +763,15 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
           )}
 
           {loading && (
-            <div className="relative mt-6 rounded-2xl border border-amber-400/40 bg-[#0d1329]/95 p-4 flex items-center gap-4 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.16)]">
-              <HudCornerBrackets tone="amber" />
+            <div className="relative mt-6 rounded-2xl border border-[#FF1A1A]/50 bg-black/95 p-4 flex items-center gap-4 text-sm text-white shadow-[0_0_30px_rgba(255,26,26,0.22)]">
+              <HudCornerBrackets tone="red" />
               <JarvisCoreOrb state="thinking" size={44} />
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-medium text-white">Getting medical answer...</span>
                   <HudTelemetryPill prefix="JARVIS HUD" state="thinking" />
                 </div>
-                <p className="text-xs text-amber-200/75">Synthesizing structured MBBS study notes</p>
+                <p className="text-xs text-[#FF4D4D]/90">Synthesizing structured MBBS study notes</p>
               </div>
             </div>
           )}
@@ -779,7 +782,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
       </div>
 
       {/* Bottom Query Composer */}
-      <footer className="border-t border-cyan-500/20 bg-[#050a1c] px-4 sm:px-6 py-3 shrink-0">
+      <footer className="border-t border-[#0088FF]/25 bg-black px-4 sm:px-6 py-3 shrink-0">
         <form
           onSubmit={handleFormSubmit}
           className="max-w-4xl mx-auto flex items-end gap-2.5"
@@ -791,7 +794,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             rows={1}
             placeholder="Ask any medical, anatomy, physiology, pathology, or MBBS question..."
             aria-label="Ask a medical question"
-            className="flex-1 resize-none rounded-xl border border-cyan-400/25 bg-[#0c142d] px-4 py-3 text-sm sm:text-base text-white placeholder:text-slate-400 focus:outline-none focus:border-cyan-400 max-h-32"
+            className="flex-1 resize-none rounded-xl border border-[#0088FF]/35 bg-black/90 px-4 py-3 text-sm sm:text-base text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D4FF] max-h-32"
           />
           {voiceInput.supported && (
             <button
@@ -802,8 +805,8 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
               title={voiceInput.isListening ? 'Stop voice input' : 'Voice input'}
               className={`inline-flex items-center justify-center p-3 rounded-xl border transition-all shrink-0 disabled:opacity-45 ${
                 voiceInput.isListening
-                  ? 'border-cyan-300 bg-cyan-500/25 text-cyan-100 shadow-[0_0_16px_rgba(0,240,255,0.45)]'
-                  : 'border-cyan-400/25 bg-[#0c142d] text-cyan-200 hover:bg-cyan-500/15'
+                  ? 'border-[#00D4FF] bg-[#0088FF]/25 text-white shadow-[0_0_16px_rgba(0,212,255,0.5)]'
+                  : 'border-[#0088FF]/35 bg-black/90 text-[#00D4FF] hover:bg-[#0088FF]/15'
               }`}
             >
               {voiceInput.isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -812,7 +815,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
           <button
             type="submit"
             disabled={!input.trim() || loading}
-            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-violet-600 hover:from-cyan-500 hover:to-violet-500 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_18px_rgba(0,240,255,0.22)] transition-all whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-[#0066CC] to-[#00A8FF] hover:from-[#0088FF] hover:to-[#00D4FF] disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-semibold shadow-[0_0_18px_rgba(0,136,255,0.35)] transition-all whitespace-nowrap shrink-0"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             <span className="hidden sm:inline">Ask AI</span>
