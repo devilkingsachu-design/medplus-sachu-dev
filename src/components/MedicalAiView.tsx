@@ -35,6 +35,7 @@ import {
   JarvisCoreOrb,
   JarvisCoreState,
 } from './JarvisCoreOrb';
+import { JarvisHologram3D } from './JarvisHologram3D';
 import { MedicalReferenceCard } from './MedicalReferenceCard';
 
 interface MedicalAiViewProps {
@@ -151,6 +152,7 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
 
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
 
+  const hasUserMessages = messages.some((m) => m.role === 'user');
   const jarvisState: JarvisCoreState = loading
     ? 'thinking'
     : voiceInput.isListening
@@ -511,10 +513,17 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
         )}
       </header>
 
-      {/* Main Conversation Stream */}
-      <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-        <div className="max-w-4xl mx-auto space-y-6">
-          {messages.map((msg) => {
+      {/* Main Conversation Stream with Interactive 3D X/Y/Z Hologram -> Ambient Stage */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        <JarvisHologram3D state={jarvisState} ambient={hasUserMessages} />
+        <main
+          className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6 ${
+            !hasUserMessages ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
+        >
+          <div className={`max-w-4xl mx-auto ${!hasUserMessages ? 'min-h-full flex flex-col' : 'space-y-6'}`}>
+            <div className="space-y-6 pointer-events-auto">
+              {messages.map((msg) => {
             if (msg.role === 'user') {
               return (
                 <div key={msg.id} className="flex justify-end">
@@ -718,28 +727,40 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
             );
           })}
 
-          {messages.length === 1 && !loading && (
-            <section className="space-y-2.5">
-              <h2 className="text-xs font-medium text-slate-400">
-                Suggested Medical Topics
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {STARTER_TOPICS.map((topic) => (
-                  <button
-                    key={topic}
-                    type="button"
-                    onClick={() => void submitQuery(topic)}
-                    className="text-left px-4 py-3 rounded-xl border border-slate-800 bg-slate-900/60 hover:bg-slate-900 hover:border-teal-600/50 text-sm text-slate-200 transition-colors"
-                  >
-                    {topic}
-                  </button>
-                ))}
+            </div>
+
+          {!hasUserMessages && !loading && (
+            <div className="mt-auto pt-4 flex flex-col gap-5">
+              {/* Open interactive 3D viewport window — drag X/Y/Z or pinch/scroll zoom directly */}
+              <div className="min-h-[280px] sm:min-h-[340px] flex flex-col items-center justify-end gap-1.5 pb-1 pointer-events-none select-none">
+                <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
+                <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-cyan-200/70">
+                  Drag to rotate X / Y / Z · Pinch or scroll to zoom
+                </span>
               </div>
-            </section>
+
+              <section className="space-y-2.5 pointer-events-auto">
+                <h2 className="text-xs font-medium text-cyan-200/75 text-center sm:text-left">
+                  Suggested Medical Topics
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {STARTER_TOPICS.map((topic) => (
+                    <button
+                      key={topic}
+                      type="button"
+                      onClick={() => void submitQuery(topic)}
+                      className="text-left px-4 py-3 rounded-xl border border-cyan-400/20 bg-[#081026]/80 backdrop-blur-sm hover:bg-[#0e1a3a]/90 hover:border-cyan-400/55 text-sm text-slate-100 transition-colors"
+                    >
+                      {topic}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
           )}
 
           {loading && (
-            <div className="relative rounded-2xl border border-amber-400/40 bg-[#0d1329]/95 p-4 flex items-center gap-4 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.16)]">
+            <div className="relative mt-6 rounded-2xl border border-amber-400/40 bg-[#0d1329]/95 p-4 flex items-center gap-4 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.16)]">
               <HudCornerBrackets tone="amber" />
               <JarvisCoreOrb state="thinking" size={44} />
               <div className="min-w-0 space-y-1">
@@ -753,8 +774,9 @@ export function MedicalAiView({ onClose, studentName, studentEmail }: MedicalAiV
           )}
 
           <div ref={scrollEndRef} />
-        </div>
-      </main>
+          </div>
+        </main>
+      </div>
 
       {/* Bottom Query Composer */}
       <footer className="border-t border-cyan-500/20 bg-[#050a1c] px-4 sm:px-6 py-3 shrink-0">

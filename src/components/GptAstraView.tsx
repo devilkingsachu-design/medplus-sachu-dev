@@ -39,6 +39,7 @@ import {
   JarvisCoreOrb,
   JarvisCoreState,
 } from './JarvisCoreOrb';
+import { JarvisHologram3D } from './JarvisHologram3D';
 
 interface GptAstraViewProps {
   studentName?: string;
@@ -210,6 +211,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   );
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
+  const hasUserMessages = messages.some((m) => m.role === 'user');
   const astraCoreState: JarvisCoreState =
     loading || preparingMedia
       ? 'thinking'
@@ -472,7 +474,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#090d1c] text-white flex flex-col">
+    <div className="h-[calc(100vh-4rem)] bg-[#090d1c] text-white flex flex-col overflow-hidden">
       {/* Top GPT Astra Holographic HUD Header */}
       <div className="relative border-b border-cyan-500/25 bg-gradient-to-r from-[#071026] via-[#101635] to-[#1a1136] px-4 sm:px-6 py-4 shadow-[0_8px_32px_rgba(0,240,255,0.08)]">
         <HudCornerBrackets tone={astraCoreState === 'thinking' ? 'amber' : 'cyan'} />
@@ -629,16 +631,23 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         </div>
       </div>
 
-      {/* Main Conversation Workspace */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-        <div className="max-w-5xl mx-auto space-y-5">
-          {apiKeyError && (
-            <div className="rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-3 text-xs sm:text-sm font-medium text-amber-100">
-              {apiKeyError}
-            </div>
-          )}
+      {/* Main Conversation Workspace with Interactive 3D X/Y/Z Hologram -> Ambient Stage */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        <JarvisHologram3D state={astraCoreState} ambient={hasUserMessages} />
+        <div
+          className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6 ${
+            !hasUserMessages ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
+        >
+          <div className={`max-w-5xl mx-auto ${!hasUserMessages ? 'min-h-full flex flex-col' : 'space-y-5'}`}>
+            <div className="space-y-5 pointer-events-auto">
+              {apiKeyError && (
+                <div className="rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-3 text-xs sm:text-sm font-medium text-amber-100">
+                  {apiKeyError}
+                </div>
+              )}
 
-          {messages.map((msg) => {
+              {messages.map((msg) => {
             if (msg.role === 'user') {
               return (
                 <div key={msg.id} className="flex justify-end">
@@ -834,28 +843,40 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             );
           })}
 
-          {messages.length === 1 && !loading && (
-            <section className="space-y-2.5">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-purple-300/80">
-                Try Deep MBBS Reasoning Prompts
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {QUICK_PROMPTS.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => void handleSubmit(q, 'reasoning')}
-                    className="text-left px-4 py-3 rounded-xl border border-indigo-400/20 bg-[#121629] hover:border-purple-400/50 hover:bg-[#181d36] text-sm text-indigo-100 transition-colors"
-                  >
-                    {q}
-                  </button>
-                ))}
+            </div>
+
+          {!hasUserMessages && !loading && (
+            <div className="mt-auto pt-4 flex flex-col gap-5">
+              {/* Open interactive 3D viewport window — drag X/Y/Z or pinch/scroll zoom directly */}
+              <div className="min-h-[280px] sm:min-h-[340px] flex flex-col items-center justify-end gap-1.5 pb-1 pointer-events-none select-none">
+                <HudTelemetryPill prefix="ASTRA-CORE" state={astraCoreState} />
+                <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-cyan-200/70">
+                  Drag to rotate X / Y / Z · Pinch or scroll to zoom
+                </span>
               </div>
-            </section>
+
+              <section className="space-y-2.5 pointer-events-auto">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-cyan-200/80 text-center sm:text-left">
+                  Try Deep MBBS Reasoning Prompts
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {QUICK_PROMPTS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => void handleSubmit(q, 'reasoning')}
+                      className="text-left px-4 py-3 rounded-xl border border-cyan-400/20 bg-[#121629]/80 backdrop-blur-sm hover:border-purple-400/55 hover:bg-[#181d36]/90 text-sm text-indigo-100 transition-colors"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
           )}
 
           {loading && (
-            <div className="relative rounded-2xl border border-amber-400/45 bg-[#0e142b]/95 p-4 sm:p-5 flex items-center justify-between gap-3 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.18)]">
+            <div className="relative mt-5 rounded-2xl border border-amber-400/45 bg-[#0e142b]/95 p-4 sm:p-5 flex items-center justify-between gap-3 text-sm text-amber-100 shadow-[0_0_28px_rgba(245,158,11,0.18)]">
               <HudCornerBrackets tone="amber" />
               <div className="flex items-center gap-3.5 min-w-0">
                 <JarvisCoreOrb state="thinking" size={48} />
@@ -881,6 +902,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           )}
 
           <div ref={scrollEndRef} />
+          </div>
         </div>
       </div>
 

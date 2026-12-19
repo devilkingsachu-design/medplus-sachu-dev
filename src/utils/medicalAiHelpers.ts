@@ -382,9 +382,14 @@ export function parseSanitizedSvg(rawSvg: string): {
 export function cleanTextForSpeech(input: string): string {
   return input
     .replace(/\[pill:[a-z]+:([^\]]+)\]/gi, '$1')
+    .replace(/\[[^\]]*\]/g, (match) => {
+      // Keep text inside plain markdown labels like [Heart Rate] while stripping bracket syntax
+      const inner = match.slice(1, -1).trim();
+      return inner && !/^https?:/i.test(inner) ? ` ${inner} ` : ' ';
+    })
     .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/[*#`~_>|]/g, ' ')
+    .replace(/[\[\]{}*#`~_>|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -608,6 +613,42 @@ export function adaptTanglishForTamilSpeech(input: string): string {
   return adapted;
 }
 
+function selectDeepUltronVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
+  const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+  const pool = englishVoices.length > 0 ? englishVoices : voices;
+
+  const preferredMatchers: RegExp[] = [
+    /google uk english male/i,
+    /microsoft david/i,
+    /\bdaniel\b/i,
+    /microsoft mark/i,
+    /microsoft george/i,
+    /\barthur\b/i,
+    /\boliver\b/i,
+    /\bmatthew\b/i,
+    /\bbrian\b/i,
+    /\bguy\b/i,
+    /\bliam\b/i,
+    /\bryan\b/i,
+    /\baaron\b/i,
+    /\balex\b/i,
+    /\bfred\b/i,
+    /\bmale\b/i,
+  ];
+
+  for (const matcher of preferredMatchers) {
+    const match = pool.find((v) => matcher.test(v.name));
+    if (match) return match;
+  }
+
+  return (
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ??
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-us')) ??
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-in')) ??
+    pool[0]
+  );
+}
+
 export function speakMedicalText(
   rawText: string,
   options?: {
@@ -641,23 +682,20 @@ export function speakMedicalText(
     return false;
   }
 
-  const targetLang = isRoast ? 'ta-IN' : 'en-IN';
+  const targetLang = isRoast ? 'ta-IN' : 'en-GB';
   const voices = window.speechSynthesis.getVoices();
   const preferredVoice = isRoast
     ? voices.find((v) => v.lang.toLowerCase() === 'ta-in') ??
       voices.find((v) => v.lang.toLowerCase().startsWith('ta'))
-    : voices.find((v) => v.lang.toLowerCase() === 'en-in') ??
-      voices.find((v) => v.lang.toLowerCase().startsWith('en-in')) ??
-      voices.find((v) => /india|indian/i.test(v.name) && v.lang.toLowerCase().startsWith('en')) ??
-      voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ??
-      voices.find((v) => v.lang.toLowerCase().startsWith('en-'));
+    : selectDeepUltronVoice(voices);
 
   let started = false;
   chunks.forEach((chunk, index) => {
     const utterance = new SpeechSynthesisUtterance(chunk);
-    utterance.lang = targetLang;
-    utterance.rate = 1.0;
-    utterance.pitch = 1.0;
+    utterance.lang = preferredVoice?.lang || targetLang;
+    // Authoritative Ultron-style baritone tuning for medical / GPT Astra speech
+    utterance.pitch = isRoast ? 1.0 : 0.72;
+    utterance.rate = isRoast ? 1.0 : 0.92;
     if (preferredVoice) {
       utterance.voice = preferredVoice;
     }

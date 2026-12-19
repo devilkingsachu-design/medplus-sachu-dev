@@ -394,3 +394,113 @@ export function HudTelemetryPill({ prefix, state }: HudTelemetryPillProps) {
     </span>
   );
 }
+
+interface JarvisBackdropStageProps {
+  state: JarvisCoreState;
+  ambient: boolean;
+}
+
+/**
+ * Full-viewport holographic centerpiece stage with sci-fi HUD grid lines, radial radar arcs,
+ * crosshairs, and a 292px Jarvis Arc-Reactor core. Smoothly fades into an unobtrusive 0.12
+ * ambient background layer (700ms ease-in-out) as soon as the user sends their first prompt.
+ */
+export function JarvisBackdropStage({ state, ambient }: JarvisBackdropStageProps) {
+  const pal = STATE_PALETTE[state];
+  const lineRgb = state === 'thinking' ? '245,158,11' : '0,240,255';
+  const accentRgb = state === 'thinking' ? '251,191,36' : '139,92,246';
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-center z-0 transition-opacity duration-700 ease-in-out"
+      style={{ opacity: ambient ? 0.12 : 1 }}
+      aria-hidden="true"
+    >
+      {/* Full-Screen Sci-Fi Perspective HUD Grid with Radial Mask */}
+      <div
+        className="absolute inset-0 transition-all duration-700 ease-in-out"
+        style={{
+          backgroundImage: `
+            linear-gradient(to right, rgba(${lineRgb}, 0.08) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(${lineRgb}, 0.08) 1px, transparent 1px)
+          `,
+          backgroundSize: '44px 44px',
+          maskImage: 'radial-gradient(ellipse 75% 70% at 50% 48%, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.35) 60%, transparent 100%)',
+          WebkitMaskImage:
+            'radial-gradient(ellipse 75% 70% at 50% 48%, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.35) 60%, transparent 100%)',
+        }}
+      />
+
+      {/* Full-Screen Subtle Crosshair Axis Lines */}
+      <div
+        className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 transition-colors duration-500"
+        style={{
+          background: `linear-gradient(90deg, transparent 0%, rgba(${lineRgb}, 0.16) 28%, rgba(${lineRgb}, 0.05) 50%, rgba(${lineRgb}, 0.16) 72%, transparent 100%)`,
+        }}
+      />
+      <div
+        className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-500"
+        style={{
+          background: `linear-gradient(180deg, transparent 0%, rgba(${accentRgb}, 0.18) 25%, rgba(${lineRgb}, 0.04) 50%, rgba(${accentRgb}, 0.18) 75%, transparent 100%)`,
+        }}
+      />
+
+      {/* Large Ambient Radial Energy Wash */}
+      <div
+        className="absolute w-[520px] h-[520px] sm:w-[680px] sm:h-[680px] rounded-full transition-all duration-700 ease-in-out"
+        style={{
+          background: `radial-gradient(circle, rgba(${lineRgb}, 0.18) 0%, rgba(${accentRgb}, 0.11) 36%, transparent 70%)`,
+          filter: 'blur(26px)',
+        }}
+      />
+
+      {/* Giant Outer Radar & Degree Halo Rings */}
+      <svg
+        viewBox="0 0 600 600"
+        className="jarvis-anim absolute w-[380px] h-[380px] sm:w-[540px] sm:h-[540px] opacity-65"
+        style={{
+          animation: `jarvis-spin-ccw ${state === 'thinking' ? '9s' : '42s'} linear infinite`,
+        }}
+        fill="none"
+      >
+        <circle
+          cx="300"
+          cy="300"
+          r="268"
+          stroke={pal.primary}
+          strokeOpacity="0.22"
+          strokeWidth="1"
+          strokeDasharray="18 12 4 12"
+        />
+        <circle
+          cx="300"
+          cy="300"
+          r="242"
+          stroke={pal.secondary}
+          strokeOpacity="0.28"
+          strokeWidth="1.2"
+          strokeDasharray="64 26 16 26"
+        />
+        <circle
+          cx="300"
+          cy="300"
+          r="210"
+          stroke={pal.primary}
+          strokeOpacity="0.18"
+          strokeWidth="0.9"
+          strokeDasharray="2 10"
+        />
+      </svg>
+
+      {/* Main 292px Hero Holographic Arc-Reactor Core */}
+      <div
+        className={`relative flex items-center justify-center transition-transform duration-700 ease-in-out ${
+          ambient ? 'scale-[1.08]' : 'scale-[0.82] sm:scale-100 -translate-y-3 sm:-translate-y-2'
+        }`}
+      >
+        <JarvisCoreOrb state={state} size={292} />
+      </div>
+    </div>
+  );
+}
+
