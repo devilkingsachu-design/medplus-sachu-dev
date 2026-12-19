@@ -3,10 +3,10 @@ import type { JarvisCoreState } from './JarvisCoreOrb';
 
 /**
  * 2-stage cinematic boot sequence stages:
- * - 'waking' (0.0s -> 2.2s): Cybernetic angry robotic eyes open from thin slit to full fierce height;
+ * - 'waking' (0.0s -> 2.2s): Clean borderless slanted eyes open from thin horizontal line (scaleY: 0.04);
  *                            "WAKING UP MEDPLUS..." pulses below; 3D plasma core invisible (opacity: 0)
  * - 'ready'  (2.2s -> ∞   ): "WAKING UP MEDPLUS..." unmounts instantly; 3D plasma core smoothly
- *                            fades in from opacity 0 -> 1 over 1.2s ease-out behind/around the eyes
+ *                            fades in from opacity 0 -> 1 over 1.2s ease-out behind/below the eyes
  */
 export type MedPlusBootStage = 'waking' | 'ready';
 
