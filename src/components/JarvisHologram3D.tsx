@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -399,27 +398,130 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     renderer.setSize(initialW, initialH, false);
 
     const camera = new THREE.PerspectiveCamera(42, initialW / initialH, 0.1, 80);
-    camera.position.set(0, 0.2, 6.2);
+    camera.position.set(0, 0, 6.2);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.055;
-    controls.enableRotate = true;
-    controls.enableZoom = true;
-    controls.enablePan = false;
-    controls.minDistance = 1.6;
-    controls.maxDistance = 10.5;
-    controls.rotateSpeed = 0.85;
-    controls.zoomSpeed = 0.9;
+    // Unlimited 360° Quaternion free-rotation state (zero polar-angle / pole blocking)
+    const MIN_ZOOM = 1.8;
+    const MAX_ZOOM = 10.5;
+    let targetZoom = 6.2;
+    let currentZoom = 6.2;
+    let isDragging = false;
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let lastPinchDist = 0;
+    let lastTwistAngle = 0;
+    let angVelX = 0;
+    let angVelY = 0;
+    let angVelZ = 0;
+    const axisX = new THREE.Vector3(1, 0, 0);
+    const axisY = new THREE.Vector3(0, 1, 0);
+    const axisZ = new THREE.Vector3(0, 0, 1);
+    const deltaQuatX = new THREE.Quaternion();
+    const deltaQuatY = new THREE.Quaternion();
+    const deltaQuatZ = new THREE.Quaternion();
+    const deltaRotationQuaternion = new THREE.Quaternion();
 
-    const onControlStart = () => {
-      renderer.domElement.style.cursor = 'grabbing';
+    const applyOrbDeltaRotation = (rx: number, ry: number, rz: number) => {
+      deltaQuatY.setFromAxisAngle(axisY, ry);
+      deltaQuatX.setFromAxisAngle(axisX, rx);
+      deltaQuatZ.setFromAxisAngle(axisZ, rz);
+      deltaRotationQuaternion.multiplyQuaternions(deltaQuatY, deltaQuatX).multiply(deltaQuatZ);
+      rootGroupRefHolder.group?.quaternion.premultiply(deltaRotationQuaternion);
     };
-    const onControlEnd = () => {
-      renderer.domElement.style.cursor = 'grab';
+
+    const rootGroupRefHolder: { group: THREE.Group | null } = { group: null };
+
+    const getTwoPointerMetrics = () => {
+      const pts = Array.from(activePointers.values());
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.hypot(dx, dy),
+        angle: Math.atan2(dy, dx),
+      };
     };
-    controls.addEventListener('start', onControlStart);
-    controls.addEventListener('end', onControlEnd);
+
+    const domEl = renderer.domElement;
+    const onPointerDown = (e: PointerEvent) => {
+      if (ambientRef.current) return;
+      domEl.setPointerCapture?.(e.pointerId);
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        isDragging = true;
+        domEl.style.cursor = 'grabbing';
+      } else if (activePointers.size === 2) {
+        const metrics = getTwoPointerMetrics();
+        lastPinchDist = metrics.dist;
+        lastTwistAngle = metrics.angle;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!activePointers.has(e.pointerId)) return;
+      const prev = activePointers.get(e.pointerId)!;
+      const curr = { x: e.clientX, y: e.clientY };
+      activePointers.set(e.pointerId, curr);
+
+      if (activePointers.size === 1 && isDragging) {
+        const dx = curr.x - prev.x;
+        const dy = curr.y - prev.y;
+        const sensitivity = 0.0085;
+        if (e.shiftKey) {
+          const rz = dx * sensitivity;
+          const rx = dy * sensitivity;
+          applyOrbDeltaRotation(rx, 0, rz);
+          angVelX = rx;
+          angVelZ = rz;
+          angVelY *= 0.6;
+        } else {
+          const ry = dx * sensitivity;
+          const rx = dy * sensitivity;
+          applyOrbDeltaRotation(rx, ry, 0);
+          angVelX = rx;
+          angVelY = ry;
+        }
+      } else if (activePointers.size >= 2) {
+        const metrics = getTwoPointerMetrics();
+        if (lastPinchDist > 0) {
+          const pinchDelta = lastPinchDist - metrics.dist;
+          targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom + pinchDelta * 0.015));
+        }
+        let twistDelta = metrics.angle - lastTwistAngle;
+        if (twistDelta > Math.PI) twistDelta -= Math.PI * 2;
+        if (twistDelta < -Math.PI) twistDelta += Math.PI * 2;
+        applyOrbDeltaRotation(0, 0, -twistDelta);
+        angVelZ = -twistDelta * 0.6;
+        lastPinchDist = metrics.dist;
+        lastTwistAngle = metrics.angle;
+      }
+    };
+
+    const onPointerUpOrCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      try {
+        domEl.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if not captured
+      }
+      if (activePointers.size === 0) {
+        isDragging = false;
+        lastPinchDist = 0;
+        domEl.style.cursor = 'grab';
+      } else if (activePointers.size === 1) {
+        lastPinchDist = 0;
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (ambientRef.current) return;
+      e.preventDefault();
+      targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom + e.deltaY * 0.0045));
+    };
+
+    domEl.addEventListener('pointerdown', onPointerDown);
+    domEl.addEventListener('pointermove', onPointerMove);
+    domEl.addEventListener('pointerup', onPointerUpOrCancel);
+    domEl.addEventListener('pointercancel', onPointerUpOrCancel);
+    domEl.addEventListener('wheel', onWheel, { passive: false });
 
     // Controlled, tight UnrealBloomPass (high threshold + small radius prevents washed-out blobs)
     let composer: EffectComposer | null = null;
@@ -458,6 +560,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
     const rootGroup = new THREE.Group();
     rootGroup.scale.setScalar(BASE_CORE_SCALE);
+    rootGroupRefHolder.group = rootGroup;
     scene.add(rootGroup);
 
     // 3 Distinct Concentric Depth-Parallax Layers:
@@ -797,7 +900,26 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
       rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.03 + 0.03;
 
-      controls.update();
+      // Apply smooth momentum/inertia damping with zero pole lock across X, Y, and Z
+      if (!isDragging) {
+        const speedMag = Math.abs(angVelX) + Math.abs(angVelY) + Math.abs(angVelZ);
+        if (speedMag > 0.0001) {
+          applyOrbDeltaRotation(angVelX, angVelY, angVelZ);
+          const damping = Math.exp(-dt * 4.4);
+          angVelX *= damping;
+          angVelY *= damping;
+          angVelZ *= damping;
+        } else {
+          angVelX = 0;
+          angVelY = 0;
+          angVelZ = 0;
+        }
+      }
+
+      // Smooth damped pinch / mouse-wheel zoom
+      currentZoom += (targetZoom - currentZoom) * Math.min(1, dt * 8.5);
+      camera.position.z = currentZoom;
+
       renderFrame();
     };
 
@@ -819,9 +941,11 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       disposed = true;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
-      controls.removeEventListener('start', onControlStart);
-      controls.removeEventListener('end', onControlEnd);
-      controls.dispose();
+      domEl.removeEventListener('pointerdown', onPointerDown);
+      domEl.removeEventListener('pointermove', onPointerMove);
+      domEl.removeEventListener('pointerup', onPointerUpOrCancel);
+      domEl.removeEventListener('pointercancel', onPointerUpOrCancel);
+      domEl.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       bloomPass?.dispose();

@@ -5,7 +5,11 @@ import {
   generateGeminiJson,
 } from './geminiClient';
 import { extractStudentFirstName } from './userNameParser';
-import { playUltronNeuralSpeech, stopUltronSpeech } from './ultronAudioEngine';
+import {
+  pulseUltronSyllable,
+  startUltronResonance,
+  stopUltronSpeech,
+} from './ultronAudioEngine';
 
 export function getMedicalAiUsername(fullName?: string, email?: string): string {
   return extractStudentFirstName(
@@ -618,44 +622,108 @@ export function adaptTanglishForTamilSpeech(input: string): string {
   return adapted;
 }
 
+const FEMALE_VOICE_EXCLUDE_REGEX =
+  /female|zira|samantha|victoria|karen|moira|tessa|fiona|veena|susan|hazel|libby|aria|jenny|sonia|natasha|kate|allison|ava|sara|emma|clara|melissa|linda|heera|kalpana|neerja|swara|tanya|nina|lisa|laura|mary|anna|kathy|alice|ellen|fiona|siri|google us english$/i;
+
+let cachedVoicesLogged = false;
+
+function waitForSpeechVoices(timeoutMs = 380): Promise<SpeechSynthesisVoice[]> {
+  return new Promise((resolve) => {
+    if (!isSpeechSynthesisSupported()) {
+      resolve([]);
+      return;
+    }
+
+    const immediate = window.speechSynthesis.getVoices();
+    if (immediate.length > 0) {
+      resolve(immediate);
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.speechSynthesis.removeEventListener('voiceschanged', handleVoicesChanged);
+      resolve(window.speechSynthesis.getVoices());
+    };
+
+    const handleVoicesChanged = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length > 0) {
+        finish();
+      }
+    };
+
+    const timer = window.setTimeout(finish, timeoutMs);
+    window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged);
+  });
+}
+
 function selectDeepUltronVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
-  const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
-  const pool = englishVoices.length > 0 ? englishVoices : voices;
+  if (!cachedVoicesLogged && voices.length > 0) {
+    cachedVoicesLogged = true;
+    console.info(
+      '[MedPlus AI Voices] Available:',
+      voices.map((v) => `${v.name} (${v.lang})`)
+    );
+  }
+
+  // Strictly exclude female voices and the bare female default "Google US English"
+  const nonFemaleVoices = voices.filter((v) => {
+    const trimmedName = v.name.trim();
+    if (/^google us english$/i.test(trimmedName)) return false;
+    return !FEMALE_VOICE_EXCLUDE_REGEX.test(trimmedName);
+  });
+
+  const englishNonFemale = nonFemaleVoices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+  const pool = englishNonFemale.length > 0 ? englishNonFemale : nonFemaleVoices;
 
   const preferredMatchers: RegExp[] = [
     /google uk english male/i,
-    /microsoft david/i,
+    /microsoft christopher/i,
+    /microsoft guy/i,
     /\bdaniel\b/i,
-    /microsoft mark/i,
-    /microsoft george/i,
     /\barthur\b/i,
+    /\bdavid\b/i,
+    /\bmale\b/i,
+    /microsoft george/i,
+    /microsoft mark/i,
+    /microsoft ryan/i,
     /\boliver\b/i,
     /\bmatthew\b/i,
     /\bbrian\b/i,
-    /\bguy\b/i,
     /\bliam\b/i,
-    /\bryan\b/i,
     /\baaron\b/i,
     /\balex\b/i,
     /\bfred\b/i,
-    /\bmale\b/i,
+    /\brishi\b/i,
   ];
 
   for (const matcher of preferredMatchers) {
     const match = pool.find((v) => matcher.test(v.name));
-    if (match) return match;
+    if (match) {
+      console.info('[MedPlus AI Voices] Selected Ultron male voice:', match.name, match.lang);
+      return match;
+    }
   }
 
-  return (
+  const fallback =
     pool.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ??
     pool.find((v) => v.lang.toLowerCase().startsWith('en-us')) ??
     pool.find((v) => v.lang.toLowerCase().startsWith('en-in')) ??
-    pool[0]
-  );
+    pool[0];
+
+  if (fallback) {
+    console.info('[MedPlus AI Voices] Selected fallback non-female voice:', fallback.name, fallback.lang);
+  }
+  return fallback;
 }
 
-function speakWithBrowserFallback(
+function speakWithBrowserUltronVoice(
   cleaned: string,
+  voices: SpeechSynthesisVoice[],
   options: {
     seq: number;
     isRoast: boolean;
@@ -667,57 +735,74 @@ function speakWithBrowserFallback(
     return false;
   }
   if (!isSpeechSynthesisSupported()) {
+    stopUltronSpeech();
     options.onEnd?.();
     return false;
   }
 
   const chunks = splitSpeechChunks(cleaned);
   if (chunks.length === 0) {
+    stopUltronSpeech();
     options.onEnd?.();
     return false;
   }
 
   const targetLang = options.isRoast ? 'ta-IN' : 'en-GB';
-  const voices = window.speechSynthesis.getVoices();
   const preferredVoice = options.isRoast
     ? voices.find((v) => v.lang.toLowerCase() === 'ta-in') ??
       voices.find((v) => v.lang.toLowerCase().startsWith('ta'))
     : selectDeepUltronVoice(voices);
 
   let started = false;
+  const finishAll = () => {
+    if (options.seq === speechRequestSeq) {
+      stopUltronSpeech();
+      options.onEnd?.();
+    }
+  };
+
   chunks.forEach((chunk, index) => {
     const utterance = new SpeechSynthesisUtterance(chunk);
     utterance.lang = preferredVoice?.lang || targetLang;
-    // Automatic fallback using Google UK English Male at pitch 0.72 and rate 0.90
-    utterance.pitch = options.isRoast ? 1.0 : 0.72;
-    utterance.rate = options.isRoast ? 1.0 : 0.90;
+    // Deep, cold, calculating Ultron baritone delivery
+    utterance.pitch = options.isRoast ? 1.0 : 0.65;
+    utterance.rate = options.isRoast ? 1.0 : 0.88;
     if (preferredVoice) {
       utterance.voice = preferredVoice;
     }
+
+    utterance.onboundary = () => {
+      if (options.seq === speechRequestSeq && !options.isRoast) {
+        pulseUltronSyllable(0.72 + Math.random() * 0.28);
+      }
+    };
+
     if (index === 0) {
       utterance.onstart = () => {
         if (!started && options.seq === speechRequestSeq) {
           started = true;
+          if (!options.isRoast) {
+            startUltronResonance();
+          }
           options.onStart?.();
         }
       };
     }
+
     if (index === chunks.length - 1) {
-      utterance.onend = () => {
-        if (options.seq === speechRequestSeq) options.onEnd?.();
-      };
-      utterance.onerror = () => {
-        if (options.seq === speechRequestSeq) options.onEnd?.();
-      };
+      utterance.onend = finishAll;
+      utterance.onerror = finishAll;
     } else {
-      utterance.onerror = () => {
-        if (options.seq === speechRequestSeq) options.onEnd?.();
-      };
+      utterance.onerror = finishAll;
     }
+
     window.speechSynthesis.speak(utterance);
   });
 
   if (options.seq === speechRequestSeq) {
+    if (!options.isRoast) {
+      startUltronResonance();
+    }
     options.onStart?.();
   }
   return true;
@@ -732,7 +817,7 @@ export function speakMedicalText(
     onEnd?: () => void;
   }
 ): boolean {
-  if (options?.muted) {
+  if (options?.muted || !isSpeechSynthesisSupported()) {
     options?.onEnd?.();
     return false;
   }
@@ -751,29 +836,25 @@ export function speakMedicalText(
   stopMedicalSpeech();
   const activeSeq = speechRequestSeq;
 
-  // Attempt free Microsoft Edge Neural TTS (/api/tts) through Web Audio Ultron filter first;
-  // automatically fall back to browser speechSynthesis ("Google UK English Male", pitch 0.72, rate 0.90)
-  void playUltronNeuralSpeech(cleaned, {
-    isRoast,
-    onStart: () => {
-      if (activeSeq === speechRequestSeq) {
-        options?.onStart?.();
-      }
-    },
-    onEnd: () => {
-      if (activeSeq === speechRequestSeq) {
-        options?.onEnd?.();
-      }
-    },
-  }).then((played) => {
-    if (!played && activeSeq === speechRequestSeq) {
-      speakWithBrowserFallback(cleaned, {
-        seq: activeSeq,
-        isRoast,
-        onStart: options?.onStart,
-        onEnd: options?.onEnd,
-      });
-    }
+  const existingVoices = window.speechSynthesis.getVoices();
+  if (existingVoices.length > 0) {
+    return speakWithBrowserUltronVoice(cleaned, existingVoices, {
+      seq: activeSeq,
+      isRoast,
+      onStart: options?.onStart,
+      onEnd: options?.onEnd,
+    });
+  }
+
+  // Wait for window.speechSynthesis.onvoiceschanged before selecting the guaranteed deep male voice
+  void waitForSpeechVoices().then((loadedVoices) => {
+    if (activeSeq !== speechRequestSeq) return;
+    speakWithBrowserUltronVoice(cleaned, loadedVoices, {
+      seq: activeSeq,
+      isRoast,
+      onStart: options?.onStart,
+      onEnd: options?.onEnd,
+    });
   });
 
   return true;

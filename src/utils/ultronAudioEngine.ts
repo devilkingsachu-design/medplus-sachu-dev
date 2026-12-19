@@ -1,326 +1,327 @@
 /**
- * Web Audio API metallic Ultron resonance engine & real-time AnalyserNode telemetry.
+ * Frontend-only Web Audio API "Ultron Metallic Resonance Synthesizer".
  *
- * Plays MP3 audio returned from /api/tts through:
- *   Low-Shelf BiquadFilter (130 Hz, +5 dB) -> deep chest bass
- *   Peaking BiquadFilter (1400 Hz, +4 dB, Q 2.5) -> metallic clarity
- *   Short Comb-Filter Delay (0.011 s, 0.24 feedback loop, subtle dry/wet mix) -> hollow doubling
- *   AnalyserNode -> real-time word-by-word amplitude driving the 3D plasma orb pulse
+ * Generates a subtle low-frequency vibranium harmonic drone (~110 Hz detuned pair)
+ * layered with a modulated bandpass shimmer (~950 Hz) that swells with speech
+ * syllable cadence whenever browser speechSynthesis is speaking.
  */
 
-interface UltronAudioState {
+interface ResonanceState {
   ctx: AudioContext | null;
   analyser: AnalyserNode | null;
   freqData: Uint8Array<ArrayBuffer> | null;
-  timeData: Uint8Array<ArrayBuffer> | null;
-  activeSource: AudioBufferSourceNode | null;
-  activeAbort: AbortController | null;
-  playbackSeq: number;
-  isPlaying: boolean;
+  masterGain: GainNode | null;
+  envelopeGain: GainNode | null;
+  bandpassFilter: BiquadFilterNode | null;
+  oscillators: OscillatorNode[];
+  nodes: AudioNode[];
+  active: boolean;
+  cadenceEnergy: number;
+  targetEnergy: number;
   smoothedLevel: number;
-  cache: Map<string, ArrayBuffer>;
+  lastPulseAt: number;
+  fadeTimer: number | null;
 }
 
-const state: UltronAudioState = {
+const synth: ResonanceState = {
   ctx: null,
   analyser: null,
   freqData: null,
-  timeData: null,
-  activeSource: null,
-  activeAbort: null,
-  playbackSeq: 0,
-  isPlaying: false,
+  masterGain: null,
+  envelopeGain: null,
+  bandpassFilter: null,
+  oscillators: [],
+  nodes: [],
+  active: false,
+  cadenceEnergy: 0,
+  targetEnergy: 0,
   smoothedLevel: 0,
-  cache: new Map(),
+  lastPulseAt: 0,
+  fadeTimer: null,
 };
 
-const MAX_CACHE_ENTRIES = 10;
-
-function getAudioContext(): AudioContext | null {
+function ensureAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  if (state.ctx && state.ctx.state !== 'closed') {
-    return state.ctx;
-  }
+  if (synth.ctx && synth.ctx.state !== 'closed') return synth.ctx;
   const win = window as unknown as {
     AudioContext?: typeof AudioContext;
     webkitAudioContext?: typeof AudioContext;
   };
   const Ctor = win.AudioContext ?? win.webkitAudioContext;
   if (!Ctor) return null;
-
   try {
-    state.ctx = new Ctor();
-    const analyser = state.ctx.createAnalyser();
-    analyser.fftSize = 256;
+    synth.ctx = new Ctor();
+    const analyser = synth.ctx.createAnalyser();
+    analyser.fftSize = 128;
     analyser.smoothingTimeConstant = 0.72;
-    state.analyser = analyser;
-    state.freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
-    state.timeData = new Uint8Array(new ArrayBuffer(analyser.fftSize));
-    return state.ctx;
+    synth.analyser = analyser;
+    synth.freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    return synth.ctx;
   } catch {
     return null;
   }
 }
 
+function teardownNodes(): void {
+  for (const osc of synth.oscillators) {
+    try {
+      osc.stop();
+      osc.disconnect();
+    } catch {
+      // Ignore already-stopped oscillator
+    }
+  }
+  synth.oscillators = [];
+  for (const node of synth.nodes) {
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+  }
+  synth.nodes = [];
+  synth.masterGain = null;
+  synth.envelopeGain = null;
+  synth.bandpassFilter = null;
+}
+
 /**
- * Stops any in-flight /api/tts request and active Web Audio Ultron playback.
+ * Starts the subtle metallic Ultron drone + 950 Hz modulated bandpass shimmer
+ * automatically when speechSynthesis begins speaking.
+ */
+export function startUltronResonance(): void {
+  if (synth.fadeTimer !== null) {
+    window.clearTimeout(synth.fadeTimer);
+    synth.fadeTimer = null;
+  }
+
+  synth.active = true;
+  synth.cadenceEnergy = 0.65;
+  synth.targetEnergy = 0.55;
+  synth.lastPulseAt = performance.now();
+
+  const ctx = ensureAudioContext();
+  if (!ctx || !synth.analyser) return;
+
+  if (ctx.state === 'suspended') {
+    void ctx.resume().catch(() => {
+      // Autoplay policy before user gesture: keep cadence envelope active visually
+    });
+  }
+
+  // Already running — smoothly raise back up
+  if (synth.masterGain && synth.oscillators.length > 0) {
+    const now = ctx.currentTime;
+    synth.masterGain.gain.cancelScheduledValues(now);
+    synth.masterGain.gain.setTargetAtTime(0.032, now, 0.08);
+    return;
+  }
+
+  teardownNodes();
+
+  try {
+    const now = ctx.currentTime;
+
+    // 1. Deep metallic chest drone: detuned 110 Hz pair creates cold vibranium beating
+    const droneA = ctx.createOscillator();
+    droneA.type = 'sawtooth';
+    droneA.frequency.value = 110;
+
+    const droneB = ctx.createOscillator();
+    droneB.type = 'triangle';
+    droneB.frequency.value = 110.9;
+
+    const droneSub = ctx.createOscillator();
+    droneSub.type = 'sine';
+    droneSub.frequency.value = 55;
+
+    const droneLowpass = ctx.createBiquadFilter();
+    droneLowpass.type = 'lowpass';
+    droneLowpass.frequency.value = 240;
+    droneLowpass.Q.value = 3.2;
+
+    const droneGain = ctx.createGain();
+    droneGain.gain.value = 0.68;
+
+    // 2. Modulated metallic shimmer around 950 Hz (hollow robotic resonance)
+    const shimmerOsc = ctx.createOscillator();
+    shimmerOsc.type = 'sawtooth';
+    shimmerOsc.frequency.value = 950;
+
+    const shimmerBandpass = ctx.createBiquadFilter();
+    shimmerBandpass.type = 'bandpass';
+    shimmerBandpass.frequency.value = 950;
+    shimmerBandpass.Q.value = 5.0;
+
+    // Slow LFO sweeps the 950 Hz metallic bandpass filter subtly
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 3.6;
+
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 160;
+
+    const shimmerGain = ctx.createGain();
+    shimmerGain.gain.value = 0.19;
+
+    // 3. Syllable-cadence envelope & ultra-subtle master output so medical speech stays crystal clear
+    const envelopeGain = ctx.createGain();
+    envelopeGain.gain.setValueAtTime(0.45, now);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.exponentialRampToValueAtTime(0.032, now + 0.18);
+
+    // Wire drone path
+    droneA.connect(droneLowpass);
+    droneB.connect(droneLowpass);
+    droneSub.connect(droneLowpass);
+    droneLowpass.connect(droneGain);
+    droneGain.connect(envelopeGain);
+
+    // Wire 950 Hz shimmer path
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(shimmerBandpass.frequency);
+    shimmerOsc.connect(shimmerBandpass);
+    shimmerBandpass.connect(shimmerGain);
+    shimmerGain.connect(envelopeGain);
+
+    // Output through AnalyserNode -> speakers
+    envelopeGain.connect(masterGain);
+    masterGain.connect(synth.analyser);
+    try {
+      synth.analyser.disconnect();
+    } catch {
+      // Ignore if not previously connected
+    }
+    synth.analyser.connect(ctx.destination);
+
+    droneA.start(now);
+    droneB.start(now);
+    droneSub.start(now);
+    shimmerOsc.start(now);
+    lfo.start(now);
+
+    synth.oscillators = [droneA, droneB, droneSub, shimmerOsc, lfo];
+    synth.nodes = [
+      droneLowpass,
+      droneGain,
+      shimmerBandpass,
+      lfoDepth,
+      shimmerGain,
+      envelopeGain,
+      masterGain,
+    ];
+    synth.masterGain = masterGain;
+    synth.envelopeGain = envelopeGain;
+    synth.bandpassFilter = shimmerBandpass;
+  } catch {
+    teardownNodes();
+  }
+}
+
+/**
+ * Pulses the metallic resonance shimmer & orb energy on every spoken word boundary.
+ */
+export function pulseUltronSyllable(intensity = 1.0): void {
+  if (!synth.active) return;
+  const clamped = Math.min(1, Math.max(0.35, intensity));
+  synth.targetEnergy = clamped;
+  synth.cadenceEnergy = Math.max(synth.cadenceEnergy, clamped);
+  synth.lastPulseAt = performance.now();
+
+  if (synth.ctx && synth.envelopeGain && synth.bandpassFilter && synth.ctx.state === 'running') {
+    const now = synth.ctx.currentTime;
+    try {
+      synth.envelopeGain.gain.cancelScheduledValues(now);
+      synth.envelopeGain.gain.setValueAtTime(0.38, now);
+      synth.envelopeGain.gain.linearRampToValueAtTime(0.55 + clamped * 0.45, now + 0.035);
+      synth.envelopeGain.gain.exponentialRampToValueAtTime(0.28, now + 0.28);
+
+      synth.bandpassFilter.frequency.cancelScheduledValues(now);
+      synth.bandpassFilter.frequency.setTargetAtTime(920 + clamped * 160, now, 0.04);
+      synth.bandpassFilter.frequency.setTargetAtTime(950, now + 0.16, 0.12);
+    } catch {
+      // Ignore scheduling errors
+    }
+  }
+}
+
+/**
+ * Smoothly fades out and stops the metallic Ultron resonance synthesizer.
  */
 export function stopUltronSpeech(): void {
-  state.playbackSeq += 1;
-  state.isPlaying = false;
-  state.smoothedLevel = 0;
+  synth.active = false;
+  synth.targetEnergy = 0;
 
-  if (state.activeAbort) {
-    try {
-      state.activeAbort.abort();
-    } catch {
-      // Ignore abort errors
-    }
-    state.activeAbort = null;
+  if (synth.fadeTimer !== null) {
+    window.clearTimeout(synth.fadeTimer);
+    synth.fadeTimer = null;
   }
 
-  if (state.activeSource) {
-    const src = state.activeSource;
-    state.activeSource = null;
+  if (synth.ctx && synth.masterGain && synth.oscillators.length > 0) {
+    const now = synth.ctx.currentTime;
     try {
-      src.onended = null;
-      src.stop(0);
-      src.disconnect();
+      synth.masterGain.gain.cancelScheduledValues(now);
+      synth.masterGain.gain.setTargetAtTime(0.0001, now, 0.06);
     } catch {
-      // Ignore already-stopped source errors
+      // Ignore fade errors
     }
+    synth.fadeTimer = window.setTimeout(() => {
+      synth.fadeTimer = null;
+      if (!synth.active) {
+        teardownNodes();
+      }
+    }, 240);
+  } else {
+    teardownNodes();
   }
 }
 
-/**
- * Returns whether Web Audio Ultron neural playback is currently active.
- */
 export function isUltronAudioPlaying(): boolean {
-  return state.isPlaying;
+  return synth.active;
 }
 
 /**
- * Returns real-time normalized speech amplitude [0..1] from the AnalyserNode
- * so the Crimson Red 3D plasma orb pulses directly with every spoken word.
+ * Returns real-time normalized speech resonance level [0..1] combining syllable boundary pulses,
+ * a subtle fallback cadence wave (for voices without onboundary events), and AnalyserNode energy.
  */
 export function getUltronAudioLevel(): number {
-  if (!state.isPlaying || !state.analyser || !state.timeData || !state.freqData) {
-    state.smoothedLevel *= 0.82;
-    if (state.smoothedLevel < 0.005) state.smoothedLevel = 0;
-    return state.smoothedLevel;
+  if (!synth.active) {
+    synth.smoothedLevel *= 0.84;
+    if (synth.smoothedLevel < 0.005) synth.smoothedLevel = 0;
+    return synth.smoothedLevel;
   }
 
-  // RMS energy from waveform time-domain samples gives ultra-crisp syllable transients
-  state.analyser.getByteTimeDomainData(state.timeData);
-  let sumSq = 0;
-  for (let i = 0; i < state.timeData.length; i++) {
-    const centered = (state.timeData[i] - 128) / 128;
-    sumSq += centered * centered;
-  }
-  const rms = Math.sqrt(sumSq / state.timeData.length);
+  const nowMs = performance.now();
+  const msSincePulse = nowMs - synth.lastPulseAt;
 
-  // Vocal frequency band energy (~100 Hz - 3 kHz) for rich syllable presence
-  state.analyser.getByteFrequencyData(state.freqData);
-  let freqSum = 0;
-  const startBin = 1;
-  const endBin = Math.min(state.freqData.length, 24);
-  for (let i = startBin; i < endBin; i++) {
-    freqSum += state.freqData[i];
-  }
-  const freqAvg = freqSum / Math.max(1, (endBin - startBin) * 255);
-
-  const rawLevel = Math.min(1, Math.max(0, rms * 3.1 + freqAvg * 0.72));
-  // Fast attack, slightly slower release so pulsing feels organic and weighty
-  const alpha = rawLevel > state.smoothedLevel ? 0.55 : 0.22;
-  state.smoothedLevel += (rawLevel - state.smoothedLevel) * alpha;
-  return state.smoothedLevel;
-}
-
-function buildUltronFilterChain(ctx: AudioContext, source: AudioBufferSourceNode, analyser: AnalyserNode) {
-  // 1. Deep chest bass: Low-Shelf BiquadFilter at 130 Hz (+5 dB gain)
-  const lowShelf = ctx.createBiquadFilter();
-  lowShelf.type = 'lowshelf';
-  lowShelf.frequency.value = 130;
-  lowShelf.gain.value = 5;
-
-  // 2. Crisp metallic clarity: Peaking BiquadFilter at 1400 Hz (+4 dB gain, Q 2.5)
-  const peaking = ctx.createBiquadFilter();
-  peaking.type = 'peaking';
-  peaking.frequency.value = 1400;
-  peaking.gain.value = 4;
-  peaking.Q.value = 2.5;
-
-  // 3. Subtle hollow metallic comb-filter delay: 0.011s DelayNode with 0.24 feedback loop
-  const dryGain = ctx.createGain();
-  dryGain.gain.value = 0.86;
-
-  const delay = ctx.createDelay(0.1);
-  delay.delayTime.value = 0.011;
-
-  const feedbackGain = ctx.createGain();
-  feedbackGain.gain.value = 0.24;
-
-  const wetGain = ctx.createGain();
-  wetGain.gain.value = 0.34;
-
-  const masterGain = ctx.createGain();
-  masterGain.gain.value = 0.94;
-
-  source.connect(lowShelf);
-  lowShelf.connect(peaking);
-
-  // Dry path
-  peaking.connect(dryGain);
-  dryGain.connect(masterGain);
-
-  // Comb-filter metallic delay + feedback loop
-  peaking.connect(delay);
-  delay.connect(feedbackGain);
-  feedbackGain.connect(delay);
-  delay.connect(wetGain);
-  wetGain.connect(masterGain);
-
-  // Output through AnalyserNode to drive the crimson red 3D plasma orb
-  masterGain.connect(analyser);
-  try {
-    analyser.disconnect();
-  } catch {
-    // Ignore if not yet connected
-  }
-  analyser.connect(ctx.destination);
-
-  return () => {
-    try {
-      source.disconnect();
-      lowShelf.disconnect();
-      peaking.disconnect();
-      dryGain.disconnect();
-      delay.disconnect();
-      feedbackGain.disconnect();
-      wetGain.disconnect();
-      masterGain.disconnect();
-    } catch {
-      // Ignore disconnect errors on cleanup
-    }
-  };
-}
-
-/**
- * Fetches MP3 audio from /api/tts (Microsoft Edge Neural TTS en-US-ChristopherNeural)
- * and plays it through the Web Audio API Ultron resonance filter & AnalyserNode.
- * Resolves `true` if neural playback started successfully, or `false` to trigger fallback.
- */
-export async function playUltronNeuralSpeech(
-  text: string,
-  options?: {
-    isRoast?: boolean;
-    onStart?: () => void;
-    onEnd?: () => void;
-  }
-): Promise<boolean> {
-  const cleaned = text.trim();
-  if (!cleaned || typeof window === 'undefined' || typeof fetch === 'undefined') {
-    return false;
+  // Gentle organic decay after each word boundary
+  synth.cadenceEnergy = synth.cadenceEnergy * 0.90 + synth.targetEnergy * 0.10;
+  if (msSincePulse > 160) {
+    synth.targetEnergy *= 0.92;
   }
 
-  stopUltronSpeech();
-  const seq = state.playbackSeq;
+  // Fallback rhythmic syllable modulation if the browser voice doesn't emit frequent word boundaries
+  const sec = nowMs / 1000;
+  const fallbackWave =
+    msSincePulse > 420
+      ? 0.28 + 0.28 * Math.abs(Math.sin(sec * 5.8)) + 0.18 * Math.abs(Math.sin(sec * 11.1))
+      : 0;
 
-  const abortController = new AbortController();
-  state.activeAbort = abortController;
-  const fetchTimer = window.setTimeout(() => abortController.abort(), 9500);
-
-  const cacheKey = `${options?.isRoast ? 'roast' : 'med'}::${cleaned}`;
-
-  try {
-    let mp3Bytes: ArrayBuffer;
-    const cached = state.cache.get(cacheKey);
-    if (cached) {
-      mp3Bytes = cached.slice(0);
-    } else {
-      const response = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: cleaned.slice(0, 2000),
-          isRoast: Boolean(options?.isRoast),
-        }),
-        signal: abortController.signal,
-      });
-      if (!response.ok) {
-        return false;
-      }
-      const contentType = response.headers.get('content-type') || '';
-      if (!contentType.includes('audio')) {
-        return false;
-      }
-      const rawBuffer = await response.arrayBuffer();
-      if (rawBuffer.byteLength < 256) {
-        return false;
-      }
-      if (state.cache.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = state.cache.keys().next().value;
-        if (oldestKey) state.cache.delete(oldestKey);
-      }
-      state.cache.set(cacheKey, rawBuffer.slice(0));
-      mp3Bytes = rawBuffer;
+  let analyserBoost = 0;
+  if (synth.analyser && synth.freqData && synth.ctx?.state === 'running') {
+    synth.analyser.getByteFrequencyData(synth.freqData);
+    let sum = 0;
+    const endBin = Math.min(synth.freqData.length, 20);
+    for (let i = 1; i < endBin; i++) {
+      sum += synth.freqData[i];
     }
-
-    if (seq !== state.playbackSeq) {
-      return true; // Superseded by a newer speech request or manual stop
-    }
-
-    const ctx = getAudioContext();
-    if (!ctx || !state.analyser) {
-      return false;
-    }
-
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        return false;
-      }
-    }
-
-    if (ctx.state !== 'running') {
-      // Autoplay blocked before first user gesture; let caller handle fallback gracefully
-      return false;
-    }
-
-    const audioBuffer = await ctx.decodeAudioData(mp3Bytes);
-    if (seq !== state.playbackSeq) {
-      return true;
-    }
-
-    const source = ctx.createBufferSource();
-    source.buffer = audioBuffer;
-    const cleanupGraph = buildUltronFilterChain(ctx, source, state.analyser);
-
-    state.activeSource = source;
-    state.isPlaying = true;
-
-    source.onended = () => {
-      cleanupGraph();
-      if (state.activeSource === source) {
-        state.activeSource = null;
-      }
-      if (seq === state.playbackSeq) {
-        state.isPlaying = false;
-        state.smoothedLevel = 0;
-        options?.onEnd?.();
-      }
-    };
-
-    options?.onStart?.();
-    source.start(0);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    window.clearTimeout(fetchTimer);
-    if (state.activeAbort === abortController) {
-      state.activeAbort = null;
-    }
+    analyserBoost = (sum / Math.max(1, (endBin - 1) * 255)) * 0.45;
   }
+
+  const combined = Math.min(1, Math.max(0, Math.max(synth.cadenceEnergy, fallbackWave) + analyserBoost));
+  const alpha = combined > synth.smoothedLevel ? 0.52 : 0.20;
+  synth.smoothedLevel += (combined - synth.smoothedLevel) * alpha;
+  return synth.smoothedLevel;
 }
