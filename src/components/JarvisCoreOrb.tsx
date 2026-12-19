@@ -6,9 +6,22 @@ interface JarvisCoreOrbProps {
   state?: JarvisCoreState;
   size?: number;
   className?: string;
+  primaryHex?: string;
+  secondaryHex?: string;
 }
 
-// Strict two-color palette: Deep Electric Blue (#0066FF / #00C8FF) & Deep Ultron Crimson Red (#D90429 / #FF2A2A) + #FFFFFF core
+function hexToRgbaSafe(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(0, 240, 255, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// Dynamic 4-state palette matching activeThemeColorRef:
+// idle: Cyan (#00f0ff) + Violet (#8b5cf6) | listening: Emerald (#10b981) + Cyan (#00f0ff)
+// thinking: Gold (#f59e0b) + Amber (#fb923c) | speaking: Crimson (#ff1e1e) + Deep Red (#dc2626)
 const STATE_PALETTE: Record<
   JarvisCoreState,
   {
@@ -26,11 +39,11 @@ const STATE_PALETTE: Record<
   }
 > = {
   idle: {
-    primary: '#00C8FF',
-    secondary: '#0066FF',
+    primary: '#00f0ff',
+    secondary: '#8b5cf6',
     coreInner: '#FFFFFF',
-    glow: 'rgba(0, 102, 255, 0.36)',
-    spark: '#00C8FF',
+    glow: 'rgba(0, 240, 255, 0.36)',
+    spark: '#00f0ff',
     outerDuration: '16s',
     midDuration: '22s',
     innerDuration: '9s',
@@ -39,10 +52,10 @@ const STATE_PALETTE: Record<
     orbitDuration: '7s',
   },
   listening: {
-    primary: '#00C8FF',
-    secondary: '#0066FF',
+    primary: '#10b981',
+    secondary: '#00f0ff',
     coreInner: '#FFFFFF',
-    glow: 'rgba(0, 200, 255, 0.50)',
+    glow: 'rgba(16, 185, 129, 0.48)',
     spark: '#FFFFFF',
     outerDuration: '5.5s',
     midDuration: '4.5s',
@@ -52,11 +65,11 @@ const STATE_PALETTE: Record<
     orbitDuration: '3.0s',
   },
   thinking: {
-    primary: '#FF2A2A',
-    secondary: '#D90429',
+    primary: '#f59e0b',
+    secondary: '#fb923c',
     coreInner: '#FFFFFF',
-    glow: 'rgba(217, 4, 41, 0.52)',
-    spark: '#FF2A2A',
+    glow: 'rgba(245, 158, 11, 0.50)',
+    spark: '#fbbf24',
     outerDuration: '2.0s',
     midDuration: '1.5s',
     innerDuration: '1.0s',
@@ -65,10 +78,10 @@ const STATE_PALETTE: Record<
     orbitDuration: '1.6s',
   },
   speaking: {
-    primary: '#FF2A2A',
-    secondary: '#D90429',
+    primary: '#ff1e1e',
+    secondary: '#dc2626',
     coreInner: '#FFFFFF',
-    glow: 'rgba(217, 4, 41, 0.58)',
+    glow: 'rgba(255, 30, 30, 0.58)',
     spark: '#FFFFFF',
     outerDuration: '3.2s',
     midDuration: '2.4s',
@@ -83,12 +96,26 @@ const TICK_ANGLES = Array.from({ length: 24 }, (_, idx) => idx * 15);
 const WAVE_DELAYS = ['0ms', '130ms', '260ms', '130ms', '0ms'];
 
 /**
- * Compact plasma orb matching the strict two-color Electric Blue (#0088FF / #00D4FF) and
- * Ultron Crimson Red (#FF1A1A / #FF4D4D) palette with a white-hot #FFFFFF core.
+ * Compact holographic orb synced to the live active hologram theme palette.
  */
-export function JarvisCoreOrb({ state = 'idle', size = 56, className = '' }: JarvisCoreOrbProps) {
+export function JarvisCoreOrb({
+  state = 'idle',
+  size = 56,
+  className = '',
+  primaryHex,
+  secondaryHex,
+}: JarvisCoreOrbProps) {
   const uid = useId().replace(/:/g, '');
-  const pal = STATE_PALETTE[state];
+  const basePal = STATE_PALETTE[state];
+  const pal = primaryHex
+    ? {
+        ...basePal,
+        primary: primaryHex,
+        secondary: secondaryHex || basePal.secondary,
+        glow: hexToRgbaSafe(primaryHex, 0.44),
+        spark: primaryHex,
+      }
+    : basePal;
   const isCompact = size < 30;
   const showWaveBars = (state === 'speaking' || state === 'listening') && !isCompact;
 
@@ -294,24 +321,28 @@ export function JarvisCoreOrb({ state = 'idle', size = 56, className = '' }: Jar
 
 interface HudCornerBracketsProps {
   tone?: 'cyan' | 'amber' | 'red';
+  colorHex?: string;
   className?: string;
 }
 
 /**
- * Minimal sci-fi HUD corner brackets (┌ ┐ └ ┘) strictly in Electric Blue (#00D4FF) or Ultron Red (#FF1A1A).
+ * Minimal sci-fi HUD corner brackets (┌ ┐ └ ┘) synced to live theme color.
  */
-export function HudCornerBrackets({ tone = 'cyan', className = '' }: HudCornerBracketsProps) {
-  const isRed = tone === 'red' || tone === 'amber';
-  const borderClass = isRed
-    ? 'border-[#D90429]/85 shadow-[0_0_6px_rgba(217,4,41,0.35)]'
-    : 'border-[#00C8FF]/70 shadow-[0_0_6px_rgba(0,102,255,0.28)]';
+export function HudCornerBrackets({ tone = 'cyan', colorHex, className = '' }: HudCornerBracketsProps) {
+  const hex =
+    colorHex ||
+    (tone === 'red' ? '#ff1e1e' : tone === 'amber' ? '#f59e0b' : '#00f0ff');
+  const style: React.CSSProperties = {
+    borderColor: hexToRgbaSafe(hex, 0.78),
+    boxShadow: `0 0 6px ${hexToRgbaSafe(hex, 0.32)}`,
+  };
 
   return (
     <div className={`pointer-events-none absolute inset-0 ${className}`} aria-hidden="true">
-      <span className={`absolute top-1 left-1 w-3 h-3 border-t-2 border-l-2 rounded-tl-[2px] transition-colors duration-300 ${borderClass}`} />
-      <span className={`absolute top-1 right-1 w-3 h-3 border-t-2 border-r-2 rounded-tr-[2px] transition-colors duration-300 ${borderClass}`} />
-      <span className={`absolute bottom-1 left-1 w-3 h-3 border-b-2 border-l-2 rounded-bl-[2px] transition-colors duration-300 ${borderClass}`} />
-      <span className={`absolute bottom-1 right-1 w-3 h-3 border-b-2 border-r-2 rounded-br-[2px] transition-colors duration-300 ${borderClass}`} />
+      <span style={style} className="absolute top-1 left-1 w-3 h-3 border-t-2 border-l-2 rounded-tl-[2px] transition-[border-color,box-shadow] duration-300" />
+      <span style={style} className="absolute top-1 right-1 w-3 h-3 border-t-2 border-r-2 rounded-tr-[2px] transition-[border-color,box-shadow] duration-300" />
+      <span style={style} className="absolute bottom-1 left-1 w-3 h-3 border-b-2 border-l-2 rounded-bl-[2px] transition-[border-color,box-shadow] duration-300" />
+      <span style={style} className="absolute bottom-1 right-1 w-3 h-3 border-b-2 border-r-2 rounded-br-[2px] transition-[border-color,box-shadow] duration-300" />
     </div>
   );
 }
@@ -319,6 +350,7 @@ export function HudCornerBrackets({ tone = 'cyan', className = '' }: HudCornerBr
 interface HudTelemetryPillProps {
   prefix: string;
   state: JarvisCoreState;
+  colorHex?: string;
 }
 
 const STATE_STATUS_LABEL: Record<JarvisCoreState, string> = {
@@ -329,23 +361,27 @@ const STATE_STATUS_LABEL: Record<JarvisCoreState, string> = {
 };
 
 /**
- * Sleek monospace telemetry status pill strictly using Blue (Idle/Listening) and Red (Thinking/Speaking).
+ * Sleek monospace telemetry status pill synced to live hologram theme color.
  */
-export function HudTelemetryPill({ prefix, state }: HudTelemetryPillProps) {
-  const isRed = state === 'speaking' || state === 'thinking';
-  const toneClass = isRed
-    ? 'border-[#D90429]/70 bg-black text-[#FF2A2A] shadow-[0_0_10px_rgba(217,4,41,0.28)]'
-    : 'border-[#0066FF]/70 bg-black text-[#00C8FF] shadow-[0_0_10px_rgba(0,102,255,0.25)]';
-
-  const dotClass = isRed
-    ? 'bg-[#FF2A2A] shadow-[0_0_6px_#D90429]'
-    : 'bg-[#00C8FF] shadow-[0_0_6px_#0066FF]';
+export function HudTelemetryPill({ prefix, state, colorHex }: HudTelemetryPillProps) {
+  const hex = colorHex || STATE_PALETTE[state].primary;
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase tracking-[0.14em] border transition-all duration-300 whitespace-nowrap ${toneClass}`}
+      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase tracking-[0.14em] border bg-black transition-all duration-300 whitespace-nowrap"
+      style={{
+        borderColor: hexToRgbaSafe(hex, 0.72),
+        color: hex,
+        boxShadow: `0 0 10px ${hexToRgbaSafe(hex, 0.28)}`,
+      }}
     >
-      <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${dotClass}`} />
+      <span
+        className="w-1.5 h-1.5 rounded-full animate-pulse transition-colors duration-300"
+        style={{
+          backgroundColor: hex,
+          boxShadow: `0 0 6px ${hex}`,
+        }}
+      />
       <span>
         {prefix} // {STATE_STATUS_LABEL[state]}
       </span>

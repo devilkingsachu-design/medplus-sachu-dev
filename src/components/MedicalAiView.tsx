@@ -11,7 +11,15 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import * as THREE from 'three';
 import { auth } from '../firebase';
+import {
+  ActiveThemeColorRefValue,
+  getNextColorOverride,
+  getOverrideButtonLabel,
+  HologramColorOverride,
+  resolveHologramTheme,
+} from '../utils/jarvisThemePalette';
 import {
   adaptTanglishForTamilSpeech,
   buildAiChallengeComeback,
@@ -169,6 +177,7 @@ export function MedicalAiView({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
 
+  const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const handControl = useHandGestureControl();
 
@@ -182,6 +191,19 @@ export function MedicalAiView({
       : speakingMessageId !== null
         ? 'speaking'
         : 'idle';
+
+  const resolvedTheme = resolveHologramTheme(jarvisState, handControl.enabled, colorOverride);
+  const activeThemeColorRef = useRef<ActiveThemeColorRefValue>({
+    primary: new THREE.Color(resolvedTheme.primaryHex),
+    secondary: new THREE.Color(resolvedTheme.secondaryHex),
+    cssHex: resolvedTheme.cssHex,
+  });
+
+  useEffect(() => {
+    activeThemeColorRef.current.primary.set(resolvedTheme.primaryHex);
+    activeThemeColorRef.current.secondary.set(resolvedTheme.secondaryHex);
+    activeThemeColorRef.current.cssHex = resolvedTheme.cssHex;
+  }, [resolvedTheme.primaryHex, resolvedTheme.secondaryHex, resolvedTheme.cssHex]);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(muted);
@@ -454,7 +476,7 @@ export function MedicalAiView({
       aria-label="Medical AI Assistant"
     >
       <HudCornerBrackets
-        tone={jarvisState === 'thinking' || jarvisState === 'speaking' ? 'red' : 'cyan'}
+        colorHex={resolvedTheme.cssHex}
         className="z-20"
       />
 
@@ -470,14 +492,23 @@ export function MedicalAiView({
         </button>
 
         <div className="flex items-center gap-3 min-w-0">
-          <JarvisCoreOrb state={jarvisState} size={44} />
+          <JarvisCoreOrb
+            state={jarvisState}
+            size={44}
+            primaryHex={resolvedTheme.primaryHex}
+            secondaryHex={resolvedTheme.secondaryHex}
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-lg font-semibold text-white font-display leading-tight truncate">
                 MedPlus AI
               </h1>
               <span className="hidden md:inline-flex">
-                <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
+                <HudTelemetryPill
+                  prefix="JARVIS HUD"
+                  state={jarvisState}
+                  colorHex={resolvedTheme.cssHex}
+                />
               </span>
             </div>
             <p className="text-xs text-[#00D4FF]/75 truncate">
@@ -500,6 +531,34 @@ export function MedicalAiView({
           >
             <span aria-hidden="true">🖐️</span>
             <span className="hidden sm:inline">Hand Control</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const nextOverride = getNextColorOverride(colorOverride);
+              const nextTheme = resolveHologramTheme(jarvisState, handControl.enabled, nextOverride);
+              activeThemeColorRef.current.primary.set(nextTheme.primaryHex);
+              activeThemeColorRef.current.secondary.set(nextTheme.secondaryHex);
+              activeThemeColorRef.current.cssHex = nextTheme.cssHex;
+              setColorOverride(nextOverride);
+            }}
+            aria-label={`Hologram color mode: ${getOverrideButtonLabel(colorOverride)}. Tap to cycle colors.`}
+            title={`Hologram color: ${getOverrideButtonLabel(colorOverride)}`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border border-[#1E293B] bg-black text-slate-200 hover:border-white/35 transition-colors whitespace-nowrap shrink-0"
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors duration-300"
+              style={{
+                background:
+                  colorOverride === 'auto'
+                    ? `linear-gradient(135deg, ${resolvedTheme.primaryHex}, ${resolvedTheme.secondaryHex})`
+                    : resolvedTheme.cssHex,
+                boxShadow: `0 0 8px ${resolvedTheme.cssHex}`,
+              }}
+              aria-hidden="true"
+            />
+            <span className="hidden md:inline">{getOverrideButtonLabel(colorOverride)}</span>
           </button>
 
           <button
@@ -602,6 +661,7 @@ export function MedicalAiView({
             state={jarvisState}
             ambient={hasUserMessages}
             handTargetRef={handControl.gestureTargetRef}
+            activeThemeColorRef={activeThemeColorRef}
           />
         </div>
 
@@ -620,9 +680,13 @@ export function MedicalAiView({
           className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
           style={{ opacity: hasUserMessages ? 0.14 : 1 }}
         >
-          <UltronVisorEyes state={jarvisState} />
+          <UltronVisorEyes
+            state={jarvisState}
+            cssHex={resolvedTheme.cssHex}
+            activeThemeColorRef={activeThemeColorRef}
+          />
           {bootStage === 'waking' && !hasUserMessages && (
-            <WakingTelemetryText state={jarvisState} />
+            <WakingTelemetryText state={jarvisState} cssHex={resolvedTheme.cssHex} />
           )}
         </div>
 
@@ -848,7 +912,11 @@ export function MedicalAiView({
                     bootStage === 'ready' ? 'opacity-100' : 'opacity-0'
                   }`}
                 >
-                  <HudTelemetryPill prefix="JARVIS HUD" state={jarvisState} />
+                  <HudTelemetryPill
+                    prefix="JARVIS HUD"
+                    state={jarvisState}
+                    colorHex={resolvedTheme.cssHex}
+                  />
                   <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00C8FF]/70">
                     Drag to rotate X / Y / Z · Pinch or scroll to zoom
                   </span>

@@ -42,13 +42,29 @@ export function useMedPlusBootSequence(skipBoot = false): { stage: MedPlusBootSt
  * Sleek glowing sci-fi telemetry text rendered strictly during Stage 1 (0.0s -> 2.2s).
  * Unmounts the exact millisecond the cybernetic angry eyes reach full open at 2.2s.
  */
-export function WakingTelemetryText({ state: _state }: { state: JarvisCoreState }) {
+export function WakingTelemetryText({
+  state,
+  cssHex,
+}: {
+  state: JarvisCoreState;
+  cssHex?: string;
+}) {
+  const glowHex =
+    cssHex ||
+    (state === 'speaking'
+      ? '#ff1e1e'
+      : state === 'thinking'
+        ? '#f59e0b'
+        : state === 'listening'
+          ? '#10b981'
+          : '#00f0ff');
+
   return (
     <div
-      className="pointer-events-none select-none flex items-center justify-center gap-0.5 text-[11px] sm:text-xs font-mono font-semibold uppercase"
+      className="pointer-events-none select-none flex items-center justify-center gap-0.5 text-[11px] sm:text-xs font-mono font-semibold uppercase transition-[color,text-shadow] duration-500"
       style={{
-        color: '#ff4d4d',
-        textShadow: '0 0 10px rgba(255, 30, 30, 0.85), 0 0 22px rgba(220, 38, 38, 0.72)',
+        color: glowHex,
+        textShadow: `0 0 10px ${glowHex}, 0 0 22px ${glowHex}`,
       }}
       role="status"
       aria-live="polite"

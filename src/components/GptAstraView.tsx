@@ -16,7 +16,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import * as THREE from 'three';
 import { auth } from '../firebase';
+import {
+  ActiveThemeColorRefValue,
+  getNextColorOverride,
+  getOverrideButtonLabel,
+  HologramColorOverride,
+  resolveHologramTheme,
+} from '../utils/jarvisThemePalette';
 import {
   ASTRA_API_KEY_ERROR_MESSAGE,
   AstraChatMessage,
@@ -216,6 +224,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const [apiKeyError, setApiKeyError] = useState<string | null>(() =>
     getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
   );
+  const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const handControl = useHandGestureControl();
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
@@ -230,6 +239,19 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         : speakingId !== null
           ? 'speaking'
           : 'idle';
+
+  const resolvedTheme = resolveHologramTheme(astraCoreState, handControl.enabled, colorOverride);
+  const activeThemeColorRef = useRef<ActiveThemeColorRefValue>({
+    primary: new THREE.Color(resolvedTheme.primaryHex),
+    secondary: new THREE.Color(resolvedTheme.secondaryHex),
+    cssHex: resolvedTheme.cssHex,
+  });
+
+  useEffect(() => {
+    activeThemeColorRef.current.primary.set(resolvedTheme.primaryHex);
+    activeThemeColorRef.current.secondary.set(resolvedTheme.secondaryHex);
+    activeThemeColorRef.current.cssHex = resolvedTheme.cssHex;
+  }, [resolvedTheme.primaryHex, resolvedTheme.secondaryHex, resolvedTheme.cssHex]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -487,18 +509,25 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     <div className="h-[calc(100vh-4rem)] bg-black text-white flex flex-col overflow-hidden">
       {/* Top GPT Astra Holographic HUD Header */}
       <div className="relative border-b border-[#0088FF]/30 bg-black/95 px-4 sm:px-6 py-4 shadow-[0_8px_32px_rgba(0,136,255,0.12)]">
-        <HudCornerBrackets
-          tone={astraCoreState === 'thinking' || astraCoreState === 'speaking' ? 'red' : 'cyan'}
-        />
+        <HudCornerBrackets colorHex={resolvedTheme.cssHex} />
         <div className="relative max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
-            <JarvisCoreOrb state={astraCoreState} size={56} />
+            <JarvisCoreOrb
+              state={astraCoreState}
+              size={56}
+              primaryHex={resolvedTheme.primaryHex}
+              secondaryHex={resolvedTheme.secondaryHex}
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg sm:text-xl font-bold tracking-tight font-display text-white">
                   GPT Astra
                 </h1>
-                <HudTelemetryPill prefix="ASTRA-CORE" state={astraCoreState} />
+                <HudTelemetryPill
+                  prefix="ASTRA-CORE"
+                  state={astraCoreState}
+                  colorHex={resolvedTheme.cssHex}
+                />
                 <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-purple-400/40 bg-purple-500/20 text-purple-200 shadow-[0_0_12px_rgba(168,85,247,0.3)]">
                   <Sparkles className="w-3 h-3" />
                   <span>Astra Vision &amp; Reasoning</span>
@@ -524,6 +553,38 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             >
               <span aria-hidden="true">🖐️</span>
               <span className="hidden sm:inline">Hand Control</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextOverride = getNextColorOverride(colorOverride);
+                const nextTheme = resolveHologramTheme(
+                  astraCoreState,
+                  handControl.enabled,
+                  nextOverride
+                );
+                activeThemeColorRef.current.primary.set(nextTheme.primaryHex);
+                activeThemeColorRef.current.secondary.set(nextTheme.secondaryHex);
+                activeThemeColorRef.current.cssHex = nextTheme.cssHex;
+                setColorOverride(nextOverride);
+              }}
+              aria-label={`Hologram color mode: ${getOverrideButtonLabel(colorOverride)}. Tap to cycle colors.`}
+              title={`Hologram color: ${getOverrideButtonLabel(colorOverride)}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-indigo-400/25 bg-[#121629] text-slate-200 hover:border-white/40 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 transition-colors duration-300"
+                style={{
+                  background:
+                    colorOverride === 'auto'
+                      ? `linear-gradient(135deg, ${resolvedTheme.primaryHex}, ${resolvedTheme.secondaryHex})`
+                      : resolvedTheme.cssHex,
+                  boxShadow: `0 0 8px ${resolvedTheme.cssHex}`,
+                }}
+                aria-hidden="true"
+              />
+              <span className="hidden md:inline">{getOverrideButtonLabel(colorOverride)}</span>
             </button>
 
             <button
@@ -676,6 +737,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             state={astraCoreState}
             ambient={hasUserMessages}
             handTargetRef={handControl.gestureTargetRef}
+            activeThemeColorRef={activeThemeColorRef}
           />
         </div>
 
@@ -694,9 +756,13 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
           style={{ opacity: hasUserMessages ? 0.14 : 1 }}
         >
-          <UltronVisorEyes state={astraCoreState} />
+          <UltronVisorEyes
+            state={astraCoreState}
+            cssHex={resolvedTheme.cssHex}
+            activeThemeColorRef={activeThemeColorRef}
+          />
           {bootStage === 'waking' && !hasUserMessages && (
-            <WakingTelemetryText state={astraCoreState} />
+            <WakingTelemetryText state={astraCoreState} cssHex={resolvedTheme.cssHex} />
           )}
         </div>
 
@@ -920,7 +986,11 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
                     bootStage === 'ready' ? 'opacity-100' : 'opacity-0'
                   }`}
                 >
-                  <HudTelemetryPill prefix="ASTRA-CORE" state={astraCoreState} />
+                  <HudTelemetryPill
+                    prefix="ASTRA-CORE"
+                    state={astraCoreState}
+                    colorHex={resolvedTheme.cssHex}
+                  />
                   <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00C8FF]/70">
                     Drag to rotate X / Y / Z · Pinch or scroll to zoom
                   </span>

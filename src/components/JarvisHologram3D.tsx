@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { getUltronAudioLevel, isUltronAudioPlaying } from '../utils/ultronAudioEngine';
+import type { ActiveThemeColorRefValue } from '../utils/jarvisThemePalette';
 import type { HandGestureTarget } from '../utils/useHandGestureControl';
 import type { JarvisCoreState } from './JarvisCoreOrb';
 
@@ -12,6 +13,7 @@ interface JarvisHologram3DProps {
   ambient: boolean;
   className?: string;
   handTargetRef?: React.MutableRefObject<HandGestureTarget>;
+  activeThemeColorRef?: React.MutableRefObject<ActiveThemeColorRefValue>;
 }
 
 interface PlasmaStateConfig {
@@ -32,14 +34,16 @@ interface PlasmaStateConfig {
 // Compact scale (-40% outer radius) so the orb sits cleanly in pitch-black space without crowding cards
 const BASE_CORE_SCALE = 0.40;
 
-// Unified fiery crimson-red palette matching the BMW M3/M4 LED DRL eyes:
-// Idle / Online  -> Crimson Red (#DC2626 outer arcs, #FF1E1E inner plasma, #FFF5F5 pinpoint core)
-// Active / Speak -> Intensified White-Orange / Crimson core
+// Dynamic default palette per AI state (overridden live by activeThemeColorRef when provided):
+// Idle / Ready         -> Electric Cyan (#00f0ff) + Cosmic Violet (#8b5cf6)
+// Listening / Hand     -> Neon Emerald-Cyan (#10b981) + Electric Cyan (#00f0ff)
+// Thinking / Analyzing -> Glowing Golden-Amber (#f59e0b) + Warm Amber (#fb923c)
+// Speaking (Ultron)    -> Fiery Crimson-Red (#ff1e1e) + Deep Crimson (#dc2626)
 const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   idle: {
-    outerHex: 0xdc2626,
-    innerHex: 0xff1e1e,
-    centerHex: 0xfff5f5,
+    outerHex: 0x8b5cf6,
+    innerHex: 0x00f0ff,
+    centerHex: 0xffffff,
     innerSpeed: 1.0,
     midSpeed: 0.72,
     outerSpeed: 0.25,
@@ -51,9 +55,9 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.17,
   },
   listening: {
-    outerHex: 0xdc2626,
-    innerHex: 0xff4526,
-    centerHex: 0xfff5f5,
+    outerHex: 0x00f0ff,
+    innerHex: 0x10b981,
+    centerHex: 0xffffff,
     innerSpeed: 1.55,
     midSpeed: 1.15,
     outerSpeed: 0.42,
@@ -65,8 +69,8 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.21,
   },
   thinking: {
-    outerHex: 0xb91c1c,
-    innerHex: 0xff6b35,
+    outerHex: 0xfb923c,
+    innerHex: 0xf59e0b,
     centerHex: 0xffffff,
     innerSpeed: 2.35,
     midSpeed: 1.65,
@@ -79,7 +83,7 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.23,
   },
   speaking: {
-    outerHex: 0xd90429,
+    outerHex: 0xdc2626,
     innerHex: 0xff1e1e,
     centerHex: 0xfff5f5,
     innerSpeed: 2.65,
@@ -348,14 +352,17 @@ export function JarvisHologram3D({
   ambient,
   className = '',
   handTargetRef,
+  activeThemeColorRef,
 }: JarvisHologram3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<JarvisCoreState>(state);
   const ambientRef = useRef<boolean>(ambient);
   const handPropRef = useRef(handTargetRef);
+  const themePropRef = useRef(activeThemeColorRef);
   stateRef.current = state;
   ambientRef.current = ambient;
   handPropRef.current = handTargetRef;
+  themePropRef.current = activeThemeColorRef;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -568,9 +575,16 @@ export function JarvisHologram3D({
     const sparkTex = track(createMicroSparkTexture());
 
     const initCfg = PLASMA_STATE_CONFIG[stateRef.current];
-    const outerColor = new THREE.Color(initCfg.outerHex);
-    const innerColor = new THREE.Color(initCfg.innerHex);
+    const initTheme = themePropRef.current?.current;
+    const outerColor = initTheme
+      ? initTheme.secondary.clone()
+      : new THREE.Color(initCfg.outerHex);
+    const innerColor = initTheme
+      ? initTheme.primary.clone()
+      : new THREE.Color(initCfg.innerHex);
     const centerColor = new THREE.Color(initCfg.centerHex);
+    const coreWhiteColor = new THREE.Color(0xffffff);
+    const coreBlendedColor = new THREE.Color(0xffffff);
 
     const rootGroup = new THREE.Group();
     rootGroup.scale.setScalar(BASE_CORE_SCALE);
@@ -624,6 +638,9 @@ export function JarvisHologram3D({
     const innerBloomSprite = new THREE.Sprite(innerBloomMat);
     innerBloomSprite.scale.set(1.38, 1.38, 1);
     innerGroup.add(innerBloomSprite);
+
+    const corePointLight = new THREE.PointLight(innerColor.clone(), 2.0, 12);
+    innerGroup.add(corePointLight);
 
     // Very subtle tight ambient aura so black space stays deep pitch black
     const outerHaloMat = track(
@@ -817,24 +834,38 @@ export function JarvisHologram3D({
 
       const activeState = stateRef.current;
       const cfg = PLASMA_STATE_CONFIG[activeState];
-      const lerpAlpha = Math.min(1, dt * 4.0);
+      const lerpAlpha = Math.min(1, dt * 7.0);
 
-      // Smooth interpolation between Deep Electric Blue and Deep Ultron Crimson Red
-      targetOuterColor.setHex(cfg.outerHex);
-      targetInnerColor.setHex(cfg.innerHex);
+      // Read live mutable activeThemeColorRef directly every frame (zero stale closure!)
+      const liveTheme = themePropRef.current?.current;
+      if (liveTheme) {
+        targetInnerColor.copy(liveTheme.primary);
+        targetOuterColor.copy(liveTheme.secondary);
+      } else {
+        targetInnerColor.setHex(cfg.innerHex);
+        targetOuterColor.setHex(cfg.outerHex);
+      }
+
       outerColor.lerp(targetOuterColor, lerpAlpha);
       innerColor.lerp(targetInnerColor, lerpAlpha);
 
+      // Apply smoothly lerped colors to ALL plasma layers, filaments, particles, halos, and PointLight
       midSwirlMatA.color.copy(outerColor);
       midArcsMatA.color.copy(outerColor);
       outerHaloMat.color.copy(outerColor);
       sparksMat.color.copy(outerColor);
+      innerFilamentMatB.color.copy(outerColor);
 
       innerPlasmaMat.color.copy(innerColor);
       innerFilamentMatA.color.copy(innerColor);
       midSwirlMatB.color.copy(innerColor);
       midArcsMatB.color.copy(innerColor);
       innerBloomMat.color.copy(innerColor);
+      corePointLight.color.copy(innerColor);
+
+      coreBlendedColor.copy(coreWhiteColor).lerp(innerColor, 0.22);
+      centerCoreMat.color.copy(coreBlendedColor);
+      whitePinpointMat.color.copy(coreBlendedColor);
 
       // Controlled audio-reactive pulsing from Web Audio AnalyserNode (never over-expands or blurs out)
       const liveAudioLevel = getUltronAudioLevel();

@@ -1,25 +1,44 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import type { ActiveThemeColorRefValue } from '../utils/jarvisThemePalette';
 import { getUltronAudioLevel, isUltronAudioPlaying } from '../utils/ultronAudioEngine';
 import type { JarvisCoreState } from './JarvisCoreOrb';
 
 interface UltronVisorEyesProps {
   state: JarvisCoreState;
+  cssHex?: string;
+  activeThemeColorRef?: React.MutableRefObject<ActiveThemeColorRefValue>;
   className?: string;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(0, 240, 255, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 /**
  * Clean, minimalist, borderless glowing slanted eyes on pure pitch black (#000000).
- * Renders ONLY two sharp, inward-angled filled light-slits with a crisp white-hot inner
- * core (#ffffff) and soft crimson-red (#ff1e1e) outer neon glow — zero borders, zero
- * wireframe frames, and zero circular iris rings.
+ * Reads live `activeThemeColorRef.current.cssHex` directly every animation frame (zero stale closure)
+ * so the eyes smoothly shift between Electric Cyan, Neon Emerald, Golden-Amber, and Fiery Crimson-Red
+ * in exact lockstep with the 3D plasma core.
  *
  * - Stage 1 (0.0s -> 2.2s): opens slowly from a thin horizontal line (scaleY: 0.04, dim)
  *   to full height (scaleY: 1, full glow) over 2.2s cubic-bezier(0.22, 1, 0.36, 1).
  * - Subtle periodic blinks while idle; narrows & intensifies glow when thinking/speaking.
  */
-export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps) {
+export function UltronVisorEyes({
+  state,
+  cssHex,
+  activeThemeColorRef,
+  className = '',
+}: UltronVisorEyesProps) {
   const uid = useId().replace(/:/g, '');
   const isActive = state === 'speaking' || state === 'thinking';
+  const currentHex =
+    cssHex || activeThemeColorRef?.current?.cssHex || (isActive ? '#ff1e1e' : '#00f0ff');
 
   const [wakePhase, setWakePhase] = useState<'closed' | 'opening' | 'ready'>('closed');
   const [isBlinking, setIsBlinking] = useState(false);
@@ -28,8 +47,13 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
   const coreRef = useRef<SVGGElement | null>(null);
   const stateRef = useRef<JarvisCoreState>(state);
   const wakePhaseRef = useRef(wakePhase);
+  const cssHexFallbackRef = useRef(currentHex);
+  const themePropRef = useRef(activeThemeColorRef);
+
   stateRef.current = state;
   wakePhaseRef.current = wakePhase;
+  cssHexFallbackRef.current = currentHex;
+  themePropRef.current = activeThemeColorRef;
 
   // Stage 1: Exact 0.0s -> 2.2s smooth opening sequence
   useEffect(() => {
@@ -86,7 +110,7 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
     };
   }, [wakePhase]);
 
-  // Subtle voice-reactive glow pulsing once awake
+  // Live RAF glow pulsing reading activeThemeColorRef.current directly every frame (zero stale closure!)
   useEffect(() => {
     let rafId = 0;
     let disposed = false;
@@ -116,10 +140,13 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
         pulse = 0.06 * (0.5 + 0.5 * Math.sin(elapsed * 1.6));
       }
 
+      const liveHex =
+        themePropRef.current?.current?.cssHex || cssHexFallbackRef.current || '#00f0ff';
+
       if (glowWrapRef.current && wakePhaseRef.current === 'ready') {
         const b1 = (8 + pulse * 10).toFixed(1);
         const b2 = (22 + pulse * 20).toFixed(1);
-        glowWrapRef.current.style.filter = `drop-shadow(0 0 ${b1}px #ff1e1e) drop-shadow(0 0 ${b2}px rgba(255,30,30,0.75))`;
+        glowWrapRef.current.style.filter = `drop-shadow(0 0 ${b1}px ${liveHex}) drop-shadow(0 0 ${b2}px ${hexToRgba(liveHex, 0.78)})`;
       }
       if (coreRef.current) {
         coreRef.current.style.opacity = (0.9 + pulse * 0.1).toFixed(2);
@@ -170,8 +197,8 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
           transition: eyeTransition,
           filter:
             wakePhase === 'closed'
-              ? 'drop-shadow(0 0 4px #ff1e1e)'
-              : 'drop-shadow(0 0 10px #ff1e1e) drop-shadow(0 0 24px rgba(255,30,30,0.75))',
+              ? `drop-shadow(0 0 4px ${currentHex})`
+              : `drop-shadow(0 0 10px ${currentHex}) drop-shadow(0 0 24px ${hexToRgba(currentHex, 0.78)})`,
         }}
       >
         <svg viewBox="0 0 360 72" className="w-full h-auto block overflow-visible" fill="none">
@@ -182,32 +209,27 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
             <filter id={`eye-neon-soft-${uid}`} x="-30%" y="-60%" width="160%" height="220%">
               <feGaussianBlur stdDeviation="2.6" />
             </filter>
-            <linearGradient id={`eye-crimson-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#ff4d4d" />
-              <stop offset="52%" stopColor="#ff1e1e" />
-              <stop offset="100%" stopColor="#ff4d4d" />
-            </linearGradient>
           </defs>
 
-          {/* Soft crimson outer neon bloom */}
-          <g filter={`url(#eye-neon-wide-${uid})`} opacity="0.68">
-            <path d={outerEyePath} fill="#ff1e1e" />
+          {/* Soft dynamic outer neon bloom */}
+          <g filter={`url(#eye-neon-wide-${uid})`} opacity="0.7">
+            <path d={outerEyePath} fill={currentHex} className="transition-[fill] duration-500" />
             <g transform="translate(360, 0) scale(-1, 1)">
-              <path d={outerEyePath} fill="#ff1e1e" />
+              <path d={outerEyePath} fill={currentHex} className="transition-[fill] duration-500" />
             </g>
           </g>
 
-          {/* Clean filled crimson slanted eye bodies */}
+          {/* Clean filled slanted eye bodies matching dynamic theme color */}
           <g filter={`url(#eye-neon-soft-${uid})`} opacity="0.92">
-            <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
+            <path d={outerEyePath} fill={currentHex} className="transition-[fill] duration-500" />
             <g transform="translate(360, 0) scale(-1, 1)">
-              <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
+              <path d={outerEyePath} fill={currentHex} className="transition-[fill] duration-500" />
             </g>
           </g>
           <g>
-            <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
+            <path d={outerEyePath} fill={currentHex} className="transition-[fill] duration-500" />
             <g transform="translate(360, 0) scale(-1, 1)">
-              <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
+              <path d={outerEyePath} fill={currentHex} className="transition-[fill] duration-500" />
             </g>
           </g>
 
