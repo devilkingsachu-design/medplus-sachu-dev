@@ -28,7 +28,9 @@ import {
   stopMedicalSpeech,
 } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
+import { HandTrackingHudPreview } from './HandTrackingHudPreview';
 import {
   HudCornerBrackets,
   HudTelemetryPill,
@@ -168,6 +170,7 @@ export function MedicalAiView({
   const [isClosing, setIsClosing] = useState(false);
 
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
+  const handControl = useHandGestureControl();
 
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
@@ -486,6 +489,21 @@ export function MedicalAiView({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={handControl.toggleEnabled}
+            aria-pressed={handControl.enabled}
+            aria-label={handControl.enabled ? 'Disable hand gesture control' : 'Enable hand gesture control'}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              handControl.enabled
+                ? 'bg-black border-[#ff1e1e]/75 text-[#ff6b6b] shadow-[0_0_12px_rgba(255,30,30,0.3)]'
+                : 'bg-black border-[#1E293B] text-slate-300 hover:text-white hover:border-[#ff1e1e]/45'
+            }`}
+          >
+            <span aria-hidden="true">🖐️</span>
+            <span className="hidden sm:inline">Hand Control</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleMute}
             aria-label={muted ? 'Unmute voice responses' : 'Mute voice responses'}
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
@@ -580,8 +598,22 @@ export function MedicalAiView({
             transition: 'opacity 1200ms ease-out',
           }}
         >
-          <JarvisHologram3D state={jarvisState} ambient={hasUserMessages} />
+          <JarvisHologram3D
+            state={jarvisState}
+            ambient={hasUserMessages}
+            handTargetRef={handControl.gestureTargetRef}
+          />
         </div>
+
+        {/* Optional Tiny Corner Hand Tracking Skeleton HUD Preview */}
+        <HandTrackingHudPreview
+          enabled={handControl.enabled}
+          status={handControl.status}
+          errorMessage={handControl.errorMessage}
+          videoRef={handControl.videoRef}
+          overlayCanvasRef={handControl.overlayCanvasRef}
+          className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-20"
+        />
 
         {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
         <div

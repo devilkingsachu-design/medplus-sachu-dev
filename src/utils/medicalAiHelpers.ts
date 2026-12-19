@@ -623,54 +623,18 @@ export function adaptTanglishForTamilSpeech(input: string): string {
 }
 
 const FEMALE_VOICE_EXCLUDE_REGEX =
-  /female|woman|samantha|victoria|zira|heera|kalpana|veena|lekha|aria|jenny|natasha|karen|moira|tessa|fiona|susan|hazel|libby|sonia|kate|allison|ava|sara|emma|clara|melissa|linda|neerja|swara|tanya|nina|lisa|laura|mary|anna|kathy|alice|ellen|siri|google us english$/i;
+  /female|zira|samantha|victoria|karen|moira|tessa|fiona|veena|susan|hazel|libby|aria|jenny|sonia|natasha|kate|allison|ava|sara|emma|clara|melissa|linda|heera|kalpana|neerja|swara|tanya|nina|lisa|laura|mary|anna|kathy|alice|ellen|fiona|siri|google us english$/i;
 
-const DEEP_MALE_ENGLISH_REGEX =
-  /male|daniel|david|james|arthur|oliver|george|thomas|mark|guy|rishi|prabhat/i;
-
-let cachedVoices: SpeechSynthesisVoice[] = [];
 let cachedVoicesLogged = false;
-let voicesListenerAttached = false;
 
-function refreshCachedVoices(): SpeechSynthesisVoice[] {
-  if (!isSpeechSynthesisSupported()) return [];
-  const latest = window.speechSynthesis.getVoices();
-  if (latest.length > 0) {
-    cachedVoices = latest;
-  }
-  return latest.length > 0 ? latest : cachedVoices;
-}
-
-function ensureVoicesChangedListener(): void {
-  if (voicesListenerAttached || !isSpeechSynthesisSupported()) return;
-  voicesListenerAttached = true;
-  try {
-    // Prime Android/Chrome voice loading immediately and refresh whenever voices arrive
-    refreshCachedVoices();
-    const prevHandler = window.speechSynthesis.onvoiceschanged;
-    window.speechSynthesis.onvoiceschanged = (ev) => {
-      refreshCachedVoices();
-      if (typeof prevHandler === 'function') {
-        prevHandler.call(window.speechSynthesis, ev);
-      }
-    };
-  } catch {
-    // Ignore environments where onvoiceschanged is readonly
-  }
-}
-
-// Attach early on module load so Android/Chrome finishes fetching voices before user interaction
-ensureVoicesChangedListener();
-
-function waitForSpeechVoices(timeoutMs = 520): Promise<SpeechSynthesisVoice[]> {
-  ensureVoicesChangedListener();
+function waitForSpeechVoices(timeoutMs = 380): Promise<SpeechSynthesisVoice[]> {
   return new Promise((resolve) => {
     if (!isSpeechSynthesisSupported()) {
       resolve([]);
       return;
     }
 
-    const immediate = refreshCachedVoices();
+    const immediate = window.speechSynthesis.getVoices();
     if (immediate.length > 0) {
       resolve(immediate);
       return;
@@ -682,13 +646,12 @@ function waitForSpeechVoices(timeoutMs = 520): Promise<SpeechSynthesisVoice[]> {
       settled = true;
       window.clearTimeout(timer);
       window.speechSynthesis.removeEventListener('voiceschanged', handleVoicesChanged);
-      resolve(refreshCachedVoices());
+      resolve(window.speechSynthesis.getVoices());
     };
 
     const handleVoicesChanged = () => {
       const list = window.speechSynthesis.getVoices();
       if (list.length > 0) {
-        cachedVoices = list;
         finish();
       }
     };
@@ -707,52 +670,53 @@ function selectDeepUltronVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisV
     );
   }
 
-  // Strictly exclude female voices and bare female default "Google US English"
+  // Strictly exclude female voices and the bare female default "Google US English"
   const nonFemaleVoices = voices.filter((v) => {
     const trimmedName = v.name.trim();
     if (/^google us english$/i.test(trimmedName)) return false;
     return !FEMALE_VOICE_EXCLUDE_REGEX.test(trimmedName);
   });
 
-  // Priority 1: Exact "Google UK English Male"
-  const googleUkMale = nonFemaleVoices.find((v) =>
-    /google uk english male/i.test(v.name)
-  );
-  if (googleUkMale) {
-    console.info('[MedPlus AI Voices] Selected #1 voice:', googleUkMale.name, googleUkMale.lang);
-    return googleUkMale;
+  const englishNonFemale = nonFemaleVoices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+  const pool = englishNonFemale.length > 0 ? englishNonFemale : nonFemaleVoices;
+
+  const preferredMatchers: RegExp[] = [
+    /google uk english male/i,
+    /microsoft christopher/i,
+    /microsoft guy/i,
+    /\bdaniel\b/i,
+    /\barthur\b/i,
+    /\bdavid\b/i,
+    /\bmale\b/i,
+    /microsoft george/i,
+    /microsoft mark/i,
+    /microsoft ryan/i,
+    /\boliver\b/i,
+    /\bmatthew\b/i,
+    /\bbrian\b/i,
+    /\bliam\b/i,
+    /\baaron\b/i,
+    /\balex\b/i,
+    /\bfred\b/i,
+    /\brishi\b/i,
+  ];
+
+  for (const matcher of preferredMatchers) {
+    const match = pool.find((v) => matcher.test(v.name));
+    if (match) {
+      console.info('[MedPlus AI Voices] Selected Ultron male voice:', match.name, match.lang);
+      return match;
+    }
   }
 
-  // Priority 2: Any English voice matching deep male name patterns
-  const englishMale = nonFemaleVoices.find(
-    (v) =>
-      v.lang.toLowerCase().startsWith('en') &&
-      DEEP_MALE_ENGLISH_REGEX.test(v.name)
-  );
-  if (englishMale) {
-    console.info('[MedPlus AI Voices] Selected #2 male English voice:', englishMale.name, englishMale.lang);
-    return englishMale;
-  }
-
-  // Priority 3: Fallback to en-GB or en-AU (prefer non-female first)
   const fallback =
-    nonFemaleVoices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ??
-    nonFemaleVoices.find((v) => v.lang.toLowerCase().startsWith('en-au')) ??
-    voices.find(
-      (v) =>
-        v.lang.toLowerCase().startsWith('en-gb') &&
-        !FEMALE_VOICE_EXCLUDE_REGEX.test(v.name)
-    ) ??
-    voices.find(
-      (v) =>
-        v.lang.toLowerCase().startsWith('en-au') &&
-        !FEMALE_VOICE_EXCLUDE_REGEX.test(v.name)
-    ) ??
-    nonFemaleVoices.find((v) => v.lang.toLowerCase().startsWith('en')) ??
-    nonFemaleVoices[0];
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ??
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-us')) ??
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-in')) ??
+    pool[0];
 
   if (fallback) {
-    console.info('[MedPlus AI Voices] Selected #3 fallback voice:', fallback.name, fallback.lang);
+    console.info('[MedPlus AI Voices] Selected fallback non-female voice:', fallback.name, fallback.lang);
   }
   return fallback;
 }
@@ -783,15 +747,11 @@ function speakWithBrowserUltronVoice(
     return false;
   }
 
-  // Re-query getVoices() right before speaking so Android/Chrome always uses latest loaded voices
-  const liveVoices = window.speechSynthesis.getVoices();
-  const effectiveVoices = liveVoices.length > 0 ? liveVoices : voices;
-
   const targetLang = options.isRoast ? 'ta-IN' : 'en-GB';
   const preferredVoice = options.isRoast
-    ? effectiveVoices.find((v) => v.lang.toLowerCase() === 'ta-in') ??
-      effectiveVoices.find((v) => v.lang.toLowerCase().startsWith('ta'))
-    : selectDeepUltronVoice(effectiveVoices);
+    ? voices.find((v) => v.lang.toLowerCase() === 'ta-in') ??
+      voices.find((v) => v.lang.toLowerCase().startsWith('ta'))
+    : selectDeepUltronVoice(voices);
 
   let started = false;
   const finishAll = () => {
@@ -804,9 +764,9 @@ function speakWithBrowserUltronVoice(
   chunks.forEach((chunk, index) => {
     const utterance = new SpeechSynthesisUtterance(chunk);
     utterance.lang = preferredVoice?.lang || targetLang;
-    // Deep, heavy metallic baritone resonance like Ultron (calm, commanding cadence)
-    utterance.pitch = options.isRoast ? 1.0 : 0.62;
-    utterance.rate = options.isRoast ? 1.0 : 0.90;
+    // Deep, cold, calculating Ultron baritone delivery
+    utterance.pitch = options.isRoast ? 1.0 : 0.65;
+    utterance.rate = options.isRoast ? 1.0 : 0.88;
     if (preferredVoice) {
       utterance.voice = preferredVoice;
     }
@@ -862,8 +822,6 @@ export function speakMedicalText(
     return false;
   }
 
-  ensureVoicesChangedListener();
-
   let cleaned = cleanTextForSpeech(rawText);
   if (!cleaned) {
     options?.onEnd?.();
@@ -878,8 +836,7 @@ export function speakMedicalText(
   stopMedicalSpeech();
   const activeSeq = speechRequestSeq;
 
-  // Always re-query getVoices() right inside speakMedicalText()
-  const existingVoices = refreshCachedVoices();
+  const existingVoices = window.speechSynthesis.getVoices();
   if (existingVoices.length > 0) {
     return speakWithBrowserUltronVoice(cleaned, existingVoices, {
       seq: activeSeq,
@@ -889,7 +846,7 @@ export function speakMedicalText(
     });
   }
 
-  // Wait for window.speechSynthesis.onvoiceschanged before selecting the deep male voice
+  // Wait for window.speechSynthesis.onvoiceschanged before selecting the guaranteed deep male voice
   void waitForSpeechVoices().then((loadedVoices) => {
     if (activeSeq !== speechRequestSeq) return;
     speakWithBrowserUltronVoice(cleaned, loadedVoices, {

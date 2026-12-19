@@ -7,47 +7,19 @@ interface UltronVisorEyesProps {
   className?: string;
 }
 
-const EYE_PALETTE: Record<
-  JarvisCoreState,
-  { inner: string; outer: string; glowRgba: string }
-> = {
-  idle: {
-    inner: '#00f0ff',
-    outer: '#8b5cf6',
-    glowRgba: 'rgba(139, 92, 246, 0.72)',
-  },
-  listening: {
-    inner: '#10b981',
-    outer: '#059669',
-    glowRgba: 'rgba(16, 185, 129, 0.72)',
-  },
-  thinking: {
-    inner: '#f59e0b',
-    outer: '#d97706',
-    glowRgba: 'rgba(245, 158, 11, 0.74)',
-  },
-  speaking: {
-    inner: '#ff1e1e',
-    outer: '#d90429',
-    glowRgba: 'rgba(255, 30, 30, 0.78)',
-  },
-};
-
 /**
  * Clean, minimalist, borderless glowing slanted eyes on pure pitch black (#000000).
  * Renders ONLY two sharp, inward-angled filled light-slits with a crisp white-hot inner
- * core (#ffffff) and dynamic multi-color neon glow synced with the 3D plasma core:
- * - Idle: Electric cyan (#00f0ff) & cosmic violet (#8b5cf6)
- * - Listening: Emerald-cyan (#10b981)
- * - Thinking: Golden-amber (#f59e0b)
- * - Speaking: Deep fiery crimson-red (#ff1e1e)
+ * core (#ffffff) and soft crimson-red (#ff1e1e) outer neon glow — zero borders, zero
+ * wireframe frames, and zero circular iris rings.
  *
- * Zero borders, zero wireframe frames, and zero circular iris rings.
+ * - Stage 1 (0.0s -> 2.2s): opens slowly from a thin horizontal line (scaleY: 0.04, dim)
+ *   to full height (scaleY: 1, full glow) over 2.2s cubic-bezier(0.22, 1, 0.36, 1).
+ * - Subtle periodic blinks while idle; narrows & intensifies glow when thinking/speaking.
  */
 export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps) {
   const uid = useId().replace(/:/g, '');
   const isActive = state === 'speaking' || state === 'thinking';
-  const palette = EYE_PALETTE[state];
 
   const [wakePhase, setWakePhase] = useState<'closed' | 'opening' | 'ready'>('closed');
   const [isBlinking, setIsBlinking] = useState(false);
@@ -114,7 +86,7 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
     };
   }, [wakePhase]);
 
-  // Voice-reactive multi-color neon glow pulsing once awake
+  // Subtle voice-reactive glow pulsing once awake
   useEffect(() => {
     let rafId = 0;
     let disposed = false;
@@ -127,7 +99,6 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
       if (wakePhaseRef.current === 'closed') return;
 
       const s = stateRef.current;
-      const pal = EYE_PALETTE[s];
       const elapsed = (now - t0) / 1000;
       let pulse = 0;
 
@@ -140,7 +111,7 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
       } else if (s === 'thinking') {
         pulse = 0.3 + 0.25 * Math.sin(elapsed * 6.0);
       } else if (s === 'listening') {
-        pulse = 0.18 + 0.18 * Math.sin(elapsed * 4.5);
+        pulse = 0.16 + 0.16 * Math.sin(elapsed * 4.5);
       } else {
         pulse = 0.06 * (0.5 + 0.5 * Math.sin(elapsed * 1.6));
       }
@@ -148,7 +119,7 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
       if (glowWrapRef.current && wakePhaseRef.current === 'ready') {
         const b1 = (8 + pulse * 10).toFixed(1);
         const b2 = (22 + pulse * 20).toFixed(1);
-        glowWrapRef.current.style.filter = `drop-shadow(0 0 ${b1}px ${pal.inner}) drop-shadow(0 0 ${b2}px ${pal.glowRgba})`;
+        glowWrapRef.current.style.filter = `drop-shadow(0 0 ${b1}px #ff1e1e) drop-shadow(0 0 ${b2}px rgba(255,30,30,0.75))`;
       }
       if (coreRef.current) {
         coreRef.current.style.opacity = (0.9 + pulse * 0.1).toFixed(2);
@@ -176,7 +147,7 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
     ? 'transform 2.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 2.2s cubic-bezier(0.22, 1, 0.36, 1), filter 2.2s cubic-bezier(0.22, 1, 0.36, 1)'
     : isBlinking
       ? 'transform 95ms cubic-bezier(0.4, 0, 0.2, 1), opacity 95ms ease'
-      : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease, filter 450ms ease';
+      : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease, filter 380ms ease';
 
   const eyeOpacity = wakePhase === 'closed' ? 0.34 : 1;
 
@@ -199,8 +170,8 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
           transition: eyeTransition,
           filter:
             wakePhase === 'closed'
-              ? `drop-shadow(0 0 4px ${palette.inner})`
-              : `drop-shadow(0 0 10px ${palette.inner}) drop-shadow(0 0 24px ${palette.glowRgba})`,
+              ? 'drop-shadow(0 0 4px #ff1e1e)'
+              : 'drop-shadow(0 0 10px #ff1e1e) drop-shadow(0 0 24px rgba(255,30,30,0.75))',
         }}
       >
         <svg viewBox="0 0 360 72" className="w-full h-auto block overflow-visible" fill="none">
@@ -211,40 +182,32 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
             <filter id={`eye-neon-soft-${uid}`} x="-30%" y="-60%" width="160%" height="220%">
               <feGaussianBlur stdDeviation="2.6" />
             </filter>
-            <linearGradient id={`eye-grad-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor={palette.outer} style={{ transition: 'stop-color 450ms ease' }} />
-              <stop offset="50%" stopColor={palette.inner} style={{ transition: 'stop-color 450ms ease' }} />
-              <stop offset="100%" stopColor={palette.outer} style={{ transition: 'stop-color 450ms ease' }} />
+            <linearGradient id={`eye-crimson-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#ff4d4d" />
+              <stop offset="52%" stopColor="#ff1e1e" />
+              <stop offset="100%" stopColor="#ff4d4d" />
             </linearGradient>
           </defs>
 
-          {/* Soft outer neon bloom */}
+          {/* Soft crimson outer neon bloom */}
           <g filter={`url(#eye-neon-wide-${uid})`} opacity="0.68">
-            <path
-              d={outerEyePath}
-              fill={palette.outer}
-              className="transition-[fill] duration-500 ease-out"
-            />
+            <path d={outerEyePath} fill="#ff1e1e" />
             <g transform="translate(360, 0) scale(-1, 1)">
-              <path
-                d={outerEyePath}
-                fill={palette.outer}
-                className="transition-[fill] duration-500 ease-out"
-              />
+              <path d={outerEyePath} fill="#ff1e1e" />
             </g>
           </g>
 
-          {/* Clean filled slanted eye bodies */}
+          {/* Clean filled crimson slanted eye bodies */}
           <g filter={`url(#eye-neon-soft-${uid})`} opacity="0.92">
-            <path d={outerEyePath} fill={`url(#eye-grad-${uid})`} />
+            <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
             <g transform="translate(360, 0) scale(-1, 1)">
-              <path d={outerEyePath} fill={`url(#eye-grad-${uid})`} />
+              <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
             </g>
           </g>
           <g>
-            <path d={outerEyePath} fill={`url(#eye-grad-${uid})`} />
+            <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
             <g transform="translate(360, 0) scale(-1, 1)">
-              <path d={outerEyePath} fill={`url(#eye-grad-${uid})`} />
+              <path d={outerEyePath} fill={`url(#eye-crimson-${uid})`} />
             </g>
           </g>
 

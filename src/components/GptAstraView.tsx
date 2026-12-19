@@ -32,7 +32,9 @@ import {
 } from '../utils/astraClient';
 import { speakMedicalText, stopMedicalSpeech } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
+import { HandTrackingHudPreview } from './HandTrackingHudPreview';
 import {
   HudCornerBrackets,
   HudTelemetryPill,
@@ -215,6 +217,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
   );
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
+  const handControl = useHandGestureControl();
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
@@ -510,6 +513,21 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={handControl.toggleEnabled}
+              aria-pressed={handControl.enabled}
+              aria-label={handControl.enabled ? 'Disable hand gesture control' : 'Enable hand gesture control'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                handControl.enabled
+                  ? 'bg-black border-[#ff1e1e]/75 text-[#ff6b6b] shadow-[0_0_12px_rgba(255,30,30,0.3)]'
+                  : 'bg-[#121629] border-indigo-400/25 text-indigo-200/80 hover:text-white hover:border-[#ff1e1e]/50'
+              }`}
+            >
+              <span aria-hidden="true">🖐️</span>
+              <span className="hidden sm:inline">Hand Control</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setMuted((prev) => {
                   const next = !prev;
@@ -654,8 +672,22 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
             transition: 'opacity 1200ms ease-out',
           }}
         >
-          <JarvisHologram3D state={astraCoreState} ambient={hasUserMessages} />
+          <JarvisHologram3D
+            state={astraCoreState}
+            ambient={hasUserMessages}
+            handTargetRef={handControl.gestureTargetRef}
+          />
         </div>
+
+        {/* Optional Tiny Corner Hand Tracking Skeleton HUD Preview */}
+        <HandTrackingHudPreview
+          enabled={handControl.enabled}
+          status={handControl.status}
+          errorMessage={handControl.errorMessage}
+          videoRef={handControl.videoRef}
+          overlayCanvasRef={handControl.overlayCanvasRef}
+          className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-20"
+        />
 
         {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
         <div

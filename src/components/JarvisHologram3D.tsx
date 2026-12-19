@@ -4,12 +4,14 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { getUltronAudioLevel, isUltronAudioPlaying } from '../utils/ultronAudioEngine';
+import type { HandGestureTarget } from '../utils/useHandGestureControl';
 import type { JarvisCoreState } from './JarvisCoreOrb';
 
 interface JarvisHologram3DProps {
   state: JarvisCoreState;
   ambient: boolean;
   className?: string;
+  handTargetRef?: React.MutableRefObject<HandGestureTarget>;
 }
 
 interface PlasmaStateConfig {
@@ -30,16 +32,14 @@ interface PlasmaStateConfig {
 // Compact scale (-40% outer radius) so the orb sits cleanly in pitch-black space without crowding cards
 const BASE_CORE_SCALE = 0.40;
 
-// Dynamic multi-color plasma palette smoothly lerped every frame:
-// Idle / Ready -> Electric cyan (#00f0ff) & cosmic violet (#8b5cf6)
-// Listening    -> Vibrant emerald-cyan (#10b981)
-// Thinking     -> Glowing golden-amber (#f59e0b)
-// Speaking     -> Deep fiery crimson-red (#ff1e1e)
+// Unified fiery crimson-red palette matching the BMW M3/M4 LED DRL eyes:
+// Idle / Online  -> Crimson Red (#DC2626 outer arcs, #FF1E1E inner plasma, #FFF5F5 pinpoint core)
+// Active / Speak -> Intensified White-Orange / Crimson core
 const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   idle: {
-    outerHex: 0x8b5cf6,
-    innerHex: 0x00f0ff,
-    centerHex: 0xffffff,
+    outerHex: 0xdc2626,
+    innerHex: 0xff1e1e,
+    centerHex: 0xfff5f5,
     innerSpeed: 1.0,
     midSpeed: 0.72,
     outerSpeed: 0.25,
@@ -51,9 +51,9 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.17,
   },
   listening: {
-    outerHex: 0x059669,
-    innerHex: 0x10b981,
-    centerHex: 0xffffff,
+    outerHex: 0xdc2626,
+    innerHex: 0xff4526,
+    centerHex: 0xfff5f5,
     innerSpeed: 1.55,
     midSpeed: 1.15,
     outerSpeed: 0.42,
@@ -65,8 +65,8 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     haloOpacity: 0.21,
   },
   thinking: {
-    outerHex: 0xd97706,
-    innerHex: 0xf59e0b,
+    outerHex: 0xb91c1c,
+    innerHex: 0xff6b35,
     centerHex: 0xffffff,
     innerSpeed: 2.35,
     midSpeed: 1.65,
@@ -81,7 +81,7 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   speaking: {
     outerHex: 0xd90429,
     innerHex: 0xff1e1e,
-    centerHex: 0xffffff,
+    centerHex: 0xfff5f5,
     innerSpeed: 2.65,
     midSpeed: 1.9,
     outerSpeed: 0.65,
@@ -343,12 +343,19 @@ function buildOuterSparkField(count: number, rMin: number, rMax: number): {
  * (#D90429 / #FF2A2A) states with a crisp pinpoint #FFFFFF core (~15% radius), tight low-bleed bloom,
  * 3,650 varied-opacity particles (0.25–0.85), real-time AnalyserNode pulsing, and full X/Y/Z touch/mouse controls.
  */
-export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHologram3DProps) {
+export function JarvisHologram3D({
+  state,
+  ambient,
+  className = '',
+  handTargetRef,
+}: JarvisHologram3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<JarvisCoreState>(state);
   const ambientRef = useRef<boolean>(ambient);
+  const handPropRef = useRef(handTargetRef);
   stateRef.current = state;
   ambientRef.current = ambient;
+  handPropRef.current = handTargetRef;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -421,6 +428,11 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
     const deltaQuatY = new THREE.Quaternion();
     const deltaQuatZ = new THREE.Quaternion();
     const deltaRotationQuaternion = new THREE.Quaternion();
+    const handEuler = new THREE.Euler();
+    const handTargetQuat = new THREE.Quaternion();
+    let smoothHandX = 0;
+    let smoothHandY = 0;
+    let smoothHandRoll = 0;
 
     const applyOrbDeltaRotation = (rx: number, ry: number, rz: number) => {
       deltaQuatY.setFromAxisAngle(axisY, ry);
@@ -761,7 +773,6 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
     const targetOuterColor = new THREE.Color();
     const targetInnerColor = new THREE.Color();
-    const targetCenterColor = new THREE.Color();
     let currentMidScale = initCfg.targetScale;
     let currentSparkScatter = initCfg.sparkScatter;
     let currentInnerSpeed = initCfg.innerSpeed;
@@ -808,15 +819,12 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
       const cfg = PLASMA_STATE_CONFIG[activeState];
       const lerpAlpha = Math.min(1, dt * 4.0);
 
-      // Smooth per-frame interpolation across Idle (cyan/violet), Listening (emerald), Thinking (amber), and Speaking (crimson)
+      // Smooth interpolation between Deep Electric Blue and Deep Ultron Crimson Red
       targetOuterColor.setHex(cfg.outerHex);
       targetInnerColor.setHex(cfg.innerHex);
-      targetCenterColor.setHex(cfg.centerHex);
       outerColor.lerp(targetOuterColor, lerpAlpha);
       innerColor.lerp(targetInnerColor, lerpAlpha);
-      centerColor.lerp(targetCenterColor, lerpAlpha);
 
-      centerCoreMat.color.copy(centerColor);
       midSwirlMatA.color.copy(outerColor);
       midArcsMatA.color.copy(outerColor);
       outerHaloMat.color.copy(outerColor);
@@ -824,7 +832,6 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
       innerPlasmaMat.color.copy(innerColor);
       innerFilamentMatA.color.copy(innerColor);
-      innerFilamentMatB.color.copy(centerColor);
       midSwirlMatB.color.copy(innerColor);
       midArcsMatB.color.copy(innerColor);
       innerBloomMat.color.copy(innerColor);
@@ -907,8 +914,29 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
 
       rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.1) * 0.03 - 0.16;
 
-      // Apply smooth momentum/inertia damping with zero pole lock across X, Y, and Z
-      if (!isDragging) {
+      const hand = handPropRef.current?.current;
+      const handDriving = Boolean(hand && hand.active && !isDragging && !ambientRef.current);
+
+      if (handDriving && hand) {
+        // Silky lerp damping mapping palm X/Y/roll to X/Y/Z 3D quaternion rotation
+        const handLerp = Math.min(1, dt * 7.5);
+        smoothHandX += (hand.handX - smoothHandX) * handLerp;
+        smoothHandY += (hand.handY - smoothHandY) * handLerp;
+        smoothHandRoll += (hand.handRoll - smoothHandRoll) * handLerp;
+
+        handEuler.set(smoothHandY * 1.45, smoothHandX * Math.PI, -smoothHandRoll * 0.9, 'YXZ');
+        handTargetQuat.setFromEuler(handEuler);
+        rootGroup.quaternion.slerp(handTargetQuat, Math.min(1, dt * 8.5));
+
+        // Spread fingers wide (1) -> zoom IN (2.3); pinch tight (0) -> zoom OUT (9.2)
+        const desiredHandZoom = 9.2 - hand.pinchOpenness * (9.2 - 2.3);
+        targetZoom += (desiredHandZoom - targetZoom) * Math.min(1, dt * 6.5);
+
+        angVelX = 0;
+        angVelY = 0;
+        angVelZ = 0;
+      } else if (!isDragging) {
+        // Apply smooth momentum/inertia damping with zero pole lock across X, Y, and Z
         const speedMag = Math.abs(angVelX) + Math.abs(angVelY) + Math.abs(angVelZ);
         if (speedMag > 0.0001) {
           applyOrbDeltaRotation(angVelX, angVelY, angVelZ);
@@ -923,7 +951,7 @@ export function JarvisHologram3D({ state, ambient, className = '' }: JarvisHolog
         }
       }
 
-      // Smooth damped pinch / mouse-wheel zoom
+      // Smooth damped pinch / mouse-wheel / hand-pinch zoom
       currentZoom += (targetZoom - currentZoom) * Math.min(1, dt * 8.5);
       camera.position.z = currentZoom;
 
