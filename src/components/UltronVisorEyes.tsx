@@ -8,32 +8,31 @@ interface UltronVisorEyesProps {
 }
 
 /**
- * Aggressive Twin BMW Angel Eyes (dual sculpted hexagonal/U-shaped LED corona halo rings
- * per headlight, angled slightly inward) with a crisp white-cyan or crimson-white laser core
- * and soft outer neon bloom.
+ * Isolated fiery crimson-red BMW M3/M4 (G80/G82) twin angular LED daytime running lights (DRLs).
+ * Pure floating semi-hexagonal U-shaped light pipes on pitch black (#000000) — no grille,
+ * housing shell, projector discs, or car body.
  *
- * - Powers on over exactly 2.2s (cubic-bezier(0.22, 1, 0.36, 1)) from a razor-thin horizontal
- *   ignition line (scaleY: 0.03, dim) to full LED halo height (scaleY: 1, full brightness).
- * - Subtle micro-blinks every 6–8 seconds while idle.
- * - Intensifies & narrows slightly in Crimson-White when thinking/speaking, syncing subtly
- *   with live speech audio amplitude.
+ * - Hot inner filament: #fff5f5 / #ff6b35
+ * - Rich crimson outer neon bloom: #ff1e1e / #dc2626 (SVG feGaussianBlur + drop-shadow)
+ * - Powers on from a thin horizontal line (scaleY: 0.03, dim) to full LED height (scaleY: 1)
+ *   over exactly 2.2s cubic-bezier(0.22, 1, 0.36, 1).
+ * - Natural micro-blinks every 6–8 seconds while idle; intensifies & pulses live with speech.
  */
 export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps) {
   const uid = useId().replace(/:/g, '');
-  const isRed = state === 'speaking' || state === 'thinking';
+  const isActive = state === 'speaking' || state === 'thinking';
 
-  // 'closed' = razor-thin horizontal line on launch; 'opening' = 2.2s cubic-bezier rise; 'ready' = full LED glow
   const [wakePhase, setWakePhase] = useState<'closed' | 'opening' | 'ready'>('closed');
   const [isBlinking, setIsBlinking] = useState(false);
 
   const glowWrapRef = useRef<HTMLDivElement | null>(null);
-  const coreRef = useRef<SVGGElement | null>(null);
+  const filamentRef = useRef<SVGGElement | null>(null);
   const stateRef = useRef<JarvisCoreState>(state);
   const wakePhaseRef = useRef(wakePhase);
   stateRef.current = state;
   wakePhaseRef.current = wakePhase;
 
-  // Exact 0.0s -> 2.2s BMW Angel Eyes power-on sequence on mount
+  // Exact 0.0s -> 2.2s ignition sequence on mount
   useEffect(() => {
     let raf1 = 0;
     let raf2 = 0;
@@ -88,7 +87,7 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
     };
   }, [wakePhase]);
 
-  // Live audio-reactive LED halo bloom pulsing once awake
+  // Live audio-reactive crimson neon bloom & hot filament pulsing once awake
   useEffect(() => {
     let rafId = 0;
     let disposed = false;
@@ -108,24 +107,23 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
         const level = getUltronAudioLevel();
         pulse =
           isUltronAudioPlaying() || level > 0.02
-            ? Math.min(1, level * 1.15)
-            : 0.34 + 0.3 * Math.abs(Math.sin(elapsed * 9.0));
+            ? Math.min(1, level * 1.18)
+            : 0.34 + 0.32 * Math.abs(Math.sin(elapsed * 9.0));
       } else if (s === 'thinking') {
-        pulse = 0.28 + 0.25 * Math.sin(elapsed * 5.8);
+        pulse = 0.28 + 0.26 * Math.sin(elapsed * 5.8);
       } else if (s === 'listening') {
         pulse = 0.16 + 0.16 * Math.sin(elapsed * 4.4);
       } else {
         pulse = 0.06 * (0.5 + 0.5 * Math.sin(elapsed * 1.6));
       }
 
-      const outerHex = s === 'speaking' || s === 'thinking' ? '#FF1A1A' : '#00A8FF';
       if (glowWrapRef.current && wakePhaseRef.current === 'ready') {
-        const b1 = (6 + pulse * 9).toFixed(1);
-        const b2 = (16 + pulse * 18).toFixed(1);
-        glowWrapRef.current.style.filter = `drop-shadow(0 0 ${b1}px ${outerHex}) drop-shadow(0 0 ${b2}px ${outerHex}8C)`;
+        const b1 = (8 + pulse * 10).toFixed(1);
+        const b2 = (22 + pulse * 20).toFixed(1);
+        glowWrapRef.current.style.filter = `drop-shadow(0 0 ${b1}px #ff1e1e) drop-shadow(0 0 ${b2}px rgba(220,38,38,0.76))`;
       }
-      if (coreRef.current) {
-        coreRef.current.style.opacity = (0.9 + pulse * 0.1).toFixed(2);
+      if (filamentRef.current) {
+        filamentRef.current.style.opacity = (0.9 + pulse * 0.1).toFixed(2);
       }
     };
 
@@ -136,18 +134,13 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
     };
   }, []);
 
-  const outerHex = isRed ? '#FF1A1A' : '#0088FF';
-  const midHex = isRed ? '#FF3B3B' : '#00D4FF';
-  const coreHex = isRed ? '#FFE5E5' : '#E8FBFF';
-  const housingStroke = isRed ? 'rgba(255, 77, 77, 0.26)' : 'rgba(0, 180, 255, 0.26)';
-
   const eyeScaleY =
     wakePhase === 'closed'
       ? 0.03
       : isBlinking
         ? 0.04
-        : isRed
-          ? 0.86
+        : isActive
+          ? 0.88
           : 1.0;
 
   const isWaking = wakePhase === 'closed' || wakePhase === 'opening';
@@ -157,83 +150,54 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
       ? 'transform 100ms cubic-bezier(0.4, 0, 0.2, 1), opacity 100ms ease'
       : 'transform 400ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease, filter 400ms ease';
 
-  const eyeOpacity = wakePhase === 'closed' ? 0.32 : 1;
+  const eyeOpacity = wakePhase === 'closed' ? 0.3 : 1;
 
-  // Sculpted BMW Angel Eyes: dual hexagonal U-shaped LED corona halo rings angled aggressively inward (left side; right side mirrors cleanly)
-  // Outer headlight housing silhouette
-  const housingPath =
-    'M 10 24 L 34 15 L 154 25 L 176 46 L 152 60 L 24 54 L 10 38 Z';
+  // Iconic BMW M3/M4 (G80/G82) twin angular U-shaped / semi-hexagonal LED DRL light pipes (left eye; right eye mirrors cleanly)
+  const outerDrlTube = 'M 20 15 L 27 42 L 38 50 L 82 53 L 92 46 L 97 26';
+  const innerDrlTube = 'M 111 23 L 114 47 L 125 55 L 170 58 L 180 50 L 183 31';
 
-  // Outer-wing LED corona halo (sculpted flattened hexagon / U-ring)
-  const outerHaloPath =
-    'M 34 23 L 28 36 L 36 47 L 64 50 L 79 44 L 83 31';
-
-  // Inner-kidney LED corona halo (sharper, larger, aggressively slanted toward center nose)
-  const innerHaloPath =
-    'M 95 28 L 91 41 L 100 52 L 132 54 L 148 48 L 149 34';
-
-  // Crisp upper LED eyebrow accent blade
-  const browBladePath = 'M 22 21 L 152 31';
-
-  // Subtle lower LED corner slash ticks (iconic M-series headlight cue)
-  const outerTickPath = 'M 33 49 L 61 52';
-  const innerTickPath = 'M 98 54 L 131 56.5';
-
-  // Render helper for a single headlight unit (outer bloom + neon halo + crisp laser core)
-  const renderHaloUnit = (layer: 'bloom' | 'mid' | 'core') => {
-    const stroke =
-      layer === 'bloom' ? outerHex : layer === 'mid' ? midHex : '#FFFFFF';
-    const outerW = layer === 'bloom' ? 9.5 : layer === 'mid' ? 5.2 : 2.3;
-    const innerW = layer === 'bloom' ? 10.5 : layer === 'mid' ? 5.8 : 2.6;
-    const browW = layer === 'bloom' ? 4.2 : layer === 'mid' ? 2.1 : 0.95;
-    const op = layer === 'bloom' ? 0.34 : layer === 'mid' ? 0.9 : 0.98;
-
-    return (
-      <g
-        fill="none"
-        stroke={stroke}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity={op}
-        className="transition-[stroke] duration-300"
-      >
-        {/* Outer hexagonal/U-shaped corona ring */}
-        <path d={outerHaloPath} strokeWidth={outerW} />
-        {/* Inner hexagonal/U-shaped corona ring */}
-        <path d={innerHaloPath} strokeWidth={innerW} />
-        {/* Sculpted laser eyebrow */}
-        <path d={browBladePath} strokeWidth={browW} opacity={layer === 'core' ? 0.9 : 0.72} />
-        {/* Lower crisp horizontal LED ticks */}
-        {layer !== 'bloom' && (
-          <>
-            <path d={outerTickPath} strokeWidth={layer === 'core' ? 0.9 : 1.8} opacity={0.55} />
-            <path d={innerTickPath} strokeWidth={layer === 'core' ? 0.9 : 1.8} opacity={0.62} />
-          </>
-        )}
-      </g>
-    );
-  };
+  const renderDrlPair = (
+    stroke: string,
+    strokeWidth: number,
+    opacity: number,
+    join: 'round' | 'miter' = 'round'
+  ) => (
+    <g
+      fill="none"
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin={join}
+      strokeMiterlimit={join === 'miter' ? 4 : undefined}
+      opacity={opacity}
+    >
+      <path d={outerDrlTube} />
+      <path d={innerDrlTube} />
+    </g>
+  );
 
   return (
     <div
       className={`pointer-events-none select-none relative flex items-center justify-center ${className}`}
       aria-hidden="true"
     >
-      {/* Thin horizontal ignition laser line visible at t=0.0s before the Angel Eyes power open */}
+      {/* Razor-thin horizontal crimson-white ignition line while eyes start closed at t=0.0s */}
       <div
-        className="absolute w-[220px] sm:w-[290px] h-[1.5px] rounded-full"
+        className="absolute w-[236px] sm:w-[310px] h-[1.5px] rounded-full"
         style={{
-          background: `linear-gradient(90deg, transparent 0%, ${outerHex} 16%, ${coreHex} 50%, ${outerHex} 84%, transparent 100%)`,
-          boxShadow: `0 0 10px ${outerHex}, 0 0 22px ${midHex}`,
-          opacity: wakePhase === 'closed' ? 0.88 : 0,
-          transform: wakePhase === 'closed' ? 'scaleX(0.94)' : 'scaleX(1.16)',
-          transition: 'opacity 1.1s cubic-bezier(0.22, 1, 0.36, 1), transform 1.4s cubic-bezier(0.22, 1, 0.36, 1)',
+          background:
+            'linear-gradient(90deg, transparent 0%, #dc2626 14%, #ff1e1e 34%, #fff5f5 50%, #ff1e1e 66%, #dc2626 86%, transparent 100%)',
+          boxShadow: '0 0 10px #ff1e1e, 0 0 24px #dc2626',
+          opacity: wakePhase === 'closed' ? 0.9 : 0,
+          transform: wakePhase === 'closed' ? 'scaleX(0.95)' : 'scaleX(1.16)',
+          transition:
+            'opacity 1.1s cubic-bezier(0.22, 1, 0.36, 1), transform 1.4s cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       />
 
       <div
         ref={glowWrapRef}
-        className="relative w-[268px] sm:w-[344px]"
+        className="relative w-[276px] sm:w-[356px]"
         style={{
           transformOrigin: 'center 52%',
           transform: `scaleY(${eyeScaleY})`,
@@ -241,105 +205,65 @@ export function UltronVisorEyes({ state, className = '' }: UltronVisorEyesProps)
           transition: eyeTransition,
           filter:
             wakePhase === 'closed'
-              ? `drop-shadow(0 0 3px ${outerHex})`
-              : `drop-shadow(0 0 9px ${outerHex}) drop-shadow(0 0 22px ${outerHex}88)`,
+              ? 'drop-shadow(0 0 4px #dc2626)'
+              : 'drop-shadow(0 0 10px #ff1e1e) drop-shadow(0 0 24px rgba(220,38,38,0.72))',
         }}
       >
-        <svg viewBox="0 0 420 74" className="w-full h-auto block overflow-visible" fill="none">
+        <svg viewBox="0 0 460 74" className="w-full h-auto block overflow-visible" fill="none">
           <defs>
-            {/* Dark smoked projector housing interior */}
-            <linearGradient id={`bmw-housing-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#121824" stopOpacity="0.95" />
-              <stop offset="55%" stopColor="#05070c" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#010203" stopOpacity="0.9" />
-            </linearGradient>
-
-            {/* Projector glass radial core glow inside each twin halo */}
-            <radialGradient id={`bmw-proj-${uid}`} cx="50%" cy="52%" r="52%">
-              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.88" />
-              <stop offset="28%" stopColor={midHex} stopOpacity="0.45" />
-              <stop offset="68%" stopColor={outerHex} stopOpacity="0.14" />
-              <stop offset="100%" stopColor={outerHex} stopOpacity="0" />
-            </radialGradient>
-
-            {/* Soft wide headlight ambient aura */}
-            <radialGradient id={`bmw-aura-${uid}`} cx="50%" cy="52%" r="55%">
-              <stop offset="0%" stopColor={outerHex} stopOpacity="0.34" />
-              <stop offset="58%" stopColor={outerHex} stopOpacity="0.09" />
-              <stop offset="100%" stopColor={outerHex} stopOpacity="0" />
-            </radialGradient>
-
-            <filter id={`bmw-soft-blur-${uid}`} x="-35%" y="-60%" width="170%" height="220%">
-              <feGaussianBlur stdDeviation="3.4" />
+            {/* Wide soft crimson ambient neon bloom */}
+            <filter id={`drl-bloom-wide-${uid}`} x="-40%" y="-80%" width="180%" height="260%">
+              <feGaussianBlur stdDeviation="8" />
             </filter>
+
+            {/* Tight fiery crimson-red LED outer halo */}
+            <filter id={`drl-bloom-tight-${uid}`} x="-30%" y="-60%" width="160%" height="220%">
+              <feGaussianBlur stdDeviation="3.1" />
+            </filter>
+
+            {/* Subtle soft background crimson glow pool behind each floating eye */}
+            <radialGradient id={`drl-pool-${uid}`} cx="50%" cy="54%" r="54%">
+              <stop offset="0%" stopColor="#ff1e1e" stopOpacity="0.28" />
+              <stop offset="55%" stopColor="#dc2626" stopOpacity="0.09" />
+              <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+            </radialGradient>
           </defs>
 
-          {/* Soft ambient neon glow pools behind each twin headlight assembly */}
-          <ellipse cx="96" cy="40" rx="88" ry="26" fill={`url(#bmw-aura-${uid})`} />
-          <ellipse cx="324" cy="40" rx="88" ry="26" fill={`url(#bmw-aura-${uid})`} />
+          {/* Soft fiery atmospheric glow pools behind left and right floating DRL eyes */}
+          <ellipse cx="102" cy="40" rx="92" ry="26" fill={`url(#drl-pool-${uid})`} />
+          <ellipse cx="358" cy="40" rx="92" ry="26" fill={`url(#drl-pool-${uid})`} />
 
-          {/* LEFT TWIN BMW ANGEL EYES ASSEMBLY */}
+          {/* LEFT BMW M3/M4 TWIN ANGULAR DRL EYE */}
           <g>
-            {/* Smoked angular housing shell */}
-            <path
-              d={housingPath}
-              fill={`url(#bmw-housing-${uid})`}
-              stroke={housingStroke}
-              strokeWidth="0.9"
-              className="transition-[stroke] duration-300"
-            />
-            {/* Inner twin projector lens discs */}
-            <circle cx="56" cy="37" r="14" fill={`url(#bmw-proj-${uid})`} />
-            <circle cx="121" cy="41" r="16" fill={`url(#bmw-proj-${uid})`} />
-            {/* Tiny crisp internal laser projector pinpoint dots */}
-            <ellipse cx="56" cy="36.5" rx="4.2" ry="2.6" fill={coreHex} opacity="0.9" />
-            <ellipse cx="121" cy="40.5" rx="5.2" ry="3" fill="#FFFFFF" opacity="0.95" />
-            {/* Soft neon outer LED bloom layer */}
-            <g filter={`url(#bmw-soft-blur-${uid})`}>{renderHaloUnit('bloom')}</g>
-            {/* Vivid colored corona halo rings */}
-            {renderHaloUnit('mid')}
+            <g filter={`url(#drl-bloom-wide-${uid})`}>
+              {renderDrlPair('#dc2626', 15, 0.52)}
+            </g>
+            <g filter={`url(#drl-bloom-tight-${uid})`}>
+              {renderDrlPair('#ff1e1e', 9.2, 0.9)}
+            </g>
+            {renderDrlPair('#ff1e1e', 6.8, 0.94, 'miter')}
+            {renderDrlPair('#ff6b35', 4.6, 0.96, 'miter')}
           </g>
 
-          {/* RIGHT TWIN BMW ANGEL EYES ASSEMBLY (exact horizontal mirror) */}
-          <g transform="translate(420, 0) scale(-1, 1)">
-            <path
-              d={housingPath}
-              fill={`url(#bmw-housing-${uid})`}
-              stroke={housingStroke}
-              strokeWidth="0.9"
-              className="transition-[stroke] duration-300"
-            />
-            <circle cx="56" cy="37" r="14" fill={`url(#bmw-proj-${uid})`} />
-            <circle cx="121" cy="41" r="16" fill={`url(#bmw-proj-${uid})`} />
-            <ellipse cx="56" cy="36.5" rx="4.2" ry="2.6" fill={coreHex} opacity="0.9" />
-            <ellipse cx="121" cy="40.5" rx="5.2" ry="3" fill="#FFFFFF" opacity="0.95" />
-            <g filter={`url(#bmw-soft-blur-${uid})`}>{renderHaloUnit('bloom')}</g>
-            {renderHaloUnit('mid')}
+          {/* RIGHT BMW M3/M4 TWIN ANGULAR DRL EYE (exact horizontal mirror) */}
+          <g transform="translate(460, 0) scale(-1, 1)">
+            <g filter={`url(#drl-bloom-wide-${uid})`}>
+              {renderDrlPair('#dc2626', 15, 0.52)}
+            </g>
+            <g filter={`url(#drl-bloom-tight-${uid})`}>
+              {renderDrlPair('#ff1e1e', 9.2, 0.9)}
+            </g>
+            {renderDrlPair('#ff1e1e', 6.8, 0.94, 'miter')}
+            {renderDrlPair('#ff6b35', 4.6, 0.96, 'miter')}
           </g>
 
-          {/* Razor-sharp white-hot LED laser core filament layer (pulses gently with voice cadence) */}
-          <g ref={coreRef}>
-            {renderHaloUnit('core')}
-            <g transform="translate(420, 0) scale(-1, 1)">{renderHaloUnit('core')}</g>
+          {/* Razor-sharp white-orange hot inner filament core */}
+          <g ref={filamentRef}>
+            {renderDrlPair('#fff5f5', 2.25, 1, 'miter')}
+            <g transform="translate(460, 0) scale(-1, 1)">
+              {renderDrlPair('#fff5f5', 2.25, 1, 'miter')}
+            </g>
           </g>
-
-          {/* Subtle center nose-divider blade accents echoing aggressive front fascia symmetry */}
-          <path
-            d="M 192 43 L 200 56 M 228 43 L 220 56"
-            stroke={housingStroke}
-            strokeWidth="1"
-            strokeLinecap="round"
-          />
-          <rect
-            x="209"
-            y="45"
-            width="2"
-            height="10"
-            rx="1"
-            fill={midHex}
-            opacity="0.65"
-            className="transition-[fill] duration-300"
-          />
         </svg>
       </div>
     </div>

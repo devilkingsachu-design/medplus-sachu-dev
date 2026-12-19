@@ -42,17 +42,13 @@ export function useMedPlusBootSequence(skipBoot = false): { stage: MedPlusBootSt
  * Sleek glowing sci-fi telemetry text rendered strictly during Stage 1 (0.0s -> 2.2s).
  * Unmounts the exact millisecond the BMW Angel Eyes reach full open at 2.2s.
  */
-export function WakingTelemetryText({ state }: { state: JarvisCoreState }) {
-  const isRed = state === 'speaking' || state === 'thinking';
-  const primaryHex = isRed ? '#FF3B3B' : '#00D4FF';
-  const glowColor = isRed ? 'rgba(255, 26, 26, 0.72)' : 'rgba(0, 212, 255, 0.72)';
-
+export function WakingTelemetryText({ state: _state }: { state: JarvisCoreState }) {
   return (
     <div
       className="pointer-events-none select-none flex items-center justify-center gap-0.5 text-[11px] sm:text-xs font-mono font-semibold uppercase"
       style={{
-        color: primaryHex,
-        textShadow: `0 0 10px ${glowColor}, 0 0 22px ${glowColor}`,
+        color: '#ff4d4d',
+        textShadow: '0 0 10px rgba(255, 30, 30, 0.85), 0 0 22px rgba(220, 38, 38, 0.72)',
       }}
       role="status"
       aria-live="polite"

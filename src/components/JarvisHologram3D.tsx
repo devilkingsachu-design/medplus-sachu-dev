@@ -30,14 +30,14 @@ interface PlasmaStateConfig {
 // Compact scale (-40% outer radius) so the orb sits cleanly in pitch-black space without crowding cards
 const BASE_CORE_SCALE = 0.40;
 
-// Strict two-color palette:
-// Idle / Online / Listening -> Deep Electric Blue (#0066FF outer arcs, #00C8FF inner plasma, #FFFFFF pinpoint core)
-// Thinking / Speaking       -> Deep Ultron Crimson Red (#D90429 outer arcs, #FF2A2A inner plasma, #FFFFFF pinpoint core)
+// Unified fiery crimson-red palette matching the BMW M3/M4 LED DRL eyes:
+// Idle / Online  -> Crimson Red (#DC2626 outer arcs, #FF1E1E inner plasma, #FFF5F5 pinpoint core)
+// Active / Speak -> Intensified White-Orange / Crimson core
 const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
   idle: {
-    outerHex: 0x0066ff,
-    innerHex: 0x00c8ff,
-    centerHex: 0xffffff,
+    outerHex: 0xdc2626,
+    innerHex: 0xff1e1e,
+    centerHex: 0xfff5f5,
     innerSpeed: 1.0,
     midSpeed: 0.72,
     outerSpeed: 0.25,
@@ -45,13 +45,13 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     sparkScatter: 1.0,
     pulseFreq: 1.6,
     pulseAmp: 0.03,
-    bloomStrength: 0.42,
-    haloOpacity: 0.16,
+    bloomStrength: 0.44,
+    haloOpacity: 0.17,
   },
   listening: {
-    outerHex: 0x0066ff,
-    innerHex: 0x00c8ff,
-    centerHex: 0xffffff,
+    outerHex: 0xdc2626,
+    innerHex: 0xff4526,
+    centerHex: 0xfff5f5,
     innerSpeed: 1.55,
     midSpeed: 1.15,
     outerSpeed: 0.42,
@@ -59,12 +59,12 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     sparkScatter: 1.06,
     pulseFreq: 4.8,
     pulseAmp: 0.05,
-    bloomStrength: 0.48,
-    haloOpacity: 0.20,
+    bloomStrength: 0.50,
+    haloOpacity: 0.21,
   },
   thinking: {
-    outerHex: 0xd90429,
-    innerHex: 0xff2a2a,
+    outerHex: 0xb91c1c,
+    innerHex: 0xff6b35,
     centerHex: 0xffffff,
     innerSpeed: 2.35,
     midSpeed: 1.65,
@@ -73,13 +73,13 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     sparkScatter: 1.08,
     pulseFreq: 5.8,
     pulseAmp: 0.06,
-    bloomStrength: 0.54,
-    haloOpacity: 0.22,
+    bloomStrength: 0.56,
+    haloOpacity: 0.23,
   },
   speaking: {
     outerHex: 0xd90429,
-    innerHex: 0xff2a2a,
-    centerHex: 0xffffff,
+    innerHex: 0xff1e1e,
+    centerHex: 0xfff5f5,
     innerSpeed: 2.65,
     midSpeed: 1.9,
     outerSpeed: 0.65,
@@ -87,8 +87,8 @@ const PLASMA_STATE_CONFIG: Record<JarvisCoreState, PlasmaStateConfig> = {
     sparkScatter: 1.12,
     pulseFreq: 7.4,
     pulseAmp: 0.065,
-    bloomStrength: 0.58,
-    haloOpacity: 0.24,
+    bloomStrength: 0.60,
+    haloOpacity: 0.25,
   },
 };
 
