@@ -14,9 +14,6 @@ interface JarvisHologram3DProps {
   className?: string;
   handTargetRef?: React.MutableRefObject<HandGestureTarget>;
   activeThemeColorRef?: React.MutableRefObject<ActiveThemeColorRefValue>;
-  isCoreSplitRef?: React.MutableRefObject<boolean>;
-  isExplodedRef?: React.MutableRefObject<boolean>;
-  openPalmHoldMsRef?: React.MutableRefObject<number>;
 }
 
 interface CoreStateMotion {
@@ -31,8 +28,7 @@ interface CoreStateMotion {
 }
 
 const BASE_CORE_SCALE = 0.56;
-const EXP_CENTER_Y = -0.14;
-const EXPLOSION_PARTICLE_COUNT = 1800;
+const CORE_CENTER_Y = -0.14;
 
 // Exact requested signature palette for the 4-layer core:
 // Layer 1: Blinding pure white center (#ffffff)
@@ -372,15 +368,15 @@ function buildEllipseLoopGeometry(rx: number, rz: number, segments = 160): THREE
 }
 
 /**
- * Rebuilt 4-Layer 3D Jarvis Hologram Core on pure pitch-black (#000000):
+ * Permanently unified 4-Layer 3D Jarvis Hologram Core on pure pitch-black (#000000):
  *  - Layer 1: Blinding white-hot inner center sphere (#ffffff) + pinpoint luminosity
  *  - Layer 2: Dual nested translucent violet-magenta plasma aura shells (#c084fc & #9333ea)
- *  - Layer 3: Dense olive-lime mechanical micro-lattice shell (3,800+ fine particles, radial circuit ticks,
- *             concentric stepped segmented wireframe turbine bands & meridian struts in #a3e635 / #bef264)
+ *  - Layer 3: Expanded olive-lime mechanical micro-lattice shell (6,500 fine particles spanning
+ *             radius 1.05 to 3.60, radial circuit ticks, stepped wireframe turbine bands & meridian struts)
  *  - Layer 4: 3 tilted purple elliptical orbital rings (#a855f7) each carrying 2 glowing purple/white orbiting nodes
  *
- * Preserves full 360° quaternion touch/mouse rotation, MediaPipe 2-hand 1,800-particle explosion
- * (hiding all solid layers/rings), hand-following drift physics, and 5.0-second open-palm reformation.
+ * Supports full 360° quaternion touch/mouse rotation, 1-hand MediaPipe X/Y/Z rotation,
+ * and 2-hand double-pinch locked zoom (both hands thumb+index distance < 0.065).
  */
 export function JarvisHologram3D({
   state,
@@ -388,23 +384,17 @@ export function JarvisHologram3D({
   className = '',
   handTargetRef,
   activeThemeColorRef,
-  isExplodedRef,
-  openPalmHoldMsRef,
 }: JarvisHologram3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<JarvisCoreState>(state);
   const ambientRef = useRef<boolean>(ambient);
   const handPropRef = useRef(handTargetRef);
   const themePropRef = useRef(activeThemeColorRef);
-  const explodedPropRef = useRef(isExplodedRef);
-  const reformHoldPropRef = useRef(openPalmHoldMsRef);
 
   stateRef.current = state;
   ambientRef.current = ambient;
   handPropRef.current = handTargetRef;
   themePropRef.current = activeThemeColorRef;
-  explodedPropRef.current = isExplodedRef;
-  reformHoldPropRef.current = openPalmHoldMsRef;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -615,7 +605,7 @@ export function JarvisHologram3D({
 
     const rootGroup = new THREE.Group();
     rootGroup.scale.setScalar(BASE_CORE_SCALE);
-    rootGroup.position.set(0, EXP_CENTER_Y, 0);
+    rootGroup.position.set(0, CORE_CENTER_Y, 0);
     rootGroupRefHolder.group = rootGroup;
     scene.add(rootGroup);
 
@@ -921,86 +911,7 @@ export function JarvisHologram3D({
       });
     }
 
-    // Bright expanding shockwave ring triggered when the 4-layer core reforms/re-ignites
-    const fusionRingGeo = track(new THREE.TorusGeometry(0.45, 0.024, 10, 84));
-    const fusionRingMat = track(
-      new THREE.MeshBasicMaterial({
-        color: SIG_WHITE,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const fusionRing = new THREE.Mesh(fusionRingGeo, fusionRingMat);
-    fusionRing.visible = false;
-    scene.add(fusionRing);
-
-    // =========================================================================
-    // 1,800-PARTICLE FREE-FLOATING EXPLOSION & 5.0s REFORMATION CLOUD
-    // (Preserves 2-hand pull-apart explosion + hand follow + 5.0s open-palm reform)
-    // =========================================================================
-    const expPos = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
-    const expVel = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
-    const expHome = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
-    const expColors = new Float32Array(EXPLOSION_PARTICLE_COUNT * 3);
-    const expSeeds = new Float32Array(EXPLOSION_PARTICLE_COUNT);
-
-    const cExpLime = new THREE.Color(SIG_LIME_BRIGHT);
-    const cExpPurple = new THREE.Color(SIG_VIOLET_INNER);
-    const cExpMix = new THREE.Color();
-
-    for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
-      const i3 = i * 3;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const r = i % 3 === 0 ? 0.65 + Math.random() * 0.6 : 1.05 + Math.random() * 0.85;
-
-      const hx = Math.sin(phi) * Math.cos(theta) * r;
-      const hy = Math.cos(phi) * r;
-      const hz = Math.sin(phi) * Math.sin(theta) * r;
-
-      expHome[i3] = hx;
-      expHome[i3 + 1] = hy;
-      expHome[i3 + 2] = hz;
-
-      expPos[i3] = hx;
-      expPos[i3 + 1] = hy + EXP_CENTER_Y;
-      expPos[i3 + 2] = hz;
-
-      expSeeds[i] = Math.random() * Math.PI * 2;
-
-      const brightness = 0.42 + Math.pow(Math.random(), 1.15) * 0.58;
-      // Signature lime + violet mix inside the exploded free-particle cloud
-      cExpMix.copy(i % 2 === 0 ? cExpLime : cExpPurple);
-      expColors[i3] = cExpMix.r * brightness;
-      expColors[i3 + 1] = cExpMix.g * brightness;
-      expColors[i3 + 2] = cExpMix.b * brightness;
-    }
-
-    const expGeo = track(new THREE.BufferGeometry());
-    expGeo.setAttribute('position', new THREE.BufferAttribute(expPos, 3));
-    expGeo.setAttribute('color', new THREE.BufferAttribute(expColors, 3));
-    const expMat = track(
-      new THREE.PointsMaterial({
-        map: crispParticleTex,
-        color: 0xffffff,
-        vertexColors: true,
-        size: 0.056,
-        transparent: true,
-        opacity: 0.0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        sizeAttenuation: true,
-      })
-    );
-    const expPoints = new THREE.Points(expGeo, expMat);
-    expPoints.frustumCulled = false;
-    scene.add(expPoints);
-    const expPosAttr = expGeo.getAttribute('position') as THREE.BufferAttribute;
-
     // Reusable color objects (zero GC in loop)
-    const sigWhiteColor = new THREE.Color(SIG_WHITE);
     const sigInnerViolet = new THREE.Color(SIG_VIOLET_INNER);
     const sigOuterViolet = new THREE.Color(SIG_VIOLET_OUTER);
     const sigOrbitPurple = new THREE.Color(SIG_ORBIT_PURPLE);
@@ -1008,13 +919,6 @@ export function JarvisHologram3D({
     const liveOuterAura = new THREE.Color(SIG_VIOLET_OUTER);
     const liveOrbitPurple = new THREE.Color(SIG_ORBIT_PURPLE);
     const themeTint = new THREE.Color();
-
-    let wasExploded = false;
-    let explosionFlash = 0;
-    let lastFusionCount = 0;
-    let fusionFlash = 0;
-    let reformIgnitionScale = 1.0;
-    let expOrbitAngle = 0;
 
     const initCfg = CORE_MOTION_CONFIG[stateRef.current];
     let currentLatticeSpeed = initCfg.latticeSpeed;
@@ -1141,244 +1045,29 @@ export function JarvisHologram3D({
         bloomPass.strength = Math.min(0.84, Math.max(0.38, currentBloom));
       }
 
-      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.15) * 0.035 + EXP_CENTER_Y;
+      rootGroup.position.y = ambientRef.current ? 0 : Math.sin(elapsed * 1.15) * 0.035 + CORE_CENTER_Y;
+      rootGroup.scale.setScalar(Math.max(0.01, BASE_CORE_SCALE * currentCoreScale));
 
-      // MediaPipe Hand Tracking + 2-Hand Explosion + 5.0-Second Open-Palm Reformation
+      // MediaPipe Hand Gesture Control:
+      // - 1 hand visible -> smoothly rotate X, Y, Z axes (NO zoom)
+      // - 2 hands visible -> zoom ONLY when BOTH hands have thumb+index pinched (< 0.065)
+      //   pulling pinched hands apart zooms IN (2x sensitivity); bringing closer zooms OUT.
+      //   Never explodes or hides the core.
       const hand = handPropRef.current?.current;
       const handDriving = Boolean(hand && hand.active && !isDragging && !ambientRef.current);
 
-      if (hand && hand.fusionPulseCount > lastFusionCount) {
-        lastFusionCount = hand.fusionPulseCount;
-        fusionFlash = 1.0;
-        reformIgnitionScale = 0.16;
-        fusionRing.visible = true;
-        fusionRing.position.set(0, ambientRef.current ? 0 : EXP_CENTER_Y, 0);
-      }
+      if (handDriving && hand) {
+        if (hand.handCount === 1) {
+          const handLerp = Math.min(1, dt * 7.5);
+          smoothHandX += (hand.handX - smoothHandX) * handLerp;
+          smoothHandY += (hand.handY - smoothHandY) * handLerp;
+          smoothHandRoll += (hand.handRoll - smoothHandRoll) * handLerp;
 
-      const isExploded =
-        !ambientRef.current &&
-        Boolean(explodedPropRef.current?.current ?? hand?.isExploded ?? false);
-      const reformHoldMs = reformHoldPropRef.current?.current ?? hand?.openPalmHoldMs ?? 0;
-      const reformProgress = isExploded ? Math.min(1, Math.max(0, reformHoldMs / 5000)) : 0;
-
-      if (isExploded && !wasExploded) {
-        wasExploded = true;
-        explosionFlash = 1.0;
-        for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
-          const i3 = i * 3;
-          let dx = expPos[i3];
-          let dy = expPos[i3 + 1] - EXP_CENTER_Y;
-          let dz = expPos[i3 + 2];
-          const len = Math.max(0.08, Math.hypot(dx, dy, dz));
-          dx /= len;
-          dy /= len;
-          dz /= len;
-
-          const burstSpeed = 3.0 + Math.random() * 4.5;
-          const swirlX = -dz * (0.9 + Math.random() * 1.5);
-          const swirlZ = dx * (0.9 + Math.random() * 1.5);
-          expVel[i3] = dx * burstSpeed + swirlX + (Math.random() - 0.5) * 1.2;
-          expVel[i3 + 1] = dy * burstSpeed * 0.72 + (Math.random() - 0.5) * 1.4;
-          expVel[i3 + 2] = dz * burstSpeed + swirlZ + (Math.random() - 0.5) * 1.1;
-        }
-      } else if (!isExploded && wasExploded) {
-        wasExploded = false;
-        fusionFlash = 1.0;
-        reformIgnitionScale = 0.16;
-        fusionRing.visible = true;
-        fusionRing.position.set(0, ambientRef.current ? 0 : EXP_CENTER_Y, 0);
-      }
-
-      if (isExploded) {
-        // Completely hide ALL 4 layers of the solid core, lime lattice, and purple ellipses while exploded!
-        rootGroup.visible = false;
-        expMat.opacity = Math.min(1.0, 0.90 + reformProgress * 0.10);
-        expMat.size = 0.062 + reformProgress * 0.014;
-
-        if (explosionFlash > 0.01) {
-          explosionFlash = Math.max(0, explosionFlash - dt * 2.4);
-          if (bloomPass) {
-            bloomPass.strength = Math.min(0.98, bloomPass.strength + explosionFlash * 0.50);
-          }
-        }
-
-        const hasTwoHands = Boolean(hand && hand.active && hand.handCount === 2 && hand.leftHand && hand.rightHand);
-        const hasOneHand = Boolean(hand && hand.active && hand.handCount === 1 && (hand.leftHand || hand.rightHand));
-        const singleHandPose = hand?.leftHand ?? hand?.rightHand ?? null;
-
-        const leftHandX = hand?.leftHand ? hand.leftHand.x * 2.25 : 0;
-        const leftHandY = hand?.leftHand ? -hand.leftHand.y * 1.15 + EXP_CENTER_Y : EXP_CENTER_Y;
-        const leftHandZ = hand?.leftHand ? hand.leftHand.z * 1.2 : 0;
-
-        const rightHandX = hand?.rightHand ? hand.rightHand.x * 2.25 : 0;
-        const rightHandY = hand?.rightHand ? -hand.rightHand.y * 1.15 + EXP_CENTER_Y : EXP_CENTER_Y;
-        const rightHandZ = hand?.rightHand ? hand.rightHand.z * 1.2 : 0;
-
-        const oneHandX = singleHandPose ? singleHandPose.x * 2.25 : 0;
-        const oneHandY = singleHandPose ? -singleHandPose.y * 1.15 + EXP_CENTER_Y : EXP_CENTER_Y;
-        const oneHandZ = singleHandPose ? singleHandPose.z * 1.2 : 0;
-
-        const reformEase = reformProgress * reformProgress;
-        const damp = Math.exp(-dt * (1.8 + reformEase * 3.8));
-        const homeScale = Math.max(0.28, 1.0 - reformEase * 0.58);
-        const handPullStrength = (hasTwoHands || hasOneHand ? 3.2 : 0) * (1 - reformEase * 0.92);
-        const centerPullStrength = (hasTwoHands || hasOneHand ? 0.0 : 0.26) + reformEase * 12.0;
-        const driftAmp = (1 - reformEase * 0.78) * 1.25;
-
-        for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
-          const i3 = i * 3;
-          const seed = expSeeds[i];
-          const px = expPos[i3];
-          const py = expPos[i3 + 1];
-          const pz = expPos[i3 + 2];
-
-          let vx = expVel[i3];
-          let vy = expVel[i3 + 1];
-          let vz = expVel[i3 + 2];
-
-          vx += Math.sin(elapsed * 1.1 + seed + py * 0.9) * driftAmp * dt;
-          vy += Math.cos(elapsed * 0.95 + seed * 1.3 + px * 0.8) * driftAmp * dt;
-          vz += Math.sin(elapsed * 0.85 + seed * 0.7 + px * 0.6) * driftAmp * 0.85 * dt;
-
-          if (handPullStrength > 0.02) {
-            let tx = oneHandX;
-            let ty = oneHandY;
-            let tz = oneHandZ;
-            if (hasTwoHands) {
-              if ((i & 1) === 0) {
-                tx = leftHandX;
-                ty = leftHandY;
-                tz = leftHandZ;
-              } else {
-                tx = rightHandX;
-                ty = rightHandY;
-                tz = rightHandZ;
-              }
-            }
-            const dx = tx - px;
-            const dy = ty - py;
-            const dz = tz - pz;
-            const dLen = Math.max(0.25, Math.hypot(dx, dy, dz));
-            const swirlScale = 0.55 * (1 - reformEase);
-            vx += (dx * handPullStrength + (-dz / dLen) * swirlScale) * dt;
-            vy += (dy * handPullStrength + (dx / dLen) * swirlScale * 0.35) * dt;
-            vz += (dz * handPullStrength + (dx / dLen) * swirlScale) * dt;
-          }
-
-          if (centerPullStrength > 0.01) {
-            const hx = expHome[i3] * homeScale;
-            const hy = expHome[i3 + 1] * homeScale + EXP_CENTER_Y;
-            const hz = expHome[i3 + 2] * homeScale;
-            vx += (hx - px) * centerPullStrength * dt;
-            vy += (hy - py) * centerPullStrength * dt;
-            vz += (hz - pz) * centerPullStrength * dt;
-          }
-
-          vx *= damp;
-          vy *= damp;
-          vz *= damp;
-
-          let nx = px + vx * dt;
-          let ny = py + vy * dt;
-          let nz = pz + vz * dt;
-
-          const distFromOrigin = Math.hypot(nx, ny - EXP_CENTER_Y, nz);
-          if (distFromOrigin > 4.6) {
-            const push = (4.6 - distFromOrigin) * 0.15;
-            nx += (nx / distFromOrigin) * push;
-            ny += ((ny - EXP_CENTER_Y) / distFromOrigin) * push;
-            nz += (nz / distFromOrigin) * push;
-            vx *= 0.82;
-            vy *= 0.82;
-            vz *= 0.82;
-          }
-
-          expPos[i3] = nx;
-          expPos[i3 + 1] = ny;
-          expPos[i3 + 2] = nz;
-          expVel[i3] = vx;
-          expVel[i3 + 1] = vy;
-          expVel[i3 + 2] = vz;
-        }
-        expPosAttr.needsUpdate = true;
-
-        // Apply double-pinch locked zoom (2x sensitivity) even while exploded if both hands are pinched
-        if (handDriving && hand && hand.handCount === 2 && hand.isDoublePinchZoom) {
-          if (lastDoublePinchDist !== null) {
-            const distDelta = hand.doublePinchDistance - lastDoublePinchDist;
-            targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom - distDelta * 24.0));
-          }
-          lastDoublePinchDist = hand.doublePinchDistance;
-        } else {
+          handEuler.set(smoothHandY * 1.35, smoothHandX * Math.PI, -smoothHandRoll * 0.85, 'YXZ');
+          handTargetQuat.setFromEuler(handEuler);
+          rootGroup.quaternion.slerp(handTargetQuat, Math.min(1, dt * 8.5));
           lastDoublePinchDist = null;
-        }
-      } else {
-        // Unified 4-layer core mode: hide/subtle-drift explosion cloud tightly around core
-        expOrbitAngle += dt * 0.18;
-        const cosA = Math.cos(expOrbitAngle);
-        const sinA = Math.sin(expOrbitAngle);
-        const follow = Math.min(1, dt * 6.5);
-        const yCenter = ambientRef.current ? 0 : EXP_CENTER_Y;
-        const shellScale = ambientRef.current ? 0.85 : 0.78;
-
-        expMat.opacity = ambientRef.current ? 0.22 : 0.28;
-        expMat.size = 0.036;
-
-        for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
-          const i3 = i * 3;
-          const hx = expHome[i3] * shellScale;
-          const hy = expHome[i3 + 1] * shellScale;
-          const hz = expHome[i3 + 2] * shellScale;
-          const rx = hx * cosA - hz * sinA;
-          const rz = hx * sinA + hz * cosA;
-          const ry = hy + yCenter;
-
-          expPos[i3] += (rx - expPos[i3]) * follow;
-          expPos[i3 + 1] += (ry - expPos[i3 + 1]) * follow;
-          expPos[i3 + 2] += (rz - expPos[i3 + 2]) * follow;
-          expVel[i3] = 0;
-          expVel[i3 + 1] = 0;
-          expVel[i3 + 2] = 0;
-        }
-        expPosAttr.needsUpdate = true;
-
-        reformIgnitionScale += (1.0 - reformIgnitionScale) * Math.min(1, dt * 6.5);
-        rootGroup.visible = true;
-        rootGroup.scale.setScalar(
-          Math.max(0.01, BASE_CORE_SCALE * currentCoreScale * reformIgnitionScale)
-        );
-      }
-
-      // Bright shockwave pulse ring on reformation re-ignition
-      if (fusionFlash > 0.01) {
-        fusionFlash = Math.max(0, fusionFlash - dt * 1.75);
-        const expand = 1 + (1 - fusionFlash) * 4.5;
-        fusionRing.scale.setScalar(expand * BASE_CORE_SCALE * 1.5);
-        fusionRingMat.opacity = fusionFlash * 0.92;
-        fusionRingMat.color.copy(liveInnerAura).lerp(sigWhiteColor, 0.55);
-        if (bloomPass) {
-          bloomPass.strength = Math.min(0.96, bloomPass.strength + fusionFlash * 0.42);
-        }
-      } else {
-        fusionRing.visible = false;
-        fusionRingMat.opacity = 0;
-      }
-
-      if (handDriving && hand && !isExploded) {
-        const handLerp = Math.min(1, dt * 7.5);
-        smoothHandX += (hand.handX - smoothHandX) * handLerp;
-        smoothHandY += (hand.handY - smoothHandY) * handLerp;
-        smoothHandRoll += (hand.handRoll - smoothHandRoll) * handLerp;
-
-        handEuler.set(smoothHandY * 1.35, smoothHandX * Math.PI, -smoothHandRoll * 0.85, 'YXZ');
-        handTargetQuat.setFromEuler(handEuler);
-        rootGroup.quaternion.slerp(handTargetQuat, Math.min(1, dt * 8.5));
-
-        // Precision zoom rule (2x sensitivity, range 1.4..13.0):
-        // - 1 hand visible -> strictly rotate X/Y/Z (NO zoom)
-        // - 2 hands visible -> zoom ONLY when BOTH hands have thumb+index pinched (< 0.065)
-        //   pulling pinched hands apart zooms IN; bringing closer together zooms OUT.
-        if (hand.handCount === 2 && hand.isDoublePinchZoom) {
+        } else if (hand.handCount === 2 && hand.isDoublePinchZoom) {
           if (lastDoublePinchDist !== null) {
             const distDelta = hand.doublePinchDistance - lastDoublePinchDist;
             targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom - distDelta * 24.0));
@@ -1392,9 +1081,7 @@ export function JarvisHologram3D({
         angVelY = 0;
         angVelZ = 0;
       } else {
-        if (!isExploded) {
-          lastDoublePinchDist = null;
-        }
+        lastDoublePinchDist = null;
         if (!isDragging) {
           const speedMag = Math.abs(angVelX) + Math.abs(angVelY) + Math.abs(angVelZ);
           if (speedMag > 0.0001) {

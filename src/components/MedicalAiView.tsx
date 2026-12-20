@@ -665,9 +665,6 @@ export function MedicalAiView({
             ambient={hasUserMessages}
             handTargetRef={handControl.gestureTargetRef}
             activeThemeColorRef={activeThemeColorRef}
-            isCoreSplitRef={handControl.isCoreSplitRef}
-            isExplodedRef={handControl.isExplodedRef}
-            openPalmHoldMsRef={handControl.openPalmHoldMsRef}
           />
         </div>
 
@@ -680,15 +677,12 @@ export function MedicalAiView({
           ambient={hasUserMessages}
         />
 
-        {/* Optional Tiny Corner Dual-Tracker HUD Preview (Hands + Eye-Sync + 5s Reform) */}
+        {/* Optional Tiny Corner Dual-Tracker HUD Preview (Hands + Eye-Sync) */}
         <HandTrackingHudPreview
           enabled={handControl.enabled}
           status={handControl.status}
-          isSplit={handControl.isSplit}
-          isExploded={handControl.isExploded}
           doublePinchActive={handControl.doublePinchActive}
           eyeSyncActive={handControl.eyeSyncActive}
-          reformingSeconds={handControl.reformingSeconds}
           errorMessage={handControl.errorMessage}
           videoRef={handControl.videoRef}
           overlayCanvasRef={handControl.overlayCanvasRef}
