@@ -36,6 +36,7 @@ import {
   stopMedicalSpeech,
 } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { useMedPlusBootAudio } from '../utils/medPlusBootAudio';
 import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import { HandTrackingHudPreview } from './HandTrackingHudPreview';
@@ -184,6 +185,7 @@ export function MedicalAiView({
 
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
+  useMedPlusBootAudio(muted, hasUserMessages);
   const coreRevealed = bootStage === 'ready' || hasUserMessages;
   const jarvisState: JarvisCoreState = loading
     ? 'thinking'
@@ -655,7 +657,7 @@ export function MedicalAiView({
           }`}
           style={{
             opacity: coreRevealed ? 1 : 0,
-            transition: 'opacity 1200ms ease-out',
+            transition: 'opacity 1400ms ease-out',
           }}
         >
           <JarvisHologram3D

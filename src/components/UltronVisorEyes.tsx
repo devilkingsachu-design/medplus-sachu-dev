@@ -26,8 +26,8 @@ function hexToRgba(hex: string, alpha: number): string {
  * Clean, minimalist, borderless glowing slanted eyes on pure pitch black (#000000).
  * Reads live `activeThemeColorRef.current.cssHex` directly every animation frame (zero stale closure).
  *
- * - Stage 1 (0.0s -> 2.2s): opens slowly from a thin horizontal line (scaleY: 0.04, dim)
- *   to full height (scaleY: 1, full glow) over 2.2s cubic-bezier(0.22, 1, 0.36, 1).
+ * - Stage 1 (0.0s -> 4.0s): opens slowly from a thin horizontal laser line (scaleY: 0.03, dim)
+ *   to full height (scaleY: 1, full glow) over 4.0s cubic-bezier(0.22, 1, 0.36, 1).
  * - When `faceActiveRef.current === true`, pauses idle auto-blinks and writes live
  *   `leftEyeOpenRef.current` / `rightEyeOpenRef.current` directly to each eye's DOM
  *   `transform: scaleY(...)` on every animation frame for 1:1 blink mirroring.
@@ -71,7 +71,7 @@ export function UltronVisorEyes({
   rightOpenPropRef.current = rightEyeOpenRef;
   faceActivePropRef.current = faceActiveRef;
 
-  // Stage 1: Exact 0.0s -> 2.2s smooth opening sequence
+  // Stage 1: Exact 0.0s -> 4.0s smooth opening sequence
   useEffect(() => {
     let raf1 = 0;
     let raf2 = 0;
@@ -82,7 +82,7 @@ export function UltronVisorEyes({
         setWakePhase('opening');
         readyTimer = window.setTimeout(() => {
           setWakePhase('ready');
-        }, 2200);
+        }, 4000);
       });
     });
 
@@ -204,16 +204,16 @@ export function UltronVisorEyes({
 
   const eyeScaleY =
     wakePhase === 'closed'
-      ? 0.04
+      ? 0.03
       : isBlinking
-        ? 0.04
+        ? 0.03
         : isActive
           ? 0.8
           : 1.0;
 
   const isWaking = wakePhase === 'closed' || wakePhase === 'opening';
   const eyeTransition = isWaking
-    ? 'transform 2.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 2.2s cubic-bezier(0.22, 1, 0.36, 1), filter 2.2s cubic-bezier(0.22, 1, 0.36, 1)'
+    ? 'transform 4.0s cubic-bezier(0.22, 1, 0.36, 1), opacity 4.0s cubic-bezier(0.22, 1, 0.36, 1), filter 4.0s cubic-bezier(0.22, 1, 0.36, 1)'
     : isBlinking
       ? 'transform 95ms cubic-bezier(0.4, 0, 0.2, 1), opacity 95ms ease'
       : 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease, filter 380ms ease';

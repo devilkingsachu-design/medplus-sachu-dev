@@ -30,7 +30,7 @@ interface CoreStateMotion {
   haloOpacity: number;
 }
 
-const BASE_CORE_SCALE = 0.72;
+const BASE_CORE_SCALE = 0.56;
 const EXP_CENTER_Y = -0.14;
 const EXPLOSION_PARTICLE_COUNT = 1800;
 
@@ -186,8 +186,8 @@ function buildLimeMicroLatticePoints(count: number): THREE.BufferGeometry {
   const cBright = new THREE.Color(SIG_LIME_BRIGHT);
   const cTmp = new THREE.Color();
 
-  // Concentric stepped turbine bands
-  const bandRadii = [0.98, 1.12, 1.24, 1.38, 1.50];
+  // Expanded concentric stepped turbine bands spanning r = 1.05 to 2.25
+  const bandRadii = [1.08, 1.28, 1.48, 1.68, 1.88, 2.06, 2.22];
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
@@ -195,42 +195,42 @@ function buildLimeMicroLatticePoints(count: number): THREE.BufferGeometry {
     let x = 0;
     let y = 0;
     let z = 0;
-    let brightness = 0.45 + Math.random() * 0.55;
+    let brightness = 0.48 + Math.random() * 0.52;
 
     if (mode < 4) {
-      // Stepped toroidal turbine bands (dense equatorial & mid-latitude concentric rings)
+      // Stepped toroidal turbine bands (dense concentric rings across r = 1.08..2.22)
       const bandIdx = i % bandRadii.length;
-      const bandR = bandRadii[bandIdx] + (Math.random() - 0.5) * 0.055;
+      const bandR = bandRadii[bandIdx] + (Math.random() - 0.5) * 0.06;
       const theta = Math.random() * Math.PI * 2;
-      const latBand = (bandIdx - 2) * 0.23 + (Math.random() - 0.5) * 0.14;
+      const latBand = (bandIdx - 3) * 0.16 + (Math.random() - 0.5) * 0.11;
       const ringR = bandR * Math.cos(latBand);
       x = Math.cos(theta) * ringR;
       y = Math.sin(latBand) * bandR;
       z = Math.sin(theta) * ringR;
-      brightness = 0.55 + Math.random() * 0.45;
+      brightness = 0.58 + Math.random() * 0.42;
     } else if (mode < 7) {
-      // Thick spherical mechanical micro-lattice mesh grid (quantized latitude/longitude clusters)
-      const latSteps = 18;
-      const lonSteps = 44;
-      const lat = ((Math.floor(Math.random() * latSteps) + 0.5) / latSteps - 0.5) * Math.PI * 0.88;
+      // Precision spherical micro-lattice grid (quantized latitude/longitude clusters, r = 1.06..2.24)
+      const latSteps = 20;
+      const lonSteps = 56;
+      const lat = ((Math.floor(Math.random() * latSteps) + 0.5) / latSteps - 0.5) * Math.PI * 0.86;
       const lon = (Math.floor(Math.random() * lonSteps) / lonSteps) * Math.PI * 2;
-      const r = 1.04 + Math.random() * 0.46;
-      const jitter = 0.025;
+      const r = 1.06 + Math.random() * 1.18;
+      const jitter = 0.022;
       x = Math.cos(lat) * Math.cos(lon) * r + (Math.random() - 0.5) * jitter;
       y = Math.sin(lat) * r + (Math.random() - 0.5) * jitter;
       z = Math.cos(lat) * Math.sin(lon) * r + (Math.random() - 0.5) * jitter;
-      brightness = 0.35 + Math.random() * 0.58;
+      brightness = 0.36 + Math.random() * 0.60;
     } else {
-      // Torus cross-section volume halo wrapping the core
-      const majorR = 1.24;
-      const minorR = 0.18 + Math.random() * 0.20;
+      // Wide radial torus volume shell keeping a clean dark gap inside r = 1.05
+      const majorR = 1.65;
+      const minorR = 0.22 + Math.random() * 0.36;
       const u = Math.random() * Math.PI * 2;
       const v = Math.random() * Math.PI * 2;
-      const r = majorR + Math.cos(v) * minorR;
+      const r = Math.max(1.05, Math.min(2.25, majorR + Math.cos(v) * minorR));
       x = Math.cos(u) * r;
-      y = Math.sin(v) * minorR * 1.35;
+      y = Math.sin(v) * minorR * 1.12;
       z = Math.sin(u) * r;
-      brightness = 0.42 + Math.random() * 0.52;
+      brightness = 0.44 + Math.random() * 0.52;
     }
 
     positions[i3] = x;
@@ -619,9 +619,9 @@ export function JarvisHologram3D({
     scene.add(rootGroup);
 
     // =========================================================================
-    // LAYER 1: Blinding White-Hot Center (#ffffff)
+    // LAYER 1: Compact Pinpoint White-Hot Center (radius = 0.28, #ffffff)
     // =========================================================================
-    const whiteCoreGeo = track(new THREE.SphereGeometry(0.40, 36, 36));
+    const whiteCoreGeo = track(new THREE.SphereGeometry(0.28, 36, 36));
     const whiteCoreMat = track(
       new THREE.MeshBasicMaterial({
         color: SIG_WHITE,
@@ -637,28 +637,29 @@ export function JarvisHologram3D({
         map: softGlowTex,
         color: SIG_WHITE,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     const whiteCoreSprite = new THREE.Sprite(whiteCoreSpriteMat);
-    whiteCoreSprite.scale.set(1.22, 1.22, 1);
+    whiteCoreSprite.scale.set(0.72, 0.72, 1);
     rootGroup.add(whiteCoreSprite);
 
-    const corePointLight = new THREE.PointLight(SIG_VIOLET_INNER, 2.2, 12);
+    const corePointLight = new THREE.PointLight(SIG_VIOLET_INNER, 1.8, 10);
     rootGroup.add(corePointLight);
 
     // =========================================================================
-    // LAYER 2: Violet-Magenta Plasma Aura (#c084fc & #9333ea Additive Shells)
+    // LAYER 2: Tight Translucent Violet-Magenta Halo (r = 0.45 / 0.68, opacity = 0.38)
+    // Clean dark gap separates the inner halo from the outer lime turbine shell (r = 1.05..2.25)
     // =========================================================================
-    const innerAuraGeo = track(new THREE.SphereGeometry(0.64, 36, 36));
-    const innerAuraMat = track(createPlasmaAuraShaderMaterial(SIG_VIOLET_INNER, 0.72, 1.8));
+    const innerAuraGeo = track(new THREE.SphereGeometry(0.45, 36, 36));
+    const innerAuraMat = track(createPlasmaAuraShaderMaterial(SIG_VIOLET_INNER, 0.38, 2.0));
     const innerAuraShell = new THREE.Mesh(innerAuraGeo, innerAuraMat);
     rootGroup.add(innerAuraShell);
 
-    const outerAuraGeo = track(new THREE.SphereGeometry(0.90, 36, 36));
-    const outerAuraMat = track(createPlasmaAuraShaderMaterial(SIG_VIOLET_OUTER, 0.54, 2.35));
+    const outerAuraGeo = track(new THREE.SphereGeometry(0.68, 36, 36));
+    const outerAuraMat = track(createPlasmaAuraShaderMaterial(SIG_VIOLET_OUTER, 0.38, 2.65));
     const outerAuraShell = new THREE.Mesh(outerAuraGeo, outerAuraMat);
     rootGroup.add(outerAuraShell);
 
@@ -667,13 +668,13 @@ export function JarvisHologram3D({
         map: softGlowTex,
         color: SIG_VIOLET_INNER,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.24,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     const purpleHaloSprite = new THREE.Sprite(purpleHaloMat);
-    purpleHaloSprite.scale.set(2.85, 2.85, 1);
+    purpleHaloSprite.scale.set(1.42, 1.42, 1);
     rootGroup.add(purpleHaloSprite);
 
     const deepPurpleHaloMat = track(
@@ -681,31 +682,31 @@ export function JarvisHologram3D({
         map: softGlowTex,
         color: SIG_VIOLET_OUTER,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.16,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     const deepPurpleHaloSprite = new THREE.Sprite(deepPurpleHaloMat);
-    deepPurpleHaloSprite.scale.set(3.85, 3.85, 1);
+    deepPurpleHaloSprite.scale.set(1.88, 1.88, 1);
     rootGroup.add(deepPurpleHaloSprite);
 
     // =========================================================================
-    // LAYER 3: Dense Olive-Lime Mechanical Micro-Lattice Shell (#a3e635/#bef264)
+    // LAYER 3: Expanded Olive-Lime Mechanical Turbine Shell (r = 1.05..2.25)
+    // 6,500 ultra-fine micro-particles (size = 0.016) + concentric circuit arcs & radial spokes
     // =========================================================================
     const latticeGroup = new THREE.Group();
     rootGroup.add(latticeGroup);
 
-    // 3,800 fine glowing lime-olive micro-particles across stepped concentric bands
-    const latticePointsGeo = track(buildLimeMicroLatticePoints(3800));
+    const latticePointsGeo = track(buildLimeMicroLatticePoints(6500));
     const latticePointsMat = track(
       new THREE.PointsMaterial({
         map: crispParticleTex,
         color: 0xffffff,
         vertexColors: true,
-        size: 0.044,
+        size: 0.016,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         sizeAttenuation: true,
@@ -714,14 +715,16 @@ export function JarvisHologram3D({
     const latticePoints = new THREE.Points(latticePointsGeo, latticePointsMat);
     latticeGroup.add(latticePoints);
 
-    // Concentric stepped turbine band set A (equatorial + mid-latitude bands with radial circuit ticks)
+    // Concentric circuit wireframe arcs (r = 1.08 .. 2.22) with radial ticks
     const bandGroupA = new THREE.Group();
     const bandGeoA = track(
       buildSteppedTurbineWireframe([
-        { radius: 1.06, yOffset: 0.0, segs: 96, dashRatio: 0.68, tickCount: 48, tickLen: 0.11 },
-        { radius: 1.24, yOffset: 0.08, segs: 108, dashRatio: 0.62, tickCount: 64, tickLen: 0.13 },
-        { radius: 1.24, yOffset: -0.08, segs: 108, dashRatio: 0.62, tickCount: 64, tickLen: 0.13 },
-        { radius: 1.44, yOffset: 0.0, segs: 120, dashRatio: 0.56, tickCount: 72, tickLen: 0.15 },
+        { radius: 1.08, yOffset: 0.0, segs: 120, dashRatio: 0.72, tickCount: 60, tickLen: 0.09 },
+        { radius: 1.32, yOffset: 0.07, segs: 132, dashRatio: 0.64, tickCount: 72, tickLen: 0.11 },
+        { radius: 1.56, yOffset: -0.07, segs: 144, dashRatio: 0.60, tickCount: 84, tickLen: 0.12 },
+        { radius: 1.82, yOffset: 0.0, segs: 156, dashRatio: 0.54, tickCount: 96, tickLen: 0.13 },
+        { radius: 2.08, yOffset: 0.05, segs: 168, dashRatio: 0.48, tickCount: 96, tickLen: 0.14 },
+        { radius: 2.22, yOffset: 0.0, segs: 180, dashRatio: 0.42, tickCount: 72, tickLen: 0.10 },
       ])
     );
     const bandMatA = track(
@@ -729,23 +732,58 @@ export function JarvisHologram3D({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.76,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     bandGroupA.add(new THREE.LineSegments(bandGeoA, bandMatA));
+
+    // Crisp radial spoke lines connecting inner ring (1.05) across to outer turbine ring (2.22)
+    const spokeVerts: number[] = [];
+    const spokeColors: number[] = [];
+    const spokeColorBase = new THREE.Color(SIG_LIME);
+    const spokeColorBright = new THREE.Color(SIG_LIME_BRIGHT);
+    const spokeCount = 48;
+    for (let s = 0; s < spokeCount; s++) {
+      const ang = (s / spokeCount) * Math.PI * 2;
+      const isMajor = s % 4 === 0;
+      const rStart = isMajor ? 1.05 : 1.32;
+      const rEnd = isMajor ? 2.22 : 1.98;
+      const yTilt = isMajor ? 0.0 : Math.sin(ang * 3) * 0.14;
+      spokeVerts.push(
+        Math.cos(ang) * rStart, yTilt, Math.sin(ang) * rStart,
+        Math.cos(ang) * rEnd, -yTilt, Math.sin(ang) * rEnd
+      );
+      const col = isMajor ? spokeColorBright : spokeColorBase;
+      const a = isMajor ? 0.62 : 0.30;
+      spokeColors.push(col.r * a, col.g * a, col.b * a, col.r * (a * 0.45), col.g * (a * 0.45), col.b * (a * 0.45));
+    }
+    const spokeGeo = track(new THREE.BufferGeometry());
+    spokeGeo.setAttribute('position', new THREE.Float32BufferAttribute(spokeVerts, 3));
+    spokeGeo.setAttribute('color', new THREE.Float32BufferAttribute(spokeColors, 3));
+    const spokeMat = track(
+      new THREE.LineBasicMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    bandGroupA.add(new THREE.LineSegments(spokeGeo, spokeMat));
     latticeGroup.add(bandGroupA);
 
-    // Stepped turbine band set B (tilted counter-rotating concentric bands & vertical meridian struts)
+    // Stepped tilted turbine band set B & vertical meridian struts
     const bandGroupB = new THREE.Group();
     const bandGeoB = track(
       buildSteppedTurbineWireframe([
-        { radius: 1.18, yOffset: 0.36, segs: 84, dashRatio: 0.52, tiltX: 0.14, tickCount: 36, tickLen: 0.09 },
-        { radius: 1.18, yOffset: -0.36, segs: 84, dashRatio: 0.52, tiltX: -0.14, tickCount: 36, tickLen: 0.09 },
-        { radius: 1.38, yOffset: 0.24, segs: 96, dashRatio: 0.50, tiltZ: 0.22, tickCount: 40, tickLen: 0.11 },
-        { radius: 1.38, yOffset: -0.24, segs: 96, dashRatio: 0.50, tiltZ: -0.22, tickCount: 40, tickLen: 0.11 },
-        { radius: 1.56, yOffset: 0.0, segs: 108, dashRatio: 0.44, tiltX: 0.36, tiltZ: -0.26, tickCount: 48, tickLen: 0.12 },
+        { radius: 1.24, yOffset: 0.34, segs: 108, dashRatio: 0.54, tiltX: 0.16, tickCount: 44, tickLen: 0.08 },
+        { radius: 1.24, yOffset: -0.34, segs: 108, dashRatio: 0.54, tiltX: -0.16, tickCount: 44, tickLen: 0.08 },
+        { radius: 1.66, yOffset: 0.24, segs: 128, dashRatio: 0.48, tiltZ: 0.24, tickCount: 52, tickLen: 0.10 },
+        { radius: 1.66, yOffset: -0.24, segs: 128, dashRatio: 0.48, tiltZ: -0.24, tickCount: 52, tickLen: 0.10 },
+        { radius: 2.02, yOffset: 0.0, segs: 144, dashRatio: 0.42, tiltX: 0.34, tiltZ: -0.26, tickCount: 60, tickLen: 0.11 },
       ])
     );
     const bandMatB = track(
@@ -753,20 +791,20 @@ export function JarvisHologram3D({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.64,
+        opacity: 0.60,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     bandGroupB.add(new THREE.LineSegments(bandGeoB, bandMatB));
 
-    const meridianGeo = track(buildMeridianStrutsGeometry(36, 1.16, 1.36));
+    const meridianGeo = track(buildMeridianStrutsGeometry(42, 1.18, 1.92));
     const meridianMat = track(
       new THREE.LineBasicMaterial({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.52,
+        opacity: 0.46,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -778,12 +816,12 @@ export function JarvisHologram3D({
     // LAYER 4: 3 Tilted Purple Orbital Ellipses (#a855f7) + 2 Electron Nodes Each
     // =========================================================================
     const orbitConfigs = [
-      { rx: 2.28, rz: 1.24, rot: [0.34, 0.28, 0.42] as const, speed: 0.92, phaseOffset: 0.0 },
-      { rx: 2.40, rz: 1.32, rot: [-0.48, 0.88, -0.58] as const, speed: -0.76, phaseOffset: 1.1 },
-      { rx: 2.16, rz: 1.18, rot: [0.74, -0.62, 0.18] as const, speed: 1.08, phaseOffset: 2.3 },
+      { rx: 2.78, rz: 1.48, rot: [0.34, 0.28, 0.42] as const, speed: 0.92, phaseOffset: 0.0 },
+      { rx: 2.94, rz: 1.58, rot: [-0.48, 0.88, -0.58] as const, speed: -0.76, phaseOffset: 1.1 },
+      { rx: 2.66, rz: 1.42, rot: [0.74, -0.62, 0.18] as const, speed: 1.08, phaseOffset: 2.3 },
     ];
 
-    const electronNodeGeo = track(new THREE.SphereGeometry(0.058, 16, 16));
+    const electronNodeGeo = track(new THREE.SphereGeometry(0.035, 14, 14));
     const electronCoreMat = track(
       new THREE.MeshBasicMaterial({
         color: SIG_WHITE,
@@ -854,10 +892,10 @@ export function JarvisHologram3D({
         const core = new THREE.Mesh(electronNodeGeo, electronCoreMat);
         node.add(core);
         const innerHalo = new THREE.Sprite(electronGlowMat);
-        innerHalo.scale.set(0.28, 0.28, 1);
+        innerHalo.scale.set(0.14, 0.14, 1);
         node.add(innerHalo);
         const outerHalo = new THREE.Sprite(electronOuterGlowMat);
-        outerHalo.scale.set(0.54, 0.54, 1);
+        outerHalo.scale.set(0.25, 0.25, 1);
         node.add(outerHalo);
         oGroup.add(node);
         return node;
@@ -1066,11 +1104,11 @@ export function JarvisHologram3D({
       // Smooth breathing pulse for Layer 1 & Layer 2
       const pulse = 1 + Math.sin(elapsed * cfg.pulseFreq) * cfg.pulseAmp + speechSurge * 0.45;
       whiteCoreMesh.scale.setScalar(pulse);
-      whiteCoreSprite.scale.setScalar(1.16 + pulse * 0.16);
-      innerAuraShell.scale.setScalar(0.98 + pulse * 0.05);
-      outerAuraShell.scale.setScalar(0.98 + pulse * 0.07);
-      purpleHaloMat.opacity = Math.min(0.62, currentHaloOpacity + speechSurge * 0.28);
-      deepPurpleHaloMat.opacity = Math.min(0.52, currentHaloOpacity * 0.82 + speechSurge * 0.22);
+      whiteCoreSprite.scale.setScalar(0.64 + pulse * 0.10);
+      innerAuraShell.scale.setScalar(0.98 + pulse * 0.04);
+      outerAuraShell.scale.setScalar(0.98 + pulse * 0.05);
+      purpleHaloMat.opacity = Math.min(0.38, currentHaloOpacity * 0.58 + speechSurge * 0.16);
+      deepPurpleHaloMat.opacity = Math.min(0.28, currentHaloOpacity * 0.42 + speechSurge * 0.12);
 
       // Layer 3: Counter-rotating stepped olive-lime mechanical micro-lattice turbine
       latticePoints.rotation.y += dt * currentLatticeSpeed * 0.72;

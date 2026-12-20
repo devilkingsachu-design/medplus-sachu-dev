@@ -3,17 +3,17 @@ import type { JarvisCoreState } from './JarvisCoreOrb';
 
 /**
  * 2-stage cinematic boot sequence stages:
- * - 'waking' (0.0s -> 2.2s): Clean borderless slanted eyes open from thin horizontal line (scaleY: 0.04);
+ * - 'waking' (0.0s -> 4.0s): Clean borderless slanted eyes open from thin horizontal line (scaleY: 0.03);
  *                            "WAKING UP MEDPLUS..." pulses below; 3D plasma core invisible (opacity: 0)
- * - 'ready'  (2.2s -> ∞   ): "WAKING UP MEDPLUS..." unmounts instantly; 3D plasma core smoothly
- *                            fades in from opacity 0 -> 1 over 1.2s ease-out behind/below the eyes
+ * - 'ready'  (4.0s -> ∞   ): "WAKING UP MEDPLUS..." unmounts instantly; 3D plasma core smoothly
+ *                            fades in from opacity 0 -> 1 over 1.4s ease-out behind/below the eyes
  */
 export type MedPlusBootStage = 'waking' | 'ready';
 
-export const BOOT_STAGE_2_MS = 2200;
+export const BOOT_STAGE_2_MS = 4000;
 
 /**
- * Manages the exact 2.2s startup timeline on mount.
+ * Manages the exact 4.0s startup timeline on mount.
  * If the user immediately submits a prompt (e.g., via voice wake-word),
  * fast-forwards cleanly to 'ready' so the core blends into the ambient background.
  */
