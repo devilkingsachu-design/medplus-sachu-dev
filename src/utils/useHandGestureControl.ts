@@ -17,6 +17,14 @@ export interface SingleHandPose {
   roll: number;
   /** Normalized thumb-to-index pinch openness in [0, 1] (0 = pinched/zoom out, 1 = wide/zoom in) */
   pinchOpenness: number;
+  /** Raw thumb-to-index normalized distance between landmark[4] and landmark[8] */
+  pinchDist: number;
+  /** True when thumb tip (4) and index tip (8) are pinched together (< 0.065) */
+  isPinched: boolean;
+  /** Midpoint between thumb tip (4) and index tip (8) in normalized coordinates */
+  pinchMidX: number;
+  pinchMidY: number;
+  pinchMidZ: number;
   /** Raw landmark[9].x in [0, 1] */
   palmXRaw: number;
   /** Raw landmark[9].y in [0, 1] */
@@ -38,6 +46,10 @@ export interface HandGestureTarget {
   rightHand: SingleHandPose | null;
   /** 2D distance between landmark[9] palm centers when 2 hands are visible */
   palmDistance: number;
+  /** True ONLY when 2 hands are visible AND both have thumb+index pinched (< 0.065) */
+  isDoublePinchZoom: boolean;
+  /** 3D distance between the two pinched hands' pinch midpoints */
+  doublePinchDistance: number;
   /** Persistent sticky split / exploded flag */
   isSplit: boolean;
   /** True while particles are exploded and free-floating */
@@ -59,8 +71,10 @@ const HAND_LANDMARKER_MODEL_URL =
 const FACE_LANDMARKER_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
-// 2-hand pull-apart explosion threshold on landmark[9] palm distance
+// 2-hand pull-apart explosion threshold on landmark[9] palm distance (ignored while double-pinch zoom is locked)
 export const SPLIT_PALM_DISTANCE_THRESHOLD = 0.32;
+// Normalized thumb-tip (landmark[4]) to index-tip (landmark[8]) threshold required on BOTH hands for zoom lock
+export const DOUBLE_PINCH_THRESHOLD = 0.065;
 // Continuous open-palm reformation duration
 export const REFORM_HOLD_DURATION_MS = 5000;
 // Short grace window before clearing eye-sync or open-palm timer on single dropped frame
@@ -125,10 +139,14 @@ function extractHandPose(hand: NormalizedLandmark[]): SingleHandPose {
   const dyKnuckle = hand[17].y - hand[5].y;
   const roll = clamp(Math.atan2(dyKnuckle, dxKnuckle), -0.95, 0.95);
 
-  // Thumb-to-index pinch distance (landmark[4] to landmark[8]) normalized by palm size
+  // Thumb-to-index pinch distance (landmark[4] to landmark[8])
   const pinchDist = Math.hypot(hand[4].x - hand[8].x, hand[4].y - hand[8].y);
   const palmSize = Math.max(0.08, dist2D(hand[0], hand[9]));
   const pinchOpenness = clamp((pinchDist / palmSize - 0.2) / 0.95, 0, 1);
+  const isPinched = pinchDist < DOUBLE_PINCH_THRESHOLD;
+  const pinchMidX = (hand[4].x + hand[8].x) * 0.5;
+  const pinchMidY = (hand[4].y + hand[8].y) * 0.5;
+  const pinchMidZ = ((hand[4].z ?? 0) + (hand[8].z ?? 0)) * 0.5;
 
   return {
     x: normX,
@@ -136,6 +154,11 @@ function extractHandPose(hand: NormalizedLandmark[]): SingleHandPose {
     z: normZ,
     roll,
     pinchOpenness,
+    pinchDist,
+    isPinched,
+    pinchMidX,
+    pinchMidY,
+    pinchMidZ,
     palmXRaw: hand[9].x,
     palmYRaw: hand[9].y,
     isOpenPalm: detectOpenPalm(hand),
@@ -148,7 +171,8 @@ function drawHandSkeletons(
   height: number,
   hands: NormalizedLandmark[][],
   isExploded: boolean,
-  openPalmFlags: boolean[]
+  openPalmFlags: boolean[],
+  isDoublePinchZoom: boolean
 ) {
   ctx.clearRect(0, 0, width, height);
   if (hands.length === 0) return;
@@ -156,18 +180,42 @@ function drawHandSkeletons(
   const px = (lm: NormalizedLandmark) => (1 - lm.x) * width;
   const py = (lm: NormalizedLandmark) => lm.y * height;
 
-  // Draw energy link bridge between both palm centers (landmark[9]) when 2 hands are detected
+  // Draw energy link bridge between both hands when 2 hands are detected
   if (hands.length >= 2) {
     ctx.save();
-    ctx.setLineDash(isExploded ? [4, 4] : []);
-    ctx.lineWidth = isExploded ? 1.2 : 2.0;
-    ctx.strokeStyle = isExploded
-      ? 'rgba(0, 240, 255, 0.55)'
-      : 'rgba(255, 245, 245, 0.85)';
-    ctx.beginPath();
-    ctx.moveTo(px(hands[0][9]), py(hands[0][9]));
-    ctx.lineTo(px(hands[1][9]), py(hands[1][9]));
-    ctx.stroke();
+    if (isDoublePinchZoom) {
+      // Bright cyan-white locked beam between the two pinched thumb+index anchors
+      const ax = (px(hands[0][4]) + px(hands[0][8])) * 0.5;
+      const ay = (py(hands[0][4]) + py(hands[0][8])) * 0.5;
+      const bx = (px(hands[1][4]) + px(hands[1][8])) * 0.5;
+      const by = (py(hands[1][4]) + py(hands[1][8])) * 0.5;
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.95)';
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.beginPath();
+      ctx.arc(ax, ay, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx, by, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.setLineDash(isExploded ? [4, 4] : []);
+      ctx.lineWidth = isExploded ? 1.2 : 1.8;
+      ctx.strokeStyle = isExploded
+        ? 'rgba(0, 240, 255, 0.55)'
+        : 'rgba(255, 245, 245, 0.65)';
+      ctx.beginPath();
+      ctx.moveTo(px(hands[0][9]), py(hands[0][9]));
+      ctx.lineTo(px(hands[1][9]), py(hands[1][9]));
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -176,14 +224,27 @@ function drawHandSkeletons(
     if (hand.length < 21) continue;
 
     const isOpen = openPalmFlags[h] ?? false;
-    const boneColor = isExploded
-      ? isOpen
-        ? 'rgba(16, 185, 129, 0.92)'
-        : h === 0
-          ? 'rgba(0, 240, 255, 0.84)'
-          : 'rgba(255, 107, 53, 0.84)'
-      : 'rgba(255, 77, 77, 0.78)';
-    const dotColor = isExploded ? (isOpen ? '#10b981' : h === 0 ? '#00f0ff' : '#ff6b35') : '#ff1e1e';
+    const pinchDist = Math.hypot(hand[4].x - hand[8].x, hand[4].y - hand[8].y);
+    const isPinched = pinchDist < DOUBLE_PINCH_THRESHOLD;
+
+    const boneColor = isDoublePinchZoom
+      ? 'rgba(0, 240, 255, 0.92)'
+      : isExploded
+        ? isOpen
+          ? 'rgba(16, 185, 129, 0.92)'
+          : h === 0
+            ? 'rgba(0, 240, 255, 0.84)'
+            : 'rgba(255, 107, 53, 0.84)'
+        : 'rgba(255, 77, 77, 0.78)';
+    const dotColor = isDoublePinchZoom
+      ? '#00f0ff'
+      : isExploded
+        ? isOpen
+          ? '#10b981'
+          : h === 0
+            ? '#00f0ff'
+            : '#ff6b35'
+        : '#ff1e1e';
 
     ctx.lineWidth = 1.4;
     ctx.strokeStyle = boneColor;
@@ -195,13 +256,12 @@ function drawHandSkeletons(
     ctx.stroke();
 
     // Thumb-to-index pinch laser connector
-    const pinchDist = Math.hypot(hand[4].x - hand[8].x, hand[4].y - hand[8].y);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = isOpen
-      ? 'rgba(16, 185, 129, 0.95)'
-      : pinchDist > 0.08
-        ? 'rgba(255, 255, 255, 0.9)'
-        : 'rgba(245, 158, 11, 0.95)';
+    ctx.lineWidth = isPinched ? 2.0 : 1.4;
+    ctx.strokeStyle = isPinched
+      ? 'rgba(0, 240, 255, 0.98)'
+      : isOpen
+        ? 'rgba(16, 185, 129, 0.95)'
+        : 'rgba(255, 255, 255, 0.65)';
     ctx.beginPath();
     ctx.moveTo(px(hand[4]), py(hand[4]));
     ctx.lineTo(px(hand[8]), py(hand[8]));
@@ -214,11 +274,11 @@ function drawHandSkeletons(
       ctx.arc(
         px(hand[i]),
         py(hand[i]),
-        isPalmCenter ? 3.5 : isPinchTip ? 2.8 : 1.5,
+        isPalmCenter ? 3.5 : isPinchTip ? (isPinched ? 3.6 : 2.8) : 1.5,
         0,
         Math.PI * 2
       );
-      ctx.fillStyle = isPinchTip || isPalmCenter ? '#ffffff' : dotColor;
+      ctx.fillStyle = isPinchTip && isPinched ? '#00f0ff' : isPinchTip || isPalmCenter ? '#ffffff' : dotColor;
       ctx.fill();
     }
   }
@@ -230,6 +290,7 @@ export function useHandGestureControl() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSplit, setIsSplit] = useState(false);
   const [isExploded, setIsExploded] = useState(false);
+  const [doublePinchActive, setDoublePinchActive] = useState(false);
   const [eyeSyncActive, setEyeSyncActive] = useState(false);
   const [reformingSeconds, setReformingSeconds] = useState(0);
 
@@ -246,6 +307,7 @@ export function useHandGestureControl() {
   const lastOpenPalmAtRef = useRef<number>(0);
   const lastHudReformStepRef = useRef<number>(-1);
   const eyeSyncActiveRef = useRef<boolean>(false);
+  const doublePinchActiveRef = useRef<boolean>(false);
 
   // Dedicated high-frequency refs written every frame directly by FaceLandmarker
   const leftEyeOpenRef = useRef<number>(1.0);
@@ -268,6 +330,8 @@ export function useHandGestureControl() {
     leftHand: null,
     rightHand: null,
     palmDistance: 0,
+    isDoublePinchZoom: false,
+    doublePinchDistance: 0,
     isSplit: false,
     isExploded: false,
     openPalmHoldMs: 0,
@@ -331,6 +395,7 @@ export function useHandGestureControl() {
     lastHudReformStepRef.current = -1;
 
     eyeSyncActiveRef.current = false;
+    doublePinchActiveRef.current = false;
     faceActiveRef.current = false;
     leftEyeOpenRef.current = 1.0;
     rightEyeOpenRef.current = 1.0;
@@ -345,6 +410,8 @@ export function useHandGestureControl() {
     t.leftHand = null;
     t.rightHand = null;
     t.palmDistance = 0;
+    t.isDoublePinchZoom = false;
+    t.doublePinchDistance = 0;
     t.isSplit = false;
     t.isExploded = false;
     t.openPalmHoldMs = 0;
@@ -366,6 +433,7 @@ export function useHandGestureControl() {
       setStatus('off');
       setIsSplit(false);
       setIsExploded(false);
+      setDoublePinchActive(false);
       setEyeSyncActive(false);
       setReformingSeconds(0);
       setErrorMessage(null);
@@ -574,10 +642,16 @@ export function useHandGestureControl() {
               target.leftHand = null;
               target.rightHand = null;
               target.palmDistance = 0;
+              target.isDoublePinchZoom = false;
+              target.doublePinchDistance = 0;
               target.openPalmDetected = false;
               target.isSplit = isCoreSplitRef.current;
               target.isExploded = isExplodedRef.current;
 
+              if (doublePinchActiveRef.current) {
+                doublePinchActiveRef.current = false;
+                setDoublePinchActive(false);
+              }
               if (ctx && canvas) {
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
               }
@@ -590,6 +664,7 @@ export function useHandGestureControl() {
               const isLeftSide = pose.x <= 0;
               openPalmDetected = pose.isOpenPalm;
 
+              // Single hand strictly rotates X/Y/Z — never zooms
               target.active = true;
               target.handCount = 1;
               target.handX = pose.x;
@@ -599,10 +674,16 @@ export function useHandGestureControl() {
               target.leftHand = isLeftSide ? pose : null;
               target.rightHand = isLeftSide ? null : pose;
               target.palmDistance = 0;
+              target.isDoublePinchZoom = false;
+              target.doublePinchDistance = 0;
               target.openPalmDetected = openPalmDetected;
               target.isSplit = isCoreSplitRef.current;
               target.isExploded = isExplodedRef.current;
 
+              if (doublePinchActiveRef.current) {
+                doublePinchActiveRef.current = false;
+                setDoublePinchActive(false);
+              }
               if (ctx && canvas) {
                 drawHandSkeletons(
                   ctx,
@@ -610,7 +691,8 @@ export function useHandGestureControl() {
                   canvas.height,
                   detectedHands,
                   isExplodedRef.current,
-                  [pose.isOpenPalm]
+                  [pose.isOpenPalm],
+                  false
                 );
               }
               if (statusRef.current !== 'locked') {
@@ -632,8 +714,18 @@ export function useHandGestureControl() {
                 sorted[0][9].y - sorted[1][9].y
               );
 
-              // Trigger full free-particle explosion when 2 hands pull apart (> 0.32)
-              if (!isExplodedRef.current && palmDistance > SPLIT_PALM_DISTANCE_THRESHOLD) {
+              // Double-pinch zoom lock: BOTH hands must have thumb[4] + index[8] distance < 0.065
+              const isDoublePinchZoom = leftPose.isPinched && rightPose.isPinched;
+              const doublePinchDistance = isDoublePinchZoom
+                ? Math.hypot(
+                    leftPose.pinchMidX - rightPose.pinchMidX,
+                    leftPose.pinchMidY - rightPose.pinchMidY,
+                    (leftPose.pinchMidZ - rightPose.pinchMidZ) * 0.5
+                  )
+                : 0;
+
+              // Only trigger 2-hand pull-apart free-particle explosion when NOT double-pinch zoom locked
+              if (!isDoublePinchZoom && !isExplodedRef.current && palmDistance > SPLIT_PALM_DISTANCE_THRESHOLD) {
                 isExplodedRef.current = true;
                 isCoreSplitRef.current = true;
                 openPalmHoldMsRef.current = 0;
@@ -642,11 +734,18 @@ export function useHandGestureControl() {
                 setIsSplit(true);
               }
 
+              if (isDoublePinchZoom !== doublePinchActiveRef.current) {
+                doublePinchActiveRef.current = isDoublePinchZoom;
+                setDoublePinchActive(isDoublePinchZoom);
+              }
+
               target.active = true;
               target.handCount = 2;
               target.leftHand = leftPose;
               target.rightHand = rightPose;
               target.palmDistance = palmDistance;
+              target.isDoublePinchZoom = isDoublePinchZoom;
+              target.doublePinchDistance = doublePinchDistance;
               target.openPalmDetected = openPalmDetected;
               target.isSplit = isCoreSplitRef.current;
               target.isExploded = isExplodedRef.current;
@@ -662,7 +761,8 @@ export function useHandGestureControl() {
                   canvas.height,
                   sorted,
                   isExplodedRef.current,
-                  [leftPose.isOpenPalm, rightPose.isOpenPalm]
+                  [leftPose.isOpenPalm, rightPose.isOpenPalm],
+                  isDoublePinchZoom
                 );
               }
               if (statusRef.current !== 'locked') {
@@ -754,6 +854,7 @@ export function useHandGestureControl() {
     status,
     isSplit,
     isExploded,
+    doublePinchActive,
     eyeSyncActive,
     reformingSeconds,
     errorMessage,

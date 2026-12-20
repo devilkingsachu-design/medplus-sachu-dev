@@ -6,6 +6,7 @@ interface HandTrackingHudPreviewProps {
   status: HandTrackingStatus;
   isSplit?: boolean;
   isExploded?: boolean;
+  doublePinchActive?: boolean;
   eyeSyncActive?: boolean;
   reformingSeconds?: number;
   errorMessage: string | null;
@@ -24,6 +25,7 @@ export function HandTrackingHudPreview({
   status,
   isSplit = false,
   isExploded = false,
+  doublePinchActive = false,
   eyeSyncActive = false,
   reformingSeconds = 0,
   errorMessage,
@@ -38,39 +40,45 @@ export function HandTrackingHudPreview({
   const isReforming = isExploded && reformingSeconds > 0.05;
   const reformPct = Math.min(100, Math.max(0, (reformingSeconds / 5.0) * 100));
 
-  const label = isReforming
-    ? `REFORMING CORE // ${reformingSeconds.toFixed(1)}s -> 5.0s`
-    : isExploded
-      ? 'PARTICLE FIELD // FREE'
-      : isSplit
-        ? 'DUAL CORE // SPLIT'
-        : status === 'locked'
-          ? 'HAND TRACKING // LOCKED'
-          : status === 'scanning'
-            ? 'HAND TRACKING // SCANNING'
-            : status === 'error'
-              ? 'HAND TRACKING // OFFLINE'
-              : 'HAND TRACKING // INIT';
+  const label = doublePinchActive
+    ? 'PINCH ZOOM // LOCKED'
+    : isReforming
+      ? `REFORMING CORE // ${reformingSeconds.toFixed(1)}s -> 5.0s`
+      : isExploded
+        ? 'PARTICLE FIELD // FREE'
+        : isSplit
+          ? 'DUAL CORE // SPLIT'
+          : status === 'locked'
+            ? 'HAND TRACKING // LOCKED'
+            : status === 'scanning'
+              ? 'HAND TRACKING // SCANNING'
+              : status === 'error'
+                ? 'HAND TRACKING // OFFLINE'
+                : 'HAND TRACKING // INIT';
 
-  const borderClass = isReforming
-    ? 'border-emerald-400/80 shadow-[0_0_18px_rgba(16,185,129,0.36)]'
-    : isExploded || isSplit
-      ? 'border-[#00f0ff]/75 shadow-[0_0_18px_rgba(0,240,255,0.34)]'
-      : isLocked
-        ? 'border-[#ff1e1e]/70 shadow-[0_0_18px_rgba(255,30,30,0.34)]'
-        : isError
-          ? 'border-amber-500/60 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
-          : 'border-[#1E293B] shadow-[0_0_14px_rgba(0,0,0,0.75)]';
+  const borderClass = doublePinchActive
+    ? 'border-[#00f0ff]/85 shadow-[0_0_20px_rgba(0,240,255,0.42)]'
+    : isReforming
+      ? 'border-emerald-400/80 shadow-[0_0_18px_rgba(16,185,129,0.36)]'
+      : isExploded || isSplit
+        ? 'border-[#00f0ff]/75 shadow-[0_0_18px_rgba(0,240,255,0.34)]'
+        : isLocked
+          ? 'border-[#ff1e1e]/70 shadow-[0_0_18px_rgba(255,30,30,0.34)]'
+          : isError
+            ? 'border-amber-500/60 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
+            : 'border-[#1E293B] shadow-[0_0_14px_rgba(0,0,0,0.75)]';
 
-  const dotClass = isReforming
-    ? 'bg-emerald-400 shadow-[0_0_8px_#10b981]'
-    : isExploded || isSplit
-      ? 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff]'
-      : isLocked
-        ? 'bg-[#ff1e1e] shadow-[0_0_8px_#ff1e1e]'
-        : isError
-          ? 'bg-amber-400'
-          : 'bg-[#ff6b35]/80';
+  const dotClass = doublePinchActive
+    ? 'bg-[#00f0ff] shadow-[0_0_10px_#00f0ff]'
+    : isReforming
+      ? 'bg-emerald-400 shadow-[0_0_8px_#10b981]'
+      : isExploded || isSplit
+        ? 'bg-[#00f0ff] shadow-[0_0_8px_#00f0ff]'
+        : isLocked
+          ? 'bg-[#ff1e1e] shadow-[0_0_8px_#ff1e1e]'
+          : isError
+            ? 'bg-amber-400'
+            : 'bg-[#ff6b35]/80';
 
   return (
     <div
@@ -82,15 +90,17 @@ export function HandTrackingHudPreview({
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
         <span
           className={`text-[8px] font-mono font-semibold tracking-[0.07em] uppercase truncate ${
-            isReforming
-              ? 'text-emerald-300'
-              : isExploded || isSplit
-                ? 'text-[#00f0ff]'
-                : isLocked
-                  ? 'text-[#ff6b6b]'
-                  : isError
-                    ? 'text-amber-300'
-                    : 'text-slate-300'
+            doublePinchActive
+              ? 'text-[#00f0ff]'
+              : isReforming
+                ? 'text-emerald-300'
+                : isExploded || isSplit
+                  ? 'text-[#00f0ff]'
+                  : isLocked
+                    ? 'text-[#ff6b6b]'
+                    : isError
+                      ? 'text-amber-300'
+                      : 'text-slate-300'
           }`}
         >
           {label}
@@ -156,10 +166,12 @@ export function HandTrackingHudPreview({
       </div>
 
       {/* Micro gesture legend */}
-      {(isLocked || isExploded || isSplit) && (
+      {(isLocked || isExploded || isSplit || doublePinchActive) && (
         <div className="px-2 py-1 border-t border-white/10 bg-black/95 flex items-center justify-between gap-1 text-[7px] font-mono tracking-wider uppercase text-slate-300/85">
-          <span>{isExploded ? 'Open Palm 5s: Reform' : 'Pull 2 hands: Explode'}</span>
-          <span>{isExploded ? 'Move: Pull' : 'Pinch: Zoom'}</span>
+          <span>{isExploded ? 'Open Palm 5s: Reform' : '1H: Rotate'}</span>
+          <span className={doublePinchActive ? 'text-[#00f0ff] font-semibold' : ''}>
+            2H Pinch: Zoom
+          </span>
         </div>
       )}
     </div>

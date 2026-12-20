@@ -686,6 +686,7 @@ export function MedicalAiView({
           status={handControl.status}
           isSplit={handControl.isSplit}
           isExploded={handControl.isExploded}
+          doublePinchActive={handControl.doublePinchActive}
           eyeSyncActive={handControl.eyeSyncActive}
           reformingSeconds={handControl.reformingSeconds}
           errorMessage={handControl.errorMessage}

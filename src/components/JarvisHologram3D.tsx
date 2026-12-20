@@ -186,8 +186,8 @@ function buildLimeMicroLatticePoints(count: number): THREE.BufferGeometry {
   const cBright = new THREE.Color(SIG_LIME_BRIGHT);
   const cTmp = new THREE.Color();
 
-  // Expanded concentric stepped turbine bands spanning r = 1.05 to 2.25
-  const bandRadii = [1.08, 1.28, 1.48, 1.68, 1.88, 2.06, 2.22];
+  // Expanded concentric stepped turbine bands spanning r = 1.05 to 3.60
+  const bandRadii = [1.08, 1.32, 1.56, 1.82, 2.08, 2.34, 2.60, 2.86, 3.12, 3.36, 3.58];
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
@@ -195,42 +195,42 @@ function buildLimeMicroLatticePoints(count: number): THREE.BufferGeometry {
     let x = 0;
     let y = 0;
     let z = 0;
-    let brightness = 0.48 + Math.random() * 0.52;
+    let brightness = 0.46 + Math.random() * 0.54;
 
     if (mode < 4) {
-      // Stepped toroidal turbine bands (dense concentric rings across r = 1.08..2.22)
+      // Stepped toroidal turbine bands (dense concentric rings across r = 1.08..3.58)
       const bandIdx = i % bandRadii.length;
-      const bandR = bandRadii[bandIdx] + (Math.random() - 0.5) * 0.06;
+      const bandR = bandRadii[bandIdx] + (Math.random() - 0.5) * 0.08;
       const theta = Math.random() * Math.PI * 2;
-      const latBand = (bandIdx - 3) * 0.16 + (Math.random() - 0.5) * 0.11;
+      const latBand = (bandIdx - 5) * 0.10 + (Math.random() - 0.5) * 0.12;
       const ringR = bandR * Math.cos(latBand);
       x = Math.cos(theta) * ringR;
       y = Math.sin(latBand) * bandR;
       z = Math.sin(theta) * ringR;
-      brightness = 0.58 + Math.random() * 0.42;
+      brightness = 0.54 + Math.random() * 0.46;
     } else if (mode < 7) {
-      // Precision spherical micro-lattice grid (quantized latitude/longitude clusters, r = 1.06..2.24)
-      const latSteps = 20;
-      const lonSteps = 56;
-      const lat = ((Math.floor(Math.random() * latSteps) + 0.5) / latSteps - 0.5) * Math.PI * 0.86;
+      // Precision spherical micro-lattice grid (quantized latitude/longitude clusters, r = 1.06..3.60)
+      const latSteps = 26;
+      const lonSteps = 72;
+      const lat = ((Math.floor(Math.random() * latSteps) + 0.5) / latSteps - 0.5) * Math.PI * 0.88;
       const lon = (Math.floor(Math.random() * lonSteps) / lonSteps) * Math.PI * 2;
-      const r = 1.06 + Math.random() * 1.18;
-      const jitter = 0.022;
+      const r = 1.06 + Math.random() * 2.54;
+      const jitter = 0.026;
       x = Math.cos(lat) * Math.cos(lon) * r + (Math.random() - 0.5) * jitter;
       y = Math.sin(lat) * r + (Math.random() - 0.5) * jitter;
       z = Math.cos(lat) * Math.sin(lon) * r + (Math.random() - 0.5) * jitter;
-      brightness = 0.36 + Math.random() * 0.60;
+      brightness = 0.34 + Math.random() * 0.62;
     } else {
-      // Wide radial torus volume shell keeping a clean dark gap inside r = 1.05
-      const majorR = 1.65;
-      const minorR = 0.22 + Math.random() * 0.36;
+      // Wide radial torus volume shell keeping a clean dark gap inside r = 1.05 up to r = 3.60
+      const majorR = 2.32;
+      const minorR = 0.32 + Math.random() * 0.94;
       const u = Math.random() * Math.PI * 2;
       const v = Math.random() * Math.PI * 2;
-      const r = Math.max(1.05, Math.min(2.25, majorR + Math.cos(v) * minorR));
+      const r = Math.max(1.05, Math.min(3.60, majorR + Math.cos(v) * minorR));
       x = Math.cos(u) * r;
-      y = Math.sin(v) * minorR * 1.12;
+      y = Math.sin(v) * minorR * 0.92;
       z = Math.sin(u) * r;
-      brightness = 0.44 + Math.random() * 0.52;
+      brightness = 0.40 + Math.random() * 0.54;
     }
 
     positions[i3] = x;
@@ -459,8 +459,8 @@ export function JarvisHologram3D({
     camera.position.set(0, 0, 6.2);
 
     // Unlimited 360° Quaternion free-rotation state
-    const MIN_ZOOM = 2.0;
-    const MAX_ZOOM = 10.5;
+    const MIN_ZOOM = 1.4;
+    const MAX_ZOOM = 13.0;
     let targetZoom = 6.2;
     let currentZoom = 6.2;
     let isDragging = false;
@@ -482,6 +482,7 @@ export function JarvisHologram3D({
     let smoothHandX = 0;
     let smoothHandY = 0;
     let smoothHandRoll = 0;
+    let lastDoublePinchDist: number | null = null;
 
     const rootGroupRefHolder: { group: THREE.Group | null } = { group: null };
 
@@ -692,13 +693,13 @@ export function JarvisHologram3D({
     rootGroup.add(deepPurpleHaloSprite);
 
     // =========================================================================
-    // LAYER 3: Expanded Olive-Lime Mechanical Turbine Shell (r = 1.05..2.25)
-    // 6,500 ultra-fine micro-particles (size = 0.016) + concentric circuit arcs & radial spokes
+    // LAYER 3: Expanded Olive-Lime Mechanical Turbine Shell (r = 1.05..3.60)
+    // 13,500 ultra-fine micro-particles (size = 0.016) + outer circuit arcs & radial ticks
     // =========================================================================
     const latticeGroup = new THREE.Group();
     rootGroup.add(latticeGroup);
 
-    const latticePointsGeo = track(buildLimeMicroLatticePoints(6500));
+    const latticePointsGeo = track(buildLimeMicroLatticePoints(13500));
     const latticePointsMat = track(
       new THREE.PointsMaterial({
         map: crispParticleTex,
@@ -715,16 +716,19 @@ export function JarvisHologram3D({
     const latticePoints = new THREE.Points(latticePointsGeo, latticePointsMat);
     latticeGroup.add(latticePoints);
 
-    // Concentric circuit wireframe arcs (r = 1.08 .. 2.22) with radial ticks
+    // Concentric circuit wireframe arcs (r = 1.08 .. 3.58) with radial harmonic ticks
     const bandGroupA = new THREE.Group();
     const bandGeoA = track(
       buildSteppedTurbineWireframe([
         { radius: 1.08, yOffset: 0.0, segs: 120, dashRatio: 0.72, tickCount: 60, tickLen: 0.09 },
-        { radius: 1.32, yOffset: 0.07, segs: 132, dashRatio: 0.64, tickCount: 72, tickLen: 0.11 },
-        { radius: 1.56, yOffset: -0.07, segs: 144, dashRatio: 0.60, tickCount: 84, tickLen: 0.12 },
-        { radius: 1.82, yOffset: 0.0, segs: 156, dashRatio: 0.54, tickCount: 96, tickLen: 0.13 },
-        { radius: 2.08, yOffset: 0.05, segs: 168, dashRatio: 0.48, tickCount: 96, tickLen: 0.14 },
-        { radius: 2.22, yOffset: 0.0, segs: 180, dashRatio: 0.42, tickCount: 72, tickLen: 0.10 },
+        { radius: 1.38, yOffset: 0.07, segs: 132, dashRatio: 0.64, tickCount: 72, tickLen: 0.11 },
+        { radius: 1.68, yOffset: -0.07, segs: 144, dashRatio: 0.60, tickCount: 84, tickLen: 0.12 },
+        { radius: 1.98, yOffset: 0.0, segs: 156, dashRatio: 0.56, tickCount: 96, tickLen: 0.13 },
+        { radius: 2.30, yOffset: 0.06, segs: 168, dashRatio: 0.52, tickCount: 108, tickLen: 0.14 },
+        { radius: 2.62, yOffset: -0.06, segs: 180, dashRatio: 0.48, tickCount: 108, tickLen: 0.15 },
+        { radius: 2.94, yOffset: 0.04, segs: 192, dashRatio: 0.44, tickCount: 120, tickLen: 0.16 },
+        { radius: 3.26, yOffset: -0.04, segs: 204, dashRatio: 0.40, tickCount: 120, tickLen: 0.15 },
+        { radius: 3.56, yOffset: 0.0, segs: 216, dashRatio: 0.36, tickCount: 144, tickLen: 0.14 },
       ])
     );
     const bandMatA = track(
@@ -732,32 +736,32 @@ export function JarvisHologram3D({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.76,
+        opacity: 0.72,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     bandGroupA.add(new THREE.LineSegments(bandGeoA, bandMatA));
 
-    // Crisp radial spoke lines connecting inner ring (1.05) across to outer turbine ring (2.22)
+    // Crisp radial spoke lines connecting inner ring (1.05) across to outer turbine ring (3.58)
     const spokeVerts: number[] = [];
     const spokeColors: number[] = [];
     const spokeColorBase = new THREE.Color(SIG_LIME);
     const spokeColorBright = new THREE.Color(SIG_LIME_BRIGHT);
-    const spokeCount = 48;
+    const spokeCount = 60;
     for (let s = 0; s < spokeCount; s++) {
       const ang = (s / spokeCount) * Math.PI * 2;
-      const isMajor = s % 4 === 0;
-      const rStart = isMajor ? 1.05 : 1.32;
-      const rEnd = isMajor ? 2.22 : 1.98;
-      const yTilt = isMajor ? 0.0 : Math.sin(ang * 3) * 0.14;
+      const isMajor = s % 5 === 0;
+      const rStart = isMajor ? 1.05 : 1.48;
+      const rEnd = isMajor ? 3.58 : 3.12;
+      const yTilt = isMajor ? 0.0 : Math.sin(ang * 4) * 0.18;
       spokeVerts.push(
         Math.cos(ang) * rStart, yTilt, Math.sin(ang) * rStart,
         Math.cos(ang) * rEnd, -yTilt, Math.sin(ang) * rEnd
       );
       const col = isMajor ? spokeColorBright : spokeColorBase;
-      const a = isMajor ? 0.62 : 0.30;
-      spokeColors.push(col.r * a, col.g * a, col.b * a, col.r * (a * 0.45), col.g * (a * 0.45), col.b * (a * 0.45));
+      const a = isMajor ? 0.56 : 0.26;
+      spokeColors.push(col.r * a, col.g * a, col.b * a, col.r * (a * 0.42), col.g * (a * 0.42), col.b * (a * 0.42));
     }
     const spokeGeo = track(new THREE.BufferGeometry());
     spokeGeo.setAttribute('position', new THREE.Float32BufferAttribute(spokeVerts, 3));
@@ -767,7 +771,7 @@ export function JarvisHologram3D({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.64,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -775,15 +779,17 @@ export function JarvisHologram3D({
     bandGroupA.add(new THREE.LineSegments(spokeGeo, spokeMat));
     latticeGroup.add(bandGroupA);
 
-    // Stepped tilted turbine band set B & vertical meridian struts
+    // Stepped tilted outer turbine band set B & vertical meridian struts (spanning 1.36..3.42)
     const bandGroupB = new THREE.Group();
     const bandGeoB = track(
       buildSteppedTurbineWireframe([
-        { radius: 1.24, yOffset: 0.34, segs: 108, dashRatio: 0.54, tiltX: 0.16, tickCount: 44, tickLen: 0.08 },
-        { radius: 1.24, yOffset: -0.34, segs: 108, dashRatio: 0.54, tiltX: -0.16, tickCount: 44, tickLen: 0.08 },
-        { radius: 1.66, yOffset: 0.24, segs: 128, dashRatio: 0.48, tiltZ: 0.24, tickCount: 52, tickLen: 0.10 },
-        { radius: 1.66, yOffset: -0.24, segs: 128, dashRatio: 0.48, tiltZ: -0.24, tickCount: 52, tickLen: 0.10 },
-        { radius: 2.02, yOffset: 0.0, segs: 144, dashRatio: 0.42, tiltX: 0.34, tiltZ: -0.26, tickCount: 60, tickLen: 0.11 },
+        { radius: 1.36, yOffset: 0.36, segs: 108, dashRatio: 0.54, tiltX: 0.16, tickCount: 44, tickLen: 0.08 },
+        { radius: 1.36, yOffset: -0.36, segs: 108, dashRatio: 0.54, tiltX: -0.16, tickCount: 44, tickLen: 0.08 },
+        { radius: 2.08, yOffset: 0.28, segs: 140, dashRatio: 0.48, tiltZ: 0.24, tickCount: 64, tickLen: 0.11 },
+        { radius: 2.08, yOffset: -0.28, segs: 140, dashRatio: 0.48, tiltZ: -0.24, tickCount: 64, tickLen: 0.11 },
+        { radius: 2.82, yOffset: 0.16, segs: 168, dashRatio: 0.42, tiltX: 0.28, tiltZ: -0.22, tickCount: 72, tickLen: 0.13 },
+        { radius: 2.82, yOffset: -0.16, segs: 168, dashRatio: 0.42, tiltX: -0.28, tiltZ: 0.22, tickCount: 72, tickLen: 0.13 },
+        { radius: 3.42, yOffset: 0.0, segs: 196, dashRatio: 0.38, tiltX: 0.36, tiltZ: -0.28, tickCount: 84, tickLen: 0.14 },
       ])
     );
     const bandMatB = track(
@@ -791,20 +797,20 @@ export function JarvisHologram3D({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.60,
+        opacity: 0.56,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     bandGroupB.add(new THREE.LineSegments(bandGeoB, bandMatB));
 
-    const meridianGeo = track(buildMeridianStrutsGeometry(42, 1.18, 1.92));
+    const meridianGeo = track(buildMeridianStrutsGeometry(54, 1.24, 3.22));
     const meridianMat = track(
       new THREE.LineBasicMaterial({
         color: 0xffffff,
         vertexColors: true,
         transparent: true,
-        opacity: 0.46,
+        opacity: 0.42,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -813,12 +819,12 @@ export function JarvisHologram3D({
     latticeGroup.add(bandGroupB);
 
     // =========================================================================
-    // LAYER 4: 3 Tilted Purple Orbital Ellipses (#a855f7) + 2 Electron Nodes Each
+    // LAYER 4: 3 Tilted Purple Orbital Ellipses (#a855f7, rx = 3.75, rz = 1.75) + 2 Electron Nodes Each
     // =========================================================================
     const orbitConfigs = [
-      { rx: 2.78, rz: 1.48, rot: [0.34, 0.28, 0.42] as const, speed: 0.92, phaseOffset: 0.0 },
-      { rx: 2.94, rz: 1.58, rot: [-0.48, 0.88, -0.58] as const, speed: -0.76, phaseOffset: 1.1 },
-      { rx: 2.66, rz: 1.42, rot: [0.74, -0.62, 0.18] as const, speed: 1.08, phaseOffset: 2.3 },
+      { rx: 3.75, rz: 1.75, rot: [0.34, 0.28, 0.42] as const, speed: 0.92, phaseOffset: 0.0 },
+      { rx: 3.86, rz: 1.82, rot: [-0.48, 0.88, -0.58] as const, speed: -0.76, phaseOffset: 1.1 },
+      { rx: 3.68, rz: 1.69, rot: [0.74, -0.62, 0.18] as const, speed: 1.08, phaseOffset: 2.3 },
     ];
 
     const electronNodeGeo = track(new THREE.SphereGeometry(0.035, 14, 14));
@@ -1296,8 +1302,15 @@ export function JarvisHologram3D({
         }
         expPosAttr.needsUpdate = true;
 
-        if (handDriving && hand && !ambientRef.current) {
-          targetZoom += (6.6 - targetZoom) * Math.min(1, dt * 3.0);
+        // Apply double-pinch locked zoom (2x sensitivity) even while exploded if both hands are pinched
+        if (handDriving && hand && hand.handCount === 2 && hand.isDoublePinchZoom) {
+          if (lastDoublePinchDist !== null) {
+            const distDelta = hand.doublePinchDistance - lastDoublePinchDist;
+            targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom - distDelta * 24.0));
+          }
+          lastDoublePinchDist = hand.doublePinchDistance;
+        } else {
+          lastDoublePinchDist = null;
         }
       } else {
         // Unified 4-layer core mode: hide/subtle-drift explosion cloud tightly around core
@@ -1361,24 +1374,40 @@ export function JarvisHologram3D({
         handTargetQuat.setFromEuler(handEuler);
         rootGroup.quaternion.slerp(handTargetQuat, Math.min(1, dt * 8.5));
 
-        const desiredHandZoom = 9.2 - hand.pinchOpenness * (9.2 - 2.6);
-        targetZoom += (desiredHandZoom - targetZoom) * Math.min(1, dt * 6.5);
+        // Precision zoom rule (2x sensitivity, range 1.4..13.0):
+        // - 1 hand visible -> strictly rotate X/Y/Z (NO zoom)
+        // - 2 hands visible -> zoom ONLY when BOTH hands have thumb+index pinched (< 0.065)
+        //   pulling pinched hands apart zooms IN; bringing closer together zooms OUT.
+        if (hand.handCount === 2 && hand.isDoublePinchZoom) {
+          if (lastDoublePinchDist !== null) {
+            const distDelta = hand.doublePinchDistance - lastDoublePinchDist;
+            targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom - distDelta * 24.0));
+          }
+          lastDoublePinchDist = hand.doublePinchDistance;
+        } else {
+          lastDoublePinchDist = null;
+        }
 
         angVelX = 0;
         angVelY = 0;
         angVelZ = 0;
-      } else if (!isDragging) {
-        const speedMag = Math.abs(angVelX) + Math.abs(angVelY) + Math.abs(angVelZ);
-        if (speedMag > 0.0001) {
-          applyOrbDeltaRotation(angVelX, angVelY, angVelZ);
-          const damping = Math.exp(-dt * 4.4);
-          angVelX *= damping;
-          angVelY *= damping;
-          angVelZ *= damping;
-        } else {
-          angVelX = 0;
-          angVelY = 0;
-          angVelZ = 0;
+      } else {
+        if (!isExploded) {
+          lastDoublePinchDist = null;
+        }
+        if (!isDragging) {
+          const speedMag = Math.abs(angVelX) + Math.abs(angVelY) + Math.abs(angVelZ);
+          if (speedMag > 0.0001) {
+            applyOrbDeltaRotation(angVelX, angVelY, angVelZ);
+            const damping = Math.exp(-dt * 4.4);
+            angVelX *= damping;
+            angVelY *= damping;
+            angVelZ *= damping;
+          } else {
+            angVelX = 0;
+            angVelY = 0;
+            angVelZ = 0;
+          }
         }
       }
 
