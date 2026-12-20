@@ -46,6 +46,7 @@ import {
   JarvisCoreState,
 } from './JarvisCoreOrb';
 import { JarvisHologram3D } from './JarvisHologram3D';
+import { JarvisTelemetryHud } from './JarvisTelemetryHud';
 import {
   useMedPlusBootSequence,
   WakingTelemetryText,
@@ -668,6 +669,15 @@ export function MedicalAiView({
           />
         </div>
 
+        {/* Sci-Fi Cyan Telemetry HUD Frame (Corner Brackets, Top Readouts, Top-Center Pill & Bottom Line) */}
+        <JarvisTelemetryHud
+          state={jarvisState}
+          handActive={handControl.enabled}
+          coreIdLabel="CORE // MEDPLUS-VIII"
+          visible={coreRevealed}
+          ambient={hasUserMessages}
+        />
+
         {/* Optional Tiny Corner Dual-Tracker HUD Preview (Hands + Eye-Sync + 5s Reform) */}
         <HandTrackingHudPreview
           enabled={handControl.enabled}
@@ -915,23 +925,8 @@ export function MedicalAiView({
 
           {!hasUserMessages && !loading && (
             <div className="mt-auto pt-2 flex flex-col gap-4">
-              {/* Open interactive 3D viewport window — eyes & 3D core sit in the centered boot stage behind this spacer */}
-              <div className="min-h-[300px] sm:min-h-[340px] flex flex-col items-center justify-end py-2 pointer-events-none select-none">
-                <div
-                  className={`flex flex-col items-center gap-1.5 transition-opacity duration-500 ease-out ${
-                    bootStage === 'ready' ? 'opacity-100' : 'opacity-0'
-                  }`}
-                >
-                  <HudTelemetryPill
-                    prefix="JARVIS HUD"
-                    state={jarvisState}
-                    colorHex={resolvedTheme.cssHex}
-                  />
-                  <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#00C8FF]/70">
-                    Drag to rotate X / Y / Z · Pinch or scroll to zoom
-                  </span>
-                </div>
-              </div>
+              {/* Open interactive 3D viewport window — eyes, 4-layer core & telemetry HUD sit in the centered boot stage */}
+              <div className="min-h-[300px] sm:min-h-[340px] pointer-events-none select-none" />
 
               <section className="space-y-2.5 pointer-events-auto">
                 <h2 className="text-xs font-medium text-slate-400 text-center sm:text-left">
