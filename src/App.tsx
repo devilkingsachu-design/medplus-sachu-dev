@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
-import { AlertCircle, Loader2, LogOut } from 'lucide-react';
+import { AlertCircle, CreditCard, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
 import { CompetitivePyqHub } from './components/CompetitivePyqHub';
@@ -27,6 +27,7 @@ import {
   dismissWelcomeReceipt,
   ensureUserProfile,
   flushUserActiveUsage,
+  getSubscriptionBadgeLabel,
   hasActiveAccess,
   MbbsYear,
   PaymentRequestRecord,
@@ -75,6 +76,7 @@ type AppView =
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('curriculum');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [medicalAiOpen, setMedicalAiOpen] = useState(false);
   const [pendingVoicePrompt, setPendingVoicePrompt] = useState<{ id: number; text: string } | null>(null);
@@ -172,6 +174,7 @@ export default function App() {
         setPaymentRequests([]);
         setSessionsLoading(false);
         setSessionsError(null);
+        setMobileMenuOpen(false);
         setQuizModalOpen(false);
         setMedicalAiOpen(false);
         setUpgradeViewOpen(false);
@@ -409,6 +412,7 @@ export default function App() {
     setUserProfile(null);
     setStudySessions([]);
     setPaymentRequests([]);
+    setMobileMenuOpen(false);
     setQuizModalOpen(false);
     setMedicalAiOpen(false);
     setUpgradeViewOpen(false);
@@ -441,11 +445,13 @@ export default function App() {
   const handleOpenTopic = (topicId: string) => {
     setSelectedTopicId(topicId);
     setActiveView('curriculum');
+    setMobileMenuOpen(false);
   };
 
   const handleLaunch3DTarget = (target: Topic3DTarget) => {
     setActive3DTarget({ ...target });
     setActiveView('atlas3d');
+    setMobileMenuOpen(false);
   };
 
   const handleOpen3DStructure = (structureId: string) => {
@@ -455,11 +461,13 @@ export default function App() {
       caption: 'Cross-referenced structure inspection',
     });
     setActiveView('atlas3d');
+    setMobileMenuOpen(false);
   };
 
   const handleOpenImage = (imageId: string) => {
     setActiveImageId(imageId);
     setActiveView('library');
+    setMobileMenuOpen(false);
   };
 
   const handleUpdateProgress = (topicId: string, patch: Partial<TopicProgressRecord>) => {
@@ -482,6 +490,7 @@ export default function App() {
   const handleLoadSavedView = (view: SavedModelView) => {
     setPendingSavedView(view);
     setActiveView('atlas3d');
+    setMobileMenuOpen(false);
   };
 
   const handleGlobalWakeWord = useCallback((spokenQuestion?: string) => {
@@ -490,6 +499,7 @@ export default function App() {
       voicePromptSeqRef.current += 1;
       setPendingVoicePrompt({ id: voicePromptSeqRef.current, text: cleaned });
     }
+    setMobileMenuOpen(false);
     setQuizModalOpen(false);
     setUpgradeViewOpen(false);
     setMedicalAiOpen(true);
@@ -626,20 +636,25 @@ export default function App() {
     ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin Dashboard' }] : []),
   ];
 
+  const subscriptionBadgeLabel = getSubscriptionBadgeLabel(userProfile);
+
   return (
-    <div className="min-h-screen min-w-[1280px] flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 h-16 bg-white border-b border-slate-200 px-5 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 h-16 bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between gap-3 lg:gap-5">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
-          onClick={() => setActiveView('curriculum')}
-          className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-teal-700 rounded"
+          onClick={() => {
+            setActiveView('curriculum');
+            setMobileMenuOpen(false);
+          }}
+          className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-teal-700 rounded"
         >
           MedPlus Sachu
         </button>
 
-        {/* Zone 2: Single-Line Text Navigation Links (always visible desktop bar) */}
-        <nav className="flex items-center gap-3.5 text-[13px] font-medium overflow-x-auto min-w-0">
+        {/* Zone 2: Single-Line Text Navigation Links */}
+        <nav className="hidden md:flex items-center gap-3 lg:gap-4 text-xs lg:text-[13px] font-medium overflow-x-auto min-w-0">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
             if (item.id === 'gptAstra') {
@@ -683,29 +698,126 @@ export default function App() {
             onSignIn={handleGoogleSignIn}
             onSignOut={handleSignOut}
             onUpdateMbbsYear={handleUpdateMbbsYear}
-            onOpenStudyTimer={() => setActiveView('study')}
-            onOpenUpgradePlans={() => setUpgradeViewOpen(true)}
-            onViewReceipt={() => setReceiptModalOpen(true)}
+            onOpenStudyTimer={() => {
+              setActiveView('study');
+              setMobileMenuOpen(false);
+            }}
+            onOpenUpgradePlans={() => {
+              setUpgradeViewOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            onViewReceipt={() => {
+              setReceiptModalOpen(true);
+              setMobileMenuOpen(false);
+            }}
           />
           <button
             type="button"
             onClick={() => void handleSignOut()}
             title="Sign Out"
             aria-label="Sign Out"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
+            <span className="hidden 2xl:inline">Sign Out</span>
           </button>
-          <PWAInstallButton compact className="inline-flex" />
+          <PWAInstallButton compact className="hidden sm:inline-flex" />
           <button
             onClick={() => setQuizModalOpen(true)}
-            className="inline-flex px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             Launch Quiz
           </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label="Toggle navigation menu"
+            className="md:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
         </div>
       </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="md:hidden bg-white border-b border-slate-200 px-4 py-3 space-y-2 z-30">
+          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+            <span className="font-medium text-slate-600">Plan Status</span>
+            <span className="font-semibold text-teal-800">{subscriptionBadgeLabel}</span>
+          </div>
+          {navItems.map((item) => {
+            const isActive = activeView === item.id;
+            if (item.id === 'gptAstra') {
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setActiveView(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-2 w-full text-left px-3 py-2 rounded-lg text-sm font-semibold border transition-all ${
+                    isActive
+                      ? 'bg-[#121629] text-purple-100 border-purple-400 shadow-[0_0_16px_rgba(168,85,247,0.4)]'
+                      : 'bg-gradient-to-r from-[#121629] to-indigo-950 text-purple-200 border-purple-400/50'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-purple-300 shadow-[0_0_8px_rgba(216,180,254,0.9)]" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            }
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveView(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`block w-full text-left px-3 py-2 rounded-lg text-sm font-medium ${
+                  isActive
+                    ? 'bg-teal-50 text-teal-900 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setUpgradeViewOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center justify-center gap-2 w-full px-3 py-2 text-sm font-semibold text-teal-900 bg-teal-50 border border-teal-200 rounded-lg"
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>Upgrade / Plans</span>
+          </button>
+          <button
+            onClick={() => {
+              setQuizModalOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            className="w-full px-3 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg"
+          >
+            Launch Quiz
+          </button>
+          <PWAInstallButton className="w-full" />
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              void handleSignOut();
+            }}
+            className="flex items-center justify-center gap-2 w-full px-3 py-2 text-sm font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      )}
 
       {/* Main Content Workspace */}
       <main className="flex-1">

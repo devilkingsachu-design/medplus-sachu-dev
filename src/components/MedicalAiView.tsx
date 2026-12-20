@@ -213,6 +213,22 @@ export function MedicalAiView({
     activeThemeColorRef.current.cssHex = resolvedTheme.cssHex;
   }, [resolvedTheme.primaryHex, resolvedTheme.secondaryHex, resolvedTheme.cssHex]);
 
+  // Switch viewport to Desktop Mode ONLY while MedicalAiView is open; restore mobile viewport on exit
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) return;
+    const count = Number(document.documentElement.dataset.aiDesktopCount || '0') + 1;
+    document.documentElement.dataset.aiDesktopCount = String(count);
+    meta.setAttribute('content', 'width=1280, initial-scale=0.35, maximum-scale=5.0');
+    return () => {
+      const next = Math.max(0, Number(document.documentElement.dataset.aiDesktopCount || '1') - 1);
+      document.documentElement.dataset.aiDesktopCount = String(next);
+      if (next === 0) {
+        meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
+      }
+    };
+  }, []);
+
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
