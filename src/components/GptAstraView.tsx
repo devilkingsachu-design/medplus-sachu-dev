@@ -40,10 +40,12 @@ import {
 } from '../utils/astraClient';
 import { speakMedicalText, stopMedicalSpeech } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { useHumanAssemblyAudio } from '../utils/humanAssemblyAudio';
 import { useMedPlusBootAudio } from '../utils/medPlusBootAudio';
 import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import { HandTrackingHudPreview } from './HandTrackingHudPreview';
+import { HumanHologram3D } from './HumanHologram3D';
 import {
   HudCornerBrackets,
   HudTelemetryPill,
@@ -227,12 +229,15 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
   );
   const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
+  const [hologramMode, setHologramMode] = useState<'core' | 'human'>('core');
+  const [humanAssemblyKey, setHumanAssemblyKey] = useState(0);
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const handControl = useHandGestureControl();
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
-  useMedPlusBootAudio(muted, hasUserMessages);
+  useMedPlusBootAudio(muted, hasUserMessages || hologramMode === 'human');
+  useHumanAssemblyAudio(hologramMode === 'human', muted, humanAssemblyKey);
   const coreRevealed = bootStage === 'ready' || hasUserMessages;
   const astraCoreState: JarvisCoreState =
     loading || preparingMedia
@@ -543,6 +548,41 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Selectable Hologram Mode Switcher: Core | Human */}
+            <div
+              role="group"
+              aria-label="Hologram mode"
+              className="inline-flex items-center rounded-lg border border-indigo-400/25 bg-[#121629] p-0.5 shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => setHologramMode('core')}
+                aria-pressed={hologramMode === 'core'}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold uppercase tracking-[0.08em] transition-colors whitespace-nowrap ${
+                  hologramMode === 'core'
+                    ? 'bg-[#00e5ff]/20 text-[#00e5ff] shadow-[0_0_10px_rgba(0,229,255,0.3)]'
+                    : 'text-indigo-200/70 hover:text-white'
+                }`}
+              >
+                Core
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHologramMode('human');
+                  setHumanAssemblyKey((k) => k + 1);
+                }}
+                aria-pressed={hologramMode === 'human'}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold uppercase tracking-[0.08em] transition-colors whitespace-nowrap ${
+                  hologramMode === 'human'
+                    ? 'bg-[#00e5ff]/20 text-[#00e5ff] shadow-[0_0_10px_rgba(0,229,255,0.3)]'
+                    : 'text-indigo-200/70 hover:text-white'
+                }`}
+              >
+                Human
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handControl.toggleEnabled}
@@ -724,32 +764,46 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
 
       {/* Main Conversation Workspace with Clean Borderless Eyes -> Smooth 3D Core Fade-In -> Ambient Stage */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
-        {/* 3D Plasma Core: invisible (opacity: 0) during Stage 1, smoothly fades in 0% -> 100% over 1.2s ease-out at 2.2s */}
-        <div
-          className={`absolute inset-0 z-0 ${
-            !coreRevealed || hasUserMessages
-              ? 'pointer-events-none [&_*]:!pointer-events-none'
-              : 'pointer-events-auto'
-          }`}
-          style={{
-            opacity: coreRevealed ? 1 : 0,
-            transition: 'opacity 1400ms ease-out',
-          }}
-        >
-          <JarvisHologram3D
+        {/* 3D Hologram Stage: Existing Jarvis Core OR 3D Topographic Wireframe Human */}
+        {hologramMode === 'human' ? (
+          <HumanHologram3D
             state={astraCoreState}
             ambient={hasUserMessages}
+            assemblyKey={humanAssemblyKey}
+            colorOverride={colorOverride}
             handTargetRef={handControl.gestureTargetRef}
             activeThemeColorRef={activeThemeColorRef}
+            leftEyeOpenRef={handControl.leftEyeOpenRef}
+            rightEyeOpenRef={handControl.rightEyeOpenRef}
+            faceActiveRef={handControl.faceActiveRef}
           />
-        </div>
+        ) : (
+          <div
+            className={`absolute inset-0 z-0 ${
+              !coreRevealed || hasUserMessages
+                ? 'pointer-events-none [&_*]:!pointer-events-none'
+                : 'pointer-events-auto'
+            }`}
+            style={{
+              opacity: coreRevealed ? 1 : 0,
+              transition: 'opacity 1400ms ease-out',
+            }}
+          >
+            <JarvisHologram3D
+              state={astraCoreState}
+              ambient={hasUserMessages}
+              handTargetRef={handControl.gestureTargetRef}
+              activeThemeColorRef={activeThemeColorRef}
+            />
+          </div>
+        )}
 
         {/* Sci-Fi Cyan Telemetry HUD Frame (Corner Brackets, Top Readouts, Top-Center Pill & Bottom Line) */}
         <JarvisTelemetryHud
           state={astraCoreState}
           handActive={handControl.enabled}
-          coreIdLabel="CORE // MEDPLUS-VIII"
-          visible={coreRevealed}
+          coreIdLabel={hologramMode === 'human' ? 'TOPOGRAPHY // HUMAN-I' : 'CORE // MEDPLUS-VIII'}
+          visible={hologramMode === 'human' ? true : coreRevealed}
           ambient={hasUserMessages}
         />
 
@@ -765,23 +819,25 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-20"
         />
 
-        {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (blends to opacity: 0.14 on first prompt) */}
-        <div
-          className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
-          style={{ opacity: hasUserMessages ? 0.14 : 1 }}
-        >
-          <UltronVisorEyes
-            state={astraCoreState}
-            cssHex={resolvedTheme.cssHex}
-            activeThemeColorRef={activeThemeColorRef}
-            leftEyeOpenRef={handControl.leftEyeOpenRef}
-            rightEyeOpenRef={handControl.rightEyeOpenRef}
-            faceActiveRef={handControl.faceActiveRef}
-          />
-          {bootStage === 'waking' && !hasUserMessages && (
-            <WakingTelemetryText state={astraCoreState} cssHex={resolvedTheme.cssHex} />
-          )}
-        </div>
+        {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (Core mode only; Human has sculpted eyes) */}
+        {hologramMode === 'core' && (
+          <div
+            className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
+            style={{ opacity: hasUserMessages ? 0.14 : 1 }}
+          >
+            <UltronVisorEyes
+              state={astraCoreState}
+              cssHex={resolvedTheme.cssHex}
+              activeThemeColorRef={activeThemeColorRef}
+              leftEyeOpenRef={handControl.leftEyeOpenRef}
+              rightEyeOpenRef={handControl.rightEyeOpenRef}
+              faceActiveRef={handControl.faceActiveRef}
+            />
+            {bootStage === 'waking' && !hasUserMessages && (
+              <WakingTelemetryText state={astraCoreState} cssHex={resolvedTheme.cssHex} />
+            )}
+          </div>
+        )}
 
         <div
           className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6 ${
