@@ -44,7 +44,16 @@ import {
   sanitizeAstraErrorText,
   scanPageOrBoneWithAstra,
 } from '../utils/astraClient';
+import {
+  JarvisIsolateTarget,
+  JarvisNavTarget,
+  parseJarvisVoiceCommand,
+  speakJarvisReply,
+  stopJarvisSpeech,
+  useJarvisLiveLoop,
+} from '../utils/jarvisVoiceCommands';
 import { speakMedicalText, stopMedicalSpeech } from '../utils/medicalAiHelpers';
+import { ensureUltronVoicesListener } from '../utils/ultronAudioEngine';
 import { extractStudentFirstName } from '../utils/userNameParser';
 import { useHumanAssemblyAudio } from '../utils/humanAssemblyAudio';
 import { useMedPlusBootAudio } from '../utils/medPlusBootAudio';
@@ -69,6 +78,8 @@ import { UltronVisorEyes } from './UltronVisorEyes';
 interface GptAstraViewProps {
   studentName?: string;
   studentEmail?: string;
+  onVoiceNavigate?: (tab: JarvisNavTarget, isolateTarget?: JarvisIsolateTarget) => void;
+  onVoiceActiveChange?: (active: boolean) => void;
 }
 
 interface ScanSessionState {
@@ -213,7 +224,12 @@ const QUICK_PROMPTS = [
   'Trace the Circle of Willis branches & Berry Aneurysm clinical presentation',
 ];
 
-export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
+export function GptAstraView({
+  studentName,
+  studentEmail,
+  onVoiceNavigate,
+  onVoiceActiveChange,
+}: GptAstraViewProps) {
   const studentFirstName = extractStudentFirstName(
     studentName ?? auth.currentUser?.displayName ?? undefined,
     studentEmail ?? auth.currentUser?.email ?? undefined
@@ -236,6 +252,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const [muted, setMuted] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [scanSession, setScanSession] = useState<ScanSessionState | null>(null);
+  const [jarvisNotice, setJarvisNotice] = useState<{ label: string; url?: string } | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -243,8 +260,14 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const scanCardRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const abortRef = useRef<AbortController | null>(null);
   const scanAbortRef = useRef<AbortController | null>(null);
+  const jarvisNoticeTimerRef = useRef<number | null>(null);
+  const handleSubmitRef = useRef<(overridePrompt?: string, overrideMode?: AstraMode) => Promise<void>>(
+    async () => undefined
+  );
 
   const [apiKeyError, setApiKeyError] = useState<string | null>(() =>
     getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
@@ -254,6 +277,17 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const [humanAssemblyKey, setHumanAssemblyKey] = useState(0);
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const handControl = useHandGestureControl();
+  const jarvisLive = useJarvisLiveLoop({
+    paused:
+      loading ||
+      preparingMedia ||
+      Boolean(scanSession?.scanning) ||
+      speakingId !== null ||
+      voiceInput.isListening,
+    onUtterance: (transcript) => {
+      void handleSubmitRef.current(transcript);
+    },
+  });
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const stageActive = hasUserMessages || Boolean(scanSession);
@@ -264,7 +298,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const astraCoreState: JarvisCoreState =
     loading || preparingMedia || scanSession?.scanning
       ? 'thinking'
-      : voiceInput.isListening
+      : voiceInput.isListening || jarvisLive.isListening
         ? 'listening'
         : speakingId !== null
           ? 'speaking'
@@ -299,17 +333,28 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     };
   }, []);
 
+  // Sync active Jarvis Live / mic / speech state upward so global wake-word pauses cleanly
+  useEffect(() => {
+    onVoiceActiveChange?.(jarvisLive.liveEnabled || voiceInput.isListening || speakingId !== null);
+  }, [jarvisLive.liveEnabled, voiceInput.isListening, speakingId, onVoiceActiveChange]);
+
   useEffect(() => {
     mountedRef.current = true;
+    ensureUltronVoicesListener();
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
       abortRef.current = null;
       scanAbortRef.current?.abort();
       scanAbortRef.current = null;
+      if (jarvisNoticeTimerRef.current !== null) {
+        window.clearTimeout(jarvisNoticeTimerRef.current);
+      }
+      onVoiceActiveChange?.(false);
       stopMedicalSpeech();
+      stopJarvisSpeech();
     };
-  }, []);
+  }, [onVoiceActiveChange]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -472,12 +517,22 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     }
     const textToSpeak = msg.spokenText || msg.response?.spokenSummary || msg.text;
     if (!textToSpeak) return;
+    ensureUltronVoicesListener();
     speakMedicalText(textToSpeak, {
       muted: false,
-      isRoast: Boolean(msg.isRefusal),
       onStart: () => setSpeakingId(msg.id),
       onEnd: () => setSpeakingId((curr) => (curr === msg.id ? null : curr)),
     });
+  };
+
+  const showJarvisNotice = (label: string, url?: string) => {
+    setJarvisNotice({ label, url });
+    if (jarvisNoticeTimerRef.current !== null) {
+      window.clearTimeout(jarvisNoticeTimerRef.current);
+    }
+    jarvisNoticeTimerRef.current = window.setTimeout(() => {
+      setJarvisNotice(null);
+    }, 7000);
   };
 
   const handleSubmit = async (overridePrompt?: string, overrideMode?: AstraMode) => {
@@ -485,7 +540,73 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     const trimmed = (overridePrompt ?? input).trim();
     if ((!trimmed && attachments.length === 0) || loading || preparingMedia) return;
 
+    // Intercept Jarvis Live external launchers, navigation, hologram & mute commands BEFORE Gemini
+    if (trimmed && attachments.length === 0) {
+      const cmd = parseJarvisVoiceCommand(trimmed);
+      if (cmd) {
+        setInput('');
+        if (cmd.kind === 'stop_talking') {
+          stopMedicalSpeech();
+          stopJarvisSpeech();
+          setSpeakingId(null);
+          showJarvisNotice('Voice muted.');
+          return;
+        }
+        if (cmd.kind === 'hologram_mode') {
+          setHologramMode(cmd.mode);
+          if (cmd.mode === 'human') setHumanAssemblyKey((k) => k + 1);
+          showJarvisNotice(cmd.speech);
+          if (!mutedRef.current) {
+            speakJarvisReply(cmd.speech, {
+              onStart: () => setSpeakingId('jarvis-cmd'),
+              onEnd: () => setSpeakingId((curr) => (curr === 'jarvis-cmd' ? null : curr)),
+            });
+          }
+          return;
+        }
+        if (cmd.kind === 'hand_control') {
+          if (cmd.enabled && !handControl.enabled) handControl.toggleEnabled();
+          if (!cmd.enabled && handControl.enabled) handControl.toggleEnabled();
+          showJarvisNotice(cmd.speech);
+          if (!mutedRef.current) {
+            speakJarvisReply(cmd.speech, {
+              onStart: () => setSpeakingId('jarvis-cmd'),
+              onEnd: () => setSpeakingId((curr) => (curr === 'jarvis-cmd' ? null : curr)),
+            });
+          }
+          return;
+        }
+        if (cmd.kind === 'external_open') {
+          showJarvisNotice(`Opening ${cmd.label}`, cmd.url);
+          try {
+            window.open(cmd.url, '_blank', 'noopener,noreferrer');
+          } catch {
+            // Clickable link remains visible in HUD notice
+          }
+          if (!mutedRef.current) {
+            speakJarvisReply(cmd.speech, {
+              onStart: () => setSpeakingId('jarvis-cmd'),
+              onEnd: () => setSpeakingId((curr) => (curr === 'jarvis-cmd' ? null : curr)),
+            });
+          }
+          return;
+        }
+        if (cmd.kind === 'navigate') {
+          showJarvisNotice(cmd.speech);
+          if (!mutedRef.current) {
+            speakJarvisReply(cmd.speech);
+          }
+          if (cmd.tab !== 'gptAstra') {
+            jarvisLive.disableLive();
+            onVoiceNavigate?.(cmd.tab, cmd.isolateTarget);
+          }
+          return;
+        }
+      }
+    }
+
     stopMedicalSpeech();
+    stopJarvisSpeech();
     setSpeakingId(null);
 
     const attachedSnapshot = [...attachments];
@@ -548,28 +669,6 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       if (!mountedRef.current) return;
       setApiKeyError(null);
 
-      if (!result.isMedicalOrStudy) {
-        const refusalId = `astra-ai-${Date.now()}`;
-        const refusalMsg: AstraChatMessage = {
-          id: refusalId,
-          role: 'assistant',
-          text: result.refusalMessage || 'Please ask a medical or MBBS study question.',
-          isRefusal: true,
-          response: result,
-          spokenText: result.spokenSummary,
-        };
-        setMessages((prev) => [...prev, refusalMsg]);
-        if (!muted && result.spokenSummary) {
-          speakMedicalText(result.spokenSummary, {
-            muted: false,
-            isRoast: true,
-            onStart: () => setSpeakingId(refusalId),
-            onEnd: () => setSpeakingId((curr) => (curr === refusalId ? null : curr)),
-          });
-        }
-        return;
-      }
-
       const aiId = `astra-ai-${Date.now()}`;
       const aiMsg: AstraChatMessage = {
         id: aiId,
@@ -581,12 +680,20 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       };
       setMessages((prev) => [...prev, aiMsg]);
 
-      if (!muted && result.spokenSummary) {
-        speakMedicalText(result.spokenSummary, {
-          muted: false,
-          onStart: () => setSpeakingId(aiId),
-          onEnd: () => setSpeakingId((curr) => (curr === aiId ? null : curr)),
-        });
+      if (!mutedRef.current && result.spokenSummary) {
+        if (jarvisLive.liveEnabled) {
+          stopMedicalSpeech();
+          speakJarvisReply(result.spokenSummary, {
+            onStart: () => setSpeakingId(aiId),
+            onEnd: () => setSpeakingId((curr) => (curr === aiId ? null : curr)),
+          });
+        } else {
+          speakMedicalText(result.spokenSummary, {
+            muted: false,
+            onStart: () => setSpeakingId(aiId),
+            onEnd: () => setSpeakingId((curr) => (curr === aiId ? null : curr)),
+          });
+        }
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -616,6 +723,8 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       if (mountedRef.current) setLoading(false);
     }
   };
+
+  handleSubmitRef.current = handleSubmit;
 
   const handleCancel = () => {
     abortRef.current?.abort();
@@ -710,6 +819,28 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
               </button>
             </div>
 
+            {/* Hands-free Jarvis Live Continuous Voice Mode */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!jarvisLive.liveEnabled && muted) {
+                  setMuted(false);
+                  mutedRef.current = false;
+                }
+                jarvisLive.toggleLive();
+              }}
+              aria-pressed={jarvisLive.liveEnabled}
+              aria-label={jarvisLive.liveEnabled ? 'Stop Jarvis Live voice loop' : 'Start Jarvis Live voice loop'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                jarvisLive.liveEnabled
+                  ? 'bg-[#00e5ff]/20 border-[#00e5ff] text-[#7ef3ff] shadow-[0_0_14px_rgba(0,229,255,0.4)]'
+                  : 'bg-[#121629] border-indigo-400/25 text-indigo-200/85 hover:text-white hover:border-[#00e5ff]/55'
+              }`}
+            >
+              <span aria-hidden="true">🎙️</span>
+              <span className="hidden sm:inline">{jarvisLive.liveEnabled ? 'Jarvis Live ON' : 'Jarvis Live'}</span>
+            </button>
+
             <button
               type="button"
               onClick={handControl.toggleEnabled}
@@ -762,8 +893,10 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
               onClick={() => {
                 setMuted((prev) => {
                   const next = !prev;
+                  mutedRef.current = next;
                   if (next) {
                     stopMedicalSpeech();
+                    stopJarvisSpeech();
                     setSpeakingId(null);
                   }
                   return next;
@@ -955,6 +1088,43 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           visible={hologramMode === 'human' ? true : coreRevealed}
           ambient={stageActive}
         />
+
+        {/* Jarvis Live Subtitle & External App Launcher Notice */}
+        {(jarvisLive.liveEnabled || jarvisLive.errorNotice || jarvisNotice) && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[90%]">
+            {jarvisLive.liveEnabled && (
+              <div className="rounded-lg border border-[#00e5ff]/55 bg-black/90 px-3.5 py-1.5 text-center font-mono text-xs text-[#9af6ff] shadow-[0_0_16px_rgba(0,229,255,0.22)]">
+                {jarvisLive.liveSubtitle
+                  ? `“${jarvisLive.liveSubtitle}”`
+                  : speakingId
+                    ? 'JARVIS SPEAKING…'
+                    : loading || preparingMedia || scanSession?.scanning
+                      ? 'ANALYZING…'
+                      : 'LISTENING FOR COMMAND… (e.g. “Open YouTube” or “Isolate heart”)'}
+              </div>
+            )}
+            {jarvisLive.errorNotice && (
+              <div className="rounded-lg border border-rose-500/60 bg-black/90 px-3 py-1 text-xs text-rose-300">
+                {jarvisLive.errorNotice}
+              </div>
+            )}
+            {jarvisNotice && (
+              <div className="pointer-events-auto rounded-lg border border-emerald-400/50 bg-black/92 px-3.5 py-1.5 text-xs text-emerald-200 flex items-center gap-2">
+                <span>{jarvisNotice.label}</span>
+                {jarvisNotice.url && (
+                  <a
+                    href={jarvisNotice.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-[#00e5ff] font-semibold"
+                  >
+                    Open ↗
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Optional Tiny Corner Dual-Tracker HUD Preview (Hands + Eye-Sync) */}
         <HandTrackingHudPreview

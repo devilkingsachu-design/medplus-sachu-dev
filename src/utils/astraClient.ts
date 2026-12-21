@@ -1,9 +1,4 @@
-import {
-  adaptTanglishForTamilSpeech,
-  buildAiChallengeComeback,
-  cleanTextForSpeech,
-  isAiChallengePrompt,
-} from './medicalAiHelpers';
+import { cleanTextForSpeech } from './medicalAiHelpers';
 
 declare const process: {
   env: {
@@ -177,11 +172,11 @@ STRICT IDENTITY RULE:
 
 ${modeDirective}
 
-OFF-TOPIC & BANTER HANDLING:
-- If ${studentFirstName} challenges or teases you (e.g., "you vs me", "I'm better than you", "humans are better than AI", "AI is useless"), set "isMedicalOrStudy": false and set "refusalMessage" to:
-  "${buildAiChallengeComeback(studentFirstName)}"
-- If ${studentFirstName} asks purely non-medical text-only off-topic entertainment/gossip with no uploaded image or video, set "isMedicalOrStudy": false and give a short, witty Tanglish reminder addressing ${studentFirstName} to focus on MBBS studies (zero Tamil Unicode script in refusalMessage).
-- Whenever photos, torn paper fragments, pen-motion video frames, or medical/study questions are provided, ALWAYS set "isMedicalOrStudy": true so the literal decoding/answer renders cleanly.
+OPEN, HELPFUL, NO-ROAST POLICY:
+- Answer EVERY question accurately, calmly, and helpfully — whether MBBS medicine, clinical reasoning, torn-paper reconstruction, pen-motion decoding, general knowledge, coding, daily tasks, casual chat, or Tamil/Tanglish.
+- NEVER roast, scold, mock, or refuse ${studentFirstName}'s question.
+- ALWAYS set "isMedicalOrStudy": true and "refusalMessage": "".
+- For academic/medical topics, use crisp glowing [pill:COLOR:Term] study cards. For general knowledge, coding, daily tasks, or casual replies, respond directly in "summary" and "sectionA" (leaving "sectionC" empty [] if no exam pearls apply).
 
 COLOR-CODED KEYWORD PILL SYNTAX (MANDATORY IN summary, sectionA, sectionB, sectionC — NEVER in spokenSummary):
 Wrap key decoded words, names, spelling fixes, examples, enzymes, drugs, or clinical signs using exact syntax [pill:COLOR:Term]:
@@ -374,22 +369,6 @@ export async function queryGptAstra(params: {
     throw new Error('Enter a question or upload photos / video for GPT Astra to analyze.');
   }
 
-  if (attachments.length === 0 && isAiChallengePrompt(trimmedPrompt)) {
-    const comeback = buildAiChallengeComeback(params.studentFirstName);
-    return {
-      isMedicalOrStudy: false,
-      isRoast: true,
-      engineBadge: 'GPT Astra',
-      examImportance: 'GPT Astra',
-      summary: '',
-      sectionA: { title: '', items: [] },
-      sectionB: { title: '', content: '' },
-      sectionC: { title: '', items: [] },
-      spokenSummary: adaptTanglishForTamilSpeech(comeback),
-      refusalMessage: comeback,
-    };
-  }
-
   const apiKey = getAstraApiKey();
   if (!apiKey) {
     throw new Error(ASTRA_API_KEY_ERROR_MESSAGE);
@@ -493,25 +472,9 @@ export async function queryGptAstra(params: {
         spokenSummary?: string;
       }>(rawText);
 
-      if (parsed.isMedicalOrStudy === false) {
-        const refusal =
-          sanitizeAstraErrorText(String(parsed.refusalMessage ?? '').trim()) ||
-          `${params.studentFirstName}, please ask a genuine MBBS medical question or upload study notes for GPT Astra to analyze.`;
-        return {
-          isMedicalOrStudy: false,
-          isRoast: true,
-          engineBadge: 'GPT Astra',
-          examImportance: 'GPT Astra',
-          summary: '',
-          sectionA: { title: '', items: [] },
-          sectionB: { title: '', content: '' },
-          sectionC: { title: '', items: [] },
-          spokenSummary: adaptTanglishForTamilSpeech(refusal),
-          refusalMessage: refusal,
-        };
-      }
-
-      const summary = sanitizeAstraErrorText(String(parsed.summary ?? '').trim());
+      const rawSummary = sanitizeAstraErrorText(String(parsed.summary ?? '').trim());
+      const fallbackRefusal = sanitizeAstraErrorText(String(parsed.refusalMessage ?? '').trim());
+      const summary = rawSummary || fallbackRefusal;
       const sectionAItems = Array.isArray(parsed.sectionA?.items)
         ? parsed.sectionA.items.map((x) => sanitizeAstraErrorText(String(x).trim())).filter(Boolean)
         : [];

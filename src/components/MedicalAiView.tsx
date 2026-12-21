@@ -21,25 +21,30 @@ import {
   resolveHologramTheme,
 } from '../utils/jarvisThemePalette';
 import {
-  adaptTanglishForTamilSpeech,
-  buildAiChallengeComeback,
-  buildMedicalRefusal,
   buildMedicalSystemInstruction,
   buildMedicalWelcome,
   fetchWikimediaMedicalImages,
   formatMedicalAiUserError,
-  isAiChallengePrompt,
   MedicalAiModelMode,
   MedicalChatMessage,
   queryMedicalAiDirect,
   speakMedicalText,
   stopMedicalSpeech,
 } from '../utils/medicalAiHelpers';
+import { ensureUltronVoicesListener } from '../utils/ultronAudioEngine';
 import { extractStudentFirstName } from '../utils/userNameParser';
 import { useHumanAssemblyAudio } from '../utils/humanAssemblyAudio';
 import { useMedPlusBootAudio } from '../utils/medPlusBootAudio';
 import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
+import {
+  JarvisIsolateTarget,
+  JarvisNavTarget,
+  parseJarvisVoiceCommand,
+  speakJarvisReply,
+  stopJarvisSpeech,
+  useJarvisLiveLoop,
+} from '../utils/jarvisVoiceCommands';
 import { HandTrackingHudPreview } from './HandTrackingHudPreview';
 import { HumanHologram3D } from './HumanHologram3D';
 import {
@@ -65,6 +70,7 @@ interface MedicalAiViewProps {
   onConsumeVoicePrompt?: () => void;
   onSpeakingChange?: (speaking: boolean) => void;
   onManualListeningChange?: (listening: boolean) => void;
+  onVoiceNavigate?: (tab: JarvisNavTarget, isolateTarget?: JarvisIsolateTarget) => void;
 }
 
 const STARTER_TOPICS = [
@@ -158,6 +164,7 @@ export function MedicalAiView({
   onConsumeVoicePrompt,
   onSpeakingChange,
   onManualListeningChange,
+  onVoiceNavigate,
 }: MedicalAiViewProps) {
   const studentFirstName = extractStudentFirstName(
     studentName ?? auth.currentUser?.displayName ?? undefined,
@@ -186,6 +193,15 @@ export function MedicalAiView({
   const [humanAssemblyKey, setHumanAssemblyKey] = useState(0);
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const handControl = useHandGestureControl();
+  const [jarvisNotice, setJarvisNotice] = useState<{ label: string; url?: string } | null>(null);
+  const jarvisNoticeTimerRef = useRef<number | null>(null);
+
+  const jarvisLive = useJarvisLiveLoop({
+    paused: loading || speakingMessageId !== null || voiceInput.isListening,
+    onUtterance: (transcript) => {
+      void submitQueryRef.current(transcript);
+    },
+  });
 
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
@@ -194,7 +210,7 @@ export function MedicalAiView({
   const coreRevealed = bootStage === 'ready' || hasUserMessages;
   const jarvisState: JarvisCoreState = loading
     ? 'thinking'
-    : voiceInput.isListening
+    : voiceInput.isListening || jarvisLive.isListening
       ? 'listening'
       : speakingMessageId !== null
         ? 'speaking'
@@ -240,11 +256,20 @@ export function MedicalAiView({
   const submitQueryRef = useRef<(rawPrompt: string) => Promise<void>>(async () => undefined);
 
   const triggerSpeech = useCallback(
-    (messageId: string, textToSpeak: string, isRoast = false) => {
+    (messageId: string, textToSpeak: string, forceJarvisVoice = false) => {
       if (mutedRef.current) return;
+      ensureUltronVoicesListener();
+      if (forceJarvisVoice) {
+        stopMedicalSpeech();
+        speakJarvisReply(textToSpeak, {
+          onStart: () => setSpeakingMessageId(messageId),
+          onEnd: () =>
+            setSpeakingMessageId((curr) => (curr === messageId ? null : curr)),
+        });
+        return;
+      }
       speakMedicalText(textToSpeak, {
         muted: mutedRef.current,
-        isRoast,
         onStart: () => setSpeakingMessageId(messageId),
         onEnd: () =>
           setSpeakingMessageId((curr) => (curr === messageId ? null : curr)),
@@ -259,12 +284,13 @@ export function MedicalAiView({
   }, [speakingMessageId, onSpeakingChange]);
 
   useEffect(() => {
-    onManualListeningChange?.(voiceInput.isListening);
-  }, [voiceInput.isListening, onManualListeningChange]);
+    onManualListeningChange?.(voiceInput.isListening || jarvisLive.liveEnabled);
+  }, [voiceInput.isListening, jarvisLive.liveEnabled, onManualListeningChange]);
 
   // Automatically speak the welcome message on open (unless launched with a spoken question) and clean up on unmount
   useEffect(() => {
     mountedRef.current = true;
+    ensureUltronVoicesListener();
     if (!hadInitialVoicePromptRef.current) {
       triggerSpeech('welcome-msg', welcomeText);
     }
@@ -275,9 +301,13 @@ export function MedicalAiView({
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
+      if (jarvisNoticeTimerRef.current !== null) {
+        window.clearTimeout(jarvisNoticeTimerRef.current);
+      }
       onSpeakingChange?.(false);
       onManualListeningChange?.(false);
       stopMedicalSpeech();
+      stopJarvisSpeech();
     };
   }, [triggerSpeech, welcomeText, onSpeakingChange, onManualListeningChange]);
 
@@ -287,8 +317,10 @@ export function MedicalAiView({
 
   const handleBackToApp = () => {
     if (isClosing) return;
+    jarvisLive.disableLive();
     voiceInput.stopListening();
     stopMedicalSpeech();
+    stopJarvisSpeech();
     setSpeakingMessageId(null);
     setIsClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
@@ -315,20 +347,93 @@ export function MedicalAiView({
     }
     const text = msg.spokenText || msg.text;
     if (!text) return;
+    ensureUltronVoicesListener();
     speakMedicalText(text, {
       muted: false,
-      isRoast: Boolean(msg.isRoast || msg.isRefusal),
       onStart: () => setSpeakingMessageId(msg.id),
       onEnd: () =>
         setSpeakingMessageId((curr) => (curr === msg.id ? null : curr)),
     });
   };
 
+  const showJarvisNotice = (label: string, url?: string) => {
+    setJarvisNotice({ label, url });
+    if (jarvisNoticeTimerRef.current !== null) {
+      window.clearTimeout(jarvisNoticeTimerRef.current);
+    }
+    jarvisNoticeTimerRef.current = window.setTimeout(() => {
+      setJarvisNotice(null);
+    }, 7000);
+  };
+
   const submitQuery = async (rawPrompt: string) => {
     const trimmed = rawPrompt.trim();
     if (!trimmed || loading) return;
 
+    // Intercept Jarvis Live external launchers, navigation, hologram & mute commands BEFORE Gemini
+    const cmd = parseJarvisVoiceCommand(trimmed);
+    if (cmd) {
+      setInput('');
+      setSettingsOpen(false);
+      if (cmd.kind === 'stop_talking') {
+        stopMedicalSpeech();
+        stopJarvisSpeech();
+        setSpeakingMessageId(null);
+        showJarvisNotice('Voice muted.');
+        return;
+      }
+      if (cmd.kind === 'hologram_mode') {
+        setHologramMode(cmd.mode);
+        if (cmd.mode === 'human') setHumanAssemblyKey((k) => k + 1);
+        showJarvisNotice(cmd.speech);
+        if (!mutedRef.current) {
+          speakJarvisReply(cmd.speech, {
+            onStart: () => setSpeakingMessageId('jarvis-cmd'),
+            onEnd: () => setSpeakingMessageId(null),
+          });
+        }
+        return;
+      }
+      if (cmd.kind === 'hand_control') {
+        if (cmd.enabled && !handControl.enabled) handControl.toggleEnabled();
+        if (!cmd.enabled && handControl.enabled) handControl.toggleEnabled();
+        showJarvisNotice(cmd.speech);
+        if (!mutedRef.current) {
+          speakJarvisReply(cmd.speech, {
+            onStart: () => setSpeakingMessageId('jarvis-cmd'),
+            onEnd: () => setSpeakingMessageId(null),
+          });
+        }
+        return;
+      }
+      if (cmd.kind === 'external_open') {
+        showJarvisNotice(`Opening ${cmd.label}`, cmd.url);
+        try {
+          window.open(cmd.url, '_blank', 'noopener,noreferrer');
+        } catch {
+          // Clickable link remains visible in HUD notice
+        }
+        if (!mutedRef.current) {
+          speakJarvisReply(cmd.speech, {
+            onStart: () => setSpeakingMessageId('jarvis-cmd'),
+            onEnd: () => setSpeakingMessageId(null),
+          });
+        }
+        return;
+      }
+      if (cmd.kind === 'navigate') {
+        showJarvisNotice(cmd.speech);
+        if (!mutedRef.current) {
+          speakJarvisReply(cmd.speech);
+        }
+        jarvisLive.disableLive();
+        onVoiceNavigate?.(cmd.tab, cmd.isolateTarget);
+        return;
+      }
+    }
+
     stopMedicalSpeech();
+    stopJarvisSpeech();
     setSpeakingMessageId(null);
     setSettingsOpen(false);
     setInput('');
@@ -351,25 +456,6 @@ export function MedicalAiView({
       }));
 
     setMessages((prev) => [...prev, userMsg]);
-
-    if (isAiChallengePrompt(trimmed)) {
-      const comebackText = buildAiChallengeComeback(studentFirstName);
-      const spokenRoast = adaptTanglishForTamilSpeech(comebackText);
-      const instantRefusalMsg: MedicalChatMessage = {
-        id: `ai-${Date.now()}`,
-        role: 'assistant',
-        text: comebackText,
-        spokenText: spokenRoast,
-        isRefusal: true,
-        isRoast: true,
-        modelUsed: 'instant-local',
-        fallbackUsed: false,
-      };
-      setMessages((prev) => [...prev, instantRefusalMsg]);
-      triggerSpeech(instantRefusalMsg.id, spokenRoast, true);
-      return;
-    }
-
     setLoading(true);
 
     const controller = new AbortController();
@@ -392,24 +478,6 @@ export function MedicalAiView({
 
       if (!mountedRef.current) return;
 
-      if (!data.isMedical) {
-        const refusalText = data.refusalMessage || buildMedicalRefusal(studentFirstName, trimmed);
-        const spokenRoast = data.spokenText || refusalText;
-        const refusalMsg: MedicalChatMessage = {
-          id: `ai-${Date.now()}`,
-          role: 'assistant',
-          text: refusalText,
-          spokenText: spokenRoast,
-          isRefusal: true,
-          isRoast: data.isRoast ?? true,
-          modelUsed: data.modelUsed,
-          fallbackUsed: Boolean(data.fallbackUsed),
-        };
-        setMessages((prev) => [...prev, refusalMsg]);
-        triggerSpeech(refusalMsg.id, spokenRoast, true);
-        return;
-      }
-
       const answerId = `ai-${Date.now()}`;
       const answerMsg: MedicalChatMessage = {
         id: answerId,
@@ -424,10 +492,10 @@ export function MedicalAiView({
         svgDiagram: data.svgDiagram,
       };
 
-      // Render Gemini's text explanation immediately and load Wikimedia reference image in background
+      // Render Gemini's explanation immediately and load Wikimedia reference image in background if applicable
       setMessages((prev) => [...prev, answerMsg]);
       if (data.spokenText) {
-        triggerSpeech(answerId, data.spokenText);
+        triggerSpeech(answerId, data.spokenText, jarvisLive.liveEnabled);
       }
 
       if (data.imageSearchQuery) {
@@ -576,6 +644,28 @@ export function MedicalAiView({
               Human
             </button>
           </div>
+
+          {/* Hands-free Jarvis Live Continuous Voice Mode */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!jarvisLive.liveEnabled && muted) {
+                setMuted(false);
+                mutedRef.current = false;
+              }
+              jarvisLive.toggleLive();
+            }}
+            aria-pressed={jarvisLive.liveEnabled}
+            aria-label={jarvisLive.liveEnabled ? 'Stop Jarvis Live voice loop' : 'Start Jarvis Live voice loop'}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+              jarvisLive.liveEnabled
+                ? 'bg-[#00e5ff]/20 border-[#00e5ff] text-[#7ef3ff] shadow-[0_0_14px_rgba(0,229,255,0.4)]'
+                : 'bg-black border-[#1E293B] text-slate-300 hover:text-white hover:border-[#00e5ff]/55'
+            }`}
+          >
+            <span aria-hidden="true">🎙️</span>
+            <span className="hidden sm:inline">{jarvisLive.liveEnabled ? 'Jarvis Live ON' : 'Jarvis Live'}</span>
+          </button>
 
           <button
             type="button"
@@ -759,6 +849,43 @@ export function MedicalAiView({
           className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-20"
         />
 
+        {/* Live Jarvis Subtitles / Launcher Notice HUD Banner */}
+        {(jarvisLive.liveEnabled || jarvisLive.errorNotice || jarvisNotice) && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[min(640px,92vw)]">
+            {jarvisLive.liveEnabled && (
+              <div className="rounded-lg border border-[#00e5ff]/55 bg-black/90 px-3.5 py-1.5 text-center font-mono text-xs text-[#9af6ff] shadow-[0_0_16px_rgba(0,229,255,0.22)]">
+                {jarvisLive.liveSubtitle
+                  ? `“${jarvisLive.liveSubtitle}”`
+                  : speakingMessageId
+                    ? 'JARVIS SPEAKING…'
+                    : loading
+                      ? 'ANALYZING…'
+                      : 'LISTENING FOR COMMAND… (e.g. “Open YouTube” or “Isolate heart”)'}
+              </div>
+            )}
+            {jarvisLive.errorNotice && (
+              <div className="rounded-lg border border-rose-500/60 bg-black/90 px-3 py-1 text-xs text-rose-300">
+                {jarvisLive.errorNotice}
+              </div>
+            )}
+            {jarvisNotice && (
+              <div className="pointer-events-auto rounded-lg border border-emerald-400/50 bg-black/92 px-3.5 py-1.5 text-xs text-emerald-200 flex items-center gap-2">
+                <span>{jarvisNotice.label}</span>
+                {jarvisNotice.url && (
+                  <a
+                    href={jarvisNotice.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-[#00e5ff] font-semibold"
+                  >
+                    Open ↗
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (Core mode only; Human has sculpted eyes) */}
         {hologramMode === 'core' && (
           <div
@@ -814,7 +941,7 @@ export function MedicalAiView({
                   {!msg.isError && (
                     <div className="mt-3 pt-3 border-t border-[#1E293B] flex items-center justify-between gap-3">
                       <span className="text-xs text-slate-400">
-                        {msg.isRefusal ? 'Medical-only access policy' : 'MedPlus AI Assistant'}
+                        MedPlus AI Assistant
                       </span>
                       <button
                         type="button"

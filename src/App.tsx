@@ -66,6 +66,7 @@ import {
   savePerformanceProfile,
   saveTopicProgress,
 } from './utils/mobileCache';
+import { JarvisIsolateTarget, JarvisNavTarget } from './utils/jarvisVoiceCommands';
 import { useGlobalWakeWord } from './utils/useGlobalWakeWord';
 
 type AppView =
@@ -96,6 +97,7 @@ export default function App() {
   const [pendingVoicePrompt, setPendingVoicePrompt] = useState<{ id: number; text: string } | null>(null);
   const [medicalAiSpeaking, setMedicalAiSpeaking] = useState(false);
   const [medicalAiManualListening, setMedicalAiManualListening] = useState(false);
+  const [gptAstraVoiceActive, setGptAstraVoiceActive] = useState(false);
   const [upgradeViewOpen, setUpgradeViewOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [dismissingReceipt, setDismissingReceipt] = useState(false);
@@ -523,11 +525,32 @@ export default function App() {
     setPendingVoicePrompt(null);
   }, []);
 
+  const handleVoiceNavigate = useCallback(
+    (tab: JarvisNavTarget, isolateTarget?: JarvisIsolateTarget) => {
+      setPendingVoicePrompt(null);
+      setMedicalAiSpeaking(false);
+      setMedicalAiManualListening(false);
+      setMedicalAiOpen(false);
+      setMobileMenuOpen(false);
+      setQuizModalOpen(false);
+      setUpgradeViewOpen(false);
+      if (tab === 'atlas3d' && isolateTarget) {
+        setActive3DTarget({
+          structureId: isolateTarget.structureId,
+          layerFocus: isolateTarget.layerFocus,
+          caption: isolateTarget.caption,
+        });
+      }
+      setActiveView(tab);
+    },
+    []
+  );
+
   // Global hands-free "Hey MedPlus" voice activation across every page once signed in with access
   const wakeWordEnabled = Boolean(authUser && userProfile && hasActiveAccess(userProfile));
   useGlobalWakeWord({
     enabled: wakeWordEnabled,
-    paused: medicalAiSpeaking || medicalAiManualListening,
+    paused: medicalAiSpeaking || medicalAiManualListening || gptAstraVoiceActive,
     onWakeWord: handleGlobalWakeWord,
   });
 
@@ -940,6 +963,8 @@ export default function App() {
           <GptAstraView
             studentName={userProfile.name}
             studentEmail={userProfile.email}
+            onVoiceNavigate={handleVoiceNavigate}
+            onVoiceActiveChange={setGptAstraVoiceActive}
           />
         )}
 
@@ -1002,6 +1027,7 @@ export default function App() {
           onConsumeVoicePrompt={handleConsumeVoicePrompt}
           onSpeakingChange={setMedicalAiSpeaking}
           onManualListeningChange={setMedicalAiManualListening}
+          onVoiceNavigate={handleVoiceNavigate}
           onClose={() => {
             setPendingVoicePrompt(null);
             setMedicalAiSpeaking(false);

@@ -113,7 +113,7 @@ export function startUltronResonance(): void {
   if (synth.masterGain && synth.oscillators.length > 0) {
     const now = ctx.currentTime;
     synth.masterGain.gain.cancelScheduledValues(now);
-    synth.masterGain.gain.setTargetAtTime(0.032, now, 0.08);
+    synth.masterGain.gain.setTargetAtTime(0.035, now, 0.05);
     return;
   }
 
@@ -170,7 +170,7 @@ export function startUltronResonance(): void {
 
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(0.0001, now);
-    masterGain.gain.exponentialRampToValueAtTime(0.032, now + 0.18);
+    masterGain.gain.exponentialRampToValueAtTime(0.035, now + 0.14);
 
     // Wire drone path
     droneA.connect(droneLowpass);
@@ -263,7 +263,8 @@ export function stopUltronSpeech(): void {
     const now = synth.ctx.currentTime;
     try {
       synth.masterGain.gain.cancelScheduledValues(now);
-      synth.masterGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      synth.masterGain.gain.setValueAtTime(Math.max(0.0001, synth.masterGain.gain.value), now);
+      synth.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
     } catch {
       // Ignore fade errors
     }
@@ -272,7 +273,7 @@ export function stopUltronSpeech(): void {
       if (!synth.active) {
         teardownNodes();
       }
-    }, 240);
+    }, 65);
   } else {
     teardownNodes();
   }
@@ -325,3 +326,168 @@ export function getUltronAudioLevel(): number {
   synth.smoothedLevel += (combined - synth.smoothedLevel) * alpha;
   return synth.smoothedLevel;
 }
+
+/** Authentic deep metallic Ultron baritone cadence parameters. */
+export const ULTRON_VOICE_PITCH = 0.52;
+export const ULTRON_VOICE_RATE = 0.88;
+
+const FEMALE_VOICE_EXCLUDE_REGEX =
+  /female|woman|samantha|victoria|zira|heera|veena|lekha|aria|jenny|natasha|karen|moira|tessa|fiona|susan|hazel|libby|sonia|kate|allison|ava|sara|emma|clara|melissa|linda|kalpana|neerja|swara|tanya|nina|lisa|laura|mary|anna|kathy|alice|ellen|siri/i;
+
+let cachedUltronVoices: SpeechSynthesisVoice[] = [];
+let voicesListenerInstalled = false;
+
+function hasSpeechSynthesis(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined'
+  );
+}
+
+/** Keeps cached voices refreshed on onvoiceschanged without leaking duplicate listeners. */
+export function ensureUltronVoicesListener(): void {
+  if (!hasSpeechSynthesis() || voicesListenerInstalled) return;
+  voicesListenerInstalled = true;
+  const refresh = () => {
+    try {
+      cachedUltronVoices = window.speechSynthesis.getVoices();
+    } catch {
+      // ignore
+    }
+  };
+  refresh();
+  window.speechSynthesis.addEventListener('voiceschanged', refresh);
+}
+
+/** Waits briefly for browser voices to load, refreshing via onvoiceschanged and immediately before resolving. */
+export function waitForSpeechVoices(timeoutMs = 420): Promise<SpeechSynthesisVoice[]> {
+  ensureUltronVoicesListener();
+  return new Promise((resolve) => {
+    if (!hasSpeechSynthesis()) {
+      resolve([]);
+      return;
+    }
+
+    const immediate = window.speechSynthesis.getVoices();
+    if (immediate.length > 0) {
+      cachedUltronVoices = immediate;
+      resolve(immediate);
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.speechSynthesis.removeEventListener('voiceschanged', handleVoicesChanged);
+      const fresh = window.speechSynthesis.getVoices();
+      if (fresh.length > 0) {
+        cachedUltronVoices = fresh;
+      }
+      resolve(fresh.length > 0 ? fresh : cachedUltronVoices);
+    };
+
+    const handleVoicesChanged = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length > 0) {
+        finish();
+      }
+    };
+
+    const timer = window.setTimeout(finish, timeoutMs);
+    window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged);
+  });
+}
+
+/**
+ * Re-fetches browser voices immediately and selects the deepest English male voice,
+ * strictly excluding all female voices.
+ */
+export function selectDeepUltronVoice(
+  providedVoices?: SpeechSynthesisVoice[]
+): SpeechSynthesisVoice | undefined {
+  ensureUltronVoicesListener();
+  let voices: SpeechSynthesisVoice[] = [];
+  if (hasSpeechSynthesis()) {
+    try {
+      voices = window.speechSynthesis.getVoices();
+    } catch {
+      voices = [];
+    }
+  }
+  if (voices.length === 0) {
+    voices = providedVoices && providedVoices.length > 0 ? providedVoices : cachedUltronVoices;
+  } else {
+    cachedUltronVoices = voices;
+  }
+  if (voices.length === 0) return undefined;
+
+  const nonFemaleVoices = voices.filter((v) => {
+    const name = v.name.trim();
+    if (/^google us english$/i.test(name)) return false;
+    return !FEMALE_VOICE_EXCLUDE_REGEX.test(name);
+  });
+
+  const englishNonFemale = nonFemaleVoices.filter((v) =>
+    v.lang.toLowerCase().startsWith('en')
+  );
+  const pool = englishNonFemale.length > 0 ? englishNonFemale : nonFemaleVoices;
+  if (pool.length === 0) return undefined;
+
+  const preferredMatchers: RegExp[] = [
+    /google uk english male/i,
+    /microsoft david/i,
+    /\bdavid\b/i,
+    /\bdaniel\b/i,
+    /\barthur\b/i,
+    /microsoft george/i,
+    /\bgeorge\b/i,
+    /en[-_]?gb.*male/i,
+    /\bmale\b/i,
+    /microsoft christopher/i,
+    /microsoft guy/i,
+    /microsoft mark/i,
+    /microsoft ryan/i,
+    /\boliver\b/i,
+    /\bmatthew\b/i,
+    /\bbrian\b/i,
+    /\bliam\b/i,
+    /\baaron\b/i,
+    /\balex\b/i,
+    /\bfred\b/i,
+    /\brishi\b/i,
+  ];
+
+  for (const matcher of preferredMatchers) {
+    const match = pool.find(
+      (v) =>
+        matcher.test(v.name) ||
+        (matcher.source === 'en[-_]?gb.*male' &&
+          v.lang.toLowerCase().startsWith('en-gb') &&
+          /male/i.test(v.name))
+    );
+    if (match) return match;
+  }
+
+  return (
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ??
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-us')) ??
+    pool.find((v) => v.lang.toLowerCase().startsWith('en-in')) ??
+    pool[0]
+  );
+}
+
+/**
+ * Formats spoken text ONLY (never altering visible UI text) by turning commas,
+ * semicolons, and colons into dramatic pause periods ("... ") for Ultron cadence.
+ */
+export function formatUltronSpokenText(rawText: string): string {
+  return rawText
+    .replace(/\s*[,;:]+\s*/g, '... ')
+    .replace(/\.{4,}/g, '...')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+

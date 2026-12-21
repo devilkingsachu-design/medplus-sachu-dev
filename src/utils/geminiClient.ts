@@ -359,7 +359,9 @@ function buildEffectiveSystemInstruction(
   baseInstruction: string,
   responseSchema?: Record<string, unknown>
 ): string {
-  const cleanBase = baseInstruction.trim() || 'You are a helpful medical science assistant.';
+  const cleanBase =
+    baseInstruction.trim() ||
+    'You are a helpful, accurate AI assistant. Answer all questions clearly across MBBS medicine, science, general knowledge, coding, daily tasks, casual chat, and Tamil/Tanglish with zero roasts or refusals.';
   if (!responseSchema) {
     return cleanBase;
   }
