@@ -3,16 +3,21 @@ import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
 import { AlertCircle, CreditCard, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
+import { BioFlow3DView } from './components/BioFlow3DView';
 import { CodeBlueSimulatorView } from './components/CodeBlueSimulatorView';
 import { CompetitivePyqHub } from './components/CompetitivePyqHub';
 import { CurriculumExplorer } from './components/CurriculumExplorer';
+import { Embryology4DView } from './components/Embryology4DView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingMedicalAiButton } from './components/FloatingMedicalAiButton';
+import { ForensicLabView } from './components/ForensicLabView';
+import { GeneForge3DView } from './components/GeneForge3DView';
 import { GlobalQuizModal } from './components/GlobalQuizModal';
 import { GoogleLoginGate } from './components/GoogleLoginGate';
 import { GptAstraView } from './components/GptAstraView';
 import { MedicalAiView } from './components/MedicalAiView';
 import { MedicalImageLibrary } from './components/MedicalImageLibrary';
+import { NeuroReflexView } from './components/NeuroReflexView';
 import { OsceVivaHub } from './components/OsceVivaHub';
 import { Pathology3DView } from './components/Pathology3DView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -76,6 +81,11 @@ type AppView =
   | 'subjects19'
   | 'competitivePyqs'
   | 'codeBlue'
+  | 'bioFlow'
+  | 'neuroReflex'
+  | 'geneForge'
+  | 'embryology4d'
+  | 'forensicLab'
   | 'admin';
 
 export default function App() {
@@ -634,6 +644,11 @@ export default function App() {
     { id: 'slides', label: 'Slide Identification' },
     { id: 'osce', label: 'OSCE & Viva' },
     { id: 'codeBlue', label: 'Code Blue ICU' },
+    { id: 'bioFlow', label: 'Bio-Flow 3D' },
+    { id: 'neuroReflex', label: 'Neuro-Reflex' },
+    { id: 'geneForge', label: 'Gene-Forge 3D' },
+    { id: 'embryology4d', label: 'Embryology 4D' },
+    { id: 'forensicLab', label: 'Forensic Lab' },
     { id: 'gptAstra', label: 'GPT Astra' },
     { id: 'saved', label: 'Saved Views' },
     { id: 'study', label: 'Study Timer' },
@@ -884,6 +899,51 @@ export default function App() {
         )}
 
         {activeView === 'codeBlue' && <CodeBlueSimulatorView />}
+
+        {activeView === 'bioFlow' && (
+          <ErrorBoundary
+            fallbackTitle="Bio-Flow 3D viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <BioFlow3DView />
+          </ErrorBoundary>
+        )}
+
+        {activeView === 'neuroReflex' && (
+          <ErrorBoundary
+            fallbackTitle="Neuro-Reflex Lab viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <NeuroReflexView />
+          </ErrorBoundary>
+        )}
+
+        {activeView === 'geneForge' && (
+          <ErrorBoundary
+            fallbackTitle="Gene-Forge 3D viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <GeneForge3DView />
+          </ErrorBoundary>
+        )}
+
+        {activeView === 'embryology4d' && (
+          <ErrorBoundary
+            fallbackTitle="Embryology 4D viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <Embryology4DView />
+          </ErrorBoundary>
+        )}
+
+        {activeView === 'forensicLab' && (
+          <ErrorBoundary
+            fallbackTitle="Forensic Lab viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <ForensicLabView />
+          </ErrorBoundary>
+        )}
 
         {activeView === 'gptAstra' && (
           <GptAstraView
