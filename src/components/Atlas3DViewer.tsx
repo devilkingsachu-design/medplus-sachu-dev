@@ -21,6 +21,8 @@ import {
   Heart,
   Layers,
   Loader2,
+  Mic,
+  MicOff,
   Minus,
   Plus,
   RefreshCw,
@@ -79,6 +81,10 @@ import {
   VisceralSubSystem,
 } from '../types/medical';
 import { detectMobileDevice, recordQuizResult } from '../utils/mobileCache';
+import {
+  parseVoiceDissectCommand,
+  VoiceDissectResult,
+} from '../utils/voiceDissectParser';
 import { AtlasAssetModal } from './AtlasAssetModal';
 import { AtlasDrawerTab, AtlasStructureDrawer } from './AtlasStructureDrawer';
 
@@ -233,6 +239,21 @@ export const Atlas3DViewer: React.FC<Atlas3DViewerProps> = ({
   const [assetModalOpen, setAssetModalOpen] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Voice-Controlled "God-Mode" 3D Dissection State
+  const [voiceSupported] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const win = window as unknown as {
+      SpeechRecognition?: unknown;
+      webkitSpeechRecognition?: unknown;
+    };
+    return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
+  });
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceParsing, setVoiceParsing] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceCard, setVoiceCard] = useState<VoiceDissectResult | null>(null);
+  const voiceRecRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
 
   // Save View Form
   const [viewName, setViewName] = useState('');
@@ -2866,6 +2887,323 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
     focusCameraOn(cfg.pos, cfg.target);
   };
 
+  // Voice-Controlled "God-Mode" 3D Dissection executor
+  const executeVoiceDissectTranscript = useCallback(
+    async (transcript: string) => {
+      const cleaned = transcript.trim();
+      if (!cleaned) return;
+      setVoiceParsing(true);
+      setVoiceTranscript(cleaned);
+      try {
+        const sampleNames = catalog.slice(0, 24).map((c) => c.name);
+        const result = await parseVoiceDissectCommand(cleaned, sampleNames);
+        setVoiceCard(result);
+
+        if (result.action === 'reset') {
+          pendingIsolateFocusRef.current = null;
+          pendingSystemFocusRef.current = null;
+          stateRef.current.isolatedId = null;
+          stateRef.current.isolatedSystemId = null;
+          stateRef.current.isolatedSubCategory = null;
+          restoreMainAtlasRendering();
+          setLayerVisibility(buildDefaultDissectionVis());
+          setVisceralFilters(DEFAULT_VISCERAL_FILTERS);
+          setOrganFocus('none');
+          setIsolatedSystemId(null);
+          setIsolatedSubCategory(null);
+          setExtraRequestedFile(null);
+          setHiddenIds(new Set());
+          setIsolatedId(null);
+          setExplodeAmount(0);
+          setClipPlane('none');
+          setClipOffset(0);
+          setDissectOnClick(false);
+          focusCameraOn([0.35, 1.15, 2.25], [0, 0.94, 0]);
+          showToast('Voice Dissect: Body reset to full view');
+          return;
+        }
+
+        if (result.action === 'explode') {
+          setExplodeAmount(result.explodeAmount ?? 0.72);
+          showToast('Voice Dissect: Exploded view enabled');
+          return;
+        }
+
+        if (result.action === 'collapse_explode') {
+          setExplodeAmount(0);
+          showToast('Voice Dissect: Structures assembled');
+          return;
+        }
+
+        if (result.action === 'peel') {
+          const peelOrder: DissectionLayerId[] = [
+            'skin',
+            'superficial-fascia',
+            'deep-fascia',
+            'superficial-muscles',
+            'deep-muscles',
+            'viscera',
+          ];
+          setLayerVisibility((prev) => {
+            const next = { ...prev };
+            for (const id of peelOrder) {
+              if (next[id]) {
+                next[id] = false;
+                break;
+              }
+            }
+            return next;
+          });
+          showToast('Voice Dissect: Outer layer peeled');
+          return;
+        }
+
+        if (result.action === 'hide_layer' && result.layerId) {
+          const lid = result.layerId;
+          setLayerVisibility((prev) => ({
+            ...prev,
+            [lid]: false,
+            ...(lid === 'superficial-muscles' ? { 'deep-muscles': false } : {}),
+          }));
+          showToast(`Voice Dissect: Hid ${result.clinicalTitle}`);
+          return;
+        }
+
+        if (result.action === 'show_layer' && result.layerId) {
+          const lid = result.layerId;
+          setLayerVisibility((prev) => ({ ...prev, [lid]: true }));
+          showToast(`Voice Dissect: Showing ${result.clinicalTitle}`);
+          return;
+        }
+
+        if (result.action === 'organ_focus' && result.organFocus && result.organFocus !== 'none') {
+          const nextFocus = result.organFocus;
+          pendingSystemFocusRef.current = null;
+          stateRef.current.isolatedSystemId = null;
+          stateRef.current.isolatedSubCategory = null;
+          setIsolatedSystemId(null);
+          setIsolatedSubCategory(null);
+          setExplodeAmount(0);
+          setIsolatedId(null);
+          setHiddenIds(new Set());
+          setOrganFocus(nextFocus);
+          const preset = ORGAN_EXPLORATION_PRESETS.find((p) => p.id === nextFocus);
+          if (preset) {
+            focusCameraOn(preset.cameraPos, preset.cameraTarget);
+            if (preset.defaultSelectedQuery && catalog.length > 0) {
+              const q = preset.defaultSelectedQuery.toLowerCase();
+              const found =
+                catalog.find((c) => c.raw.toLowerCase() === q) ??
+                catalog.find((c) => c.name.toLowerCase().includes(q));
+              if (found) setSelectedId(found.id);
+            }
+          }
+          showToast(`Voice Dissect: Isolated ${preset?.label ?? nextFocus}`);
+          return;
+        }
+
+        if (result.action === 'isolate_system' && result.systemKey) {
+          handleSelectSystemIsolation(result.systemKey);
+          focusOnSystemBounds(result.systemKey, null);
+          showToast(`Voice Dissect: Isolated ${result.systemKey} system`);
+          return;
+        }
+
+        // Default: smart multi-mesh / structure search across catalog
+        const qLower = (result.query || cleaned).toLowerCase();
+        const tokens = qLower.split(/\s+/).filter((w) => w.length >= 3);
+
+        const matches = catalog.filter((entry) => {
+          const hay = `${entry.name} ${entry.raw} ${entry.sub} ${entry.reg}`.toLowerCase();
+          if (qLower.includes('brachial')) {
+            return (
+              entry.sys === 'nervous' &&
+              /brachial|median|ulnar|radial|axillary|musculocutaneous|cord.*plexus|trunk.*plexus/.test(
+                hay
+              )
+            );
+          }
+          if (hay.includes(qLower)) return true;
+          return tokens.length > 0 && tokens.every((tok) => hay.includes(tok));
+        });
+
+        if (matches.length === 1) {
+          handleToggleIsolate(matches[0].id);
+          setActiveDrawer('inspector');
+          showToast(`Voice Dissect: Isolated ${matches[0].name}`);
+        } else if (matches.length > 1) {
+          const matchSet = new Set(matches.map((m) => m.id));
+          setOrganFocus('none');
+          setIsolatedId(null);
+          setIsolatedSystemId(null);
+          setIsolatedSubCategory(null);
+          setExplodeAmount(0);
+          setHiddenIds(() => {
+            const hide = new Set<string>();
+            catalog.forEach((c) => {
+              if (!matchSet.has(c.id)) hide.add(c.id);
+            });
+            return hide;
+          });
+          setSelectedId(matches[0].id);
+
+          // Focus camera on combined bounding box of matched meshes (if loaded)
+          const pm = engineRef.current?.packManager;
+          const eng = engineRef.current;
+          if (pm && eng) {
+            const box = new THREE.Box3();
+            let count = 0;
+            matches.forEach((m) => {
+              const rec = pm.recordsById.get(m.id);
+              if (rec) {
+                rec.mesh.updateMatrixWorld(true);
+                box.expandByObject(rec.mesh);
+                count += 1;
+              }
+            });
+            if (count > 0 && !box.isEmpty()) {
+              box.getCenter(_centerTmp);
+              box.getSize(_boxSizeTmp);
+              const dist = THREE.MathUtils.clamp(
+                Math.max(_boxSizeTmp.length() * 1.35, 0.35),
+                0.28,
+                2.8
+              );
+              focusCameraOn(
+                [_centerTmp.x + dist * 0.35, _centerTmp.y + dist * 0.14, _centerTmp.z + dist],
+                [_centerTmp.x, _centerTmp.y, _centerTmp.z]
+              );
+            } else {
+              focusOnCatalogEntry(matches[0]);
+            }
+          }
+          showToast(`Voice Dissect: Highlighted ${matches.length} matching structures`);
+        } else if (result.systemKey) {
+          handleSelectSystemIsolation(result.systemKey);
+          focusOnSystemBounds(result.systemKey, null);
+          showToast(`Voice Dissect: Focused ${result.systemKey} system`);
+        } else {
+          showToast(`Voice Dissect: No exact mesh match for "${result.query}"`);
+        }
+      } finally {
+        setVoiceParsing(false);
+      }
+    },
+    [
+      catalog,
+      focusCameraOn,
+      focusOnCatalogEntry,
+      focusOnSystemBounds,
+      handleSelectSystemIsolation,
+      handleToggleIsolate,
+      restoreMainAtlasRendering,
+      showToast,
+    ]
+  );
+
+  const handleToggleVoiceDissect = useCallback(() => {
+    if (voiceListening) {
+      try {
+        voiceRecRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      setVoiceListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+        onresult: ((e: { results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+        onresult: ((e: { results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+    };
+
+    const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (!Ctor) {
+      showToast('Voice recognition is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+
+    try {
+      const rec = new Ctor();
+      rec.lang = 'en-IN';
+      rec.interimResults = true;
+      rec.continuous = false;
+      let latestText = '';
+      let handledFinal = false;
+
+      rec.onstart = () => {
+        setVoiceListening(true);
+        setVoiceTranscript('');
+      };
+      rec.onresult = (event) => {
+        const parts: string[] = [];
+        let isFinalAny = false;
+        for (let i = 0; i < event.results.length; i++) {
+          const item = event.results[i];
+          if (item?.[0]?.transcript) parts.push(item[0].transcript);
+          if (item?.isFinal) isFinalAny = true;
+        }
+        latestText = parts.join(' ').trim();
+        if (latestText) {
+          setVoiceTranscript(latestText);
+        }
+        if (isFinalAny && latestText && !handledFinal) {
+          handledFinal = true;
+          void executeVoiceDissectTranscript(latestText);
+        }
+      };
+      rec.onerror = () => {
+        setVoiceListening(false);
+        voiceRecRef.current = null;
+      };
+      rec.onend = () => {
+        setVoiceListening(false);
+        voiceRecRef.current = null;
+        if (latestText && !handledFinal) {
+          handledFinal = true;
+          void executeVoiceDissectTranscript(latestText);
+        }
+      };
+      voiceRecRef.current = rec;
+      rec.start();
+    } catch {
+      setVoiceListening(false);
+    }
+  }, [executeVoiceDissectTranscript, showToast, voiceListening]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        voiceRecRef.current?.abort();
+      } catch {
+        // Ignore cleanup errors
+      }
+      voiceRecRef.current = null;
+    };
+  }, []);
+
   useEffect(() => {
     const barEl = topBarRef.current;
     if (!barEl) return;
@@ -3305,12 +3643,97 @@ Keep each field crisp (1–2 high-yield sentences, MBBS prof/NEET-PG accuracy, i
           Assets / +GLB
         </button>
 
+        {/* Voice-Controlled God-Mode 3D Dissection Toggle */}
+        <button
+          type="button"
+          onClick={handleToggleVoiceDissect}
+          disabled={!voiceSupported || voiceParsing}
+          title={
+            voiceSupported
+              ? 'Speak a dissection command (e.g. "Isolate the heart", "Show brachial plexus", "Explode view", "Reset body")'
+              : 'Speech recognition unavailable in this browser'
+          }
+          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap border transition-colors ${
+            voiceListening
+              ? 'bg-rose-600 border-rose-400 text-white shadow-[0_0_16px_rgba(225,29,72,0.55)]'
+              : voiceParsing
+                ? 'bg-sky-900 border-sky-500 text-sky-100'
+                : voiceSupported
+                  ? 'bg-zinc-950 border-sky-700/70 hover:border-sky-400 text-sky-200'
+                  : 'bg-zinc-950 border-zinc-800 text-zinc-600 cursor-not-allowed'
+          }`}
+        >
+          {voiceParsing ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : voiceListening ? (
+            <MicOff className="w-3.5 h-3.5" />
+          ) : (
+            <Mic className="w-3.5 h-3.5" />
+          )}
+          {voiceListening ? 'Listening…' : voiceParsing ? 'Dissecting…' : 'Voice Dissect'}
+        </button>
+
+        {(voiceListening || (voiceParsing && voiceTranscript)) && (
+          <div className="bg-zinc-950/95 border border-sky-500/60 text-sky-100 px-3 py-1.5 rounded-lg text-xs max-w-xs truncate font-mono">
+            {voiceTranscript || 'Say "Isolate the heart" or "Show brachial plexus"'}
+          </div>
+        )}
+
         {statusNotice && (
           <div className="bg-zinc-900 border border-sky-700/60 text-sky-200 px-3 py-1.5 rounded-lg text-xs max-w-md">
             {statusNotice}
           </div>
         )}
       </div>
+
+      {/* Floating Voice Dissection Clinical Correlation Card */}
+      {voiceCard && !quizActive && (
+        <div
+          style={{ top: `${Math.max(58, topBarHeight + (systemLegend ? 156 : 14))}px` }}
+          className="pointer-events-auto absolute left-3 z-20 w-[min(360px,calc(100vw-24px))] rounded-xl bg-zinc-950/95 border border-sky-500/45 p-3.5 shadow-2xl space-y-2 text-zinc-100"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-mono text-sky-400 truncate">
+                Voice Command · “{voiceCard.rawTranscript}”
+              </div>
+              <h3 className="text-sm font-bold text-white leading-tight mt-0.5">
+                {voiceCard.clinicalTitle}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVoiceCard(null)}
+              aria-label="Close clinical correlation card"
+              className="p-1 text-zinc-400 hover:text-white rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-xs text-zinc-200 leading-relaxed">
+            {voiceCard.clinicalCorrelation}
+          </p>
+          <div className="text-[11px] text-amber-300 border-t border-zinc-800 pt-2 leading-snug">
+            <span className="font-semibold text-amber-400">Exam Pearl: </span>
+            {voiceCard.examPearl}
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-[10px] font-mono text-zinc-500">
+              {voiceCard.usedGemini ? 'AI-parsed correlation' : 'Instant local atlas match'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setVoiceCard(null);
+                handleResetView();
+              }}
+              className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
+            >
+              Reset Body
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Dedicated 4K System Physiology HUD + Interactive Cutaway Toggle */}
       {systemLegend && !quizActive && (

@@ -3,6 +3,7 @@ import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
 import { AlertCircle, CreditCard, Loader2, LogOut, Menu, X } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
+import { CodeBlueSimulatorView } from './components/CodeBlueSimulatorView';
 import { CompetitivePyqHub } from './components/CompetitivePyqHub';
 import { CurriculumExplorer } from './components/CurriculumExplorer';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -13,6 +14,7 @@ import { GptAstraView } from './components/GptAstraView';
 import { MedicalAiView } from './components/MedicalAiView';
 import { MedicalImageLibrary } from './components/MedicalImageLibrary';
 import { OsceVivaHub } from './components/OsceVivaHub';
+import { Pathology3DView } from './components/Pathology3DView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SavedViewsManager } from './components/SavedViewsManager';
 import { SlideIdentificationView } from './components/SlideIdentificationView';
@@ -64,6 +66,7 @@ import { useGlobalWakeWord } from './utils/useGlobalWakeWord';
 type AppView =
   | 'curriculum'
   | 'atlas3d'
+  | 'pathology3d'
   | 'library'
   | 'slides'
   | 'osce'
@@ -72,6 +75,7 @@ type AppView =
   | 'study'
   | 'subjects19'
   | 'competitivePyqs'
+  | 'codeBlue'
   | 'admin';
 
 export default function App() {
@@ -625,9 +629,11 @@ export default function App() {
   const navItems: { id: AppView; label: string }[] = [
     { id: 'curriculum', label: 'Curriculum' },
     { id: 'atlas3d', label: '3D Atlas' },
+    { id: 'pathology3d', label: '3D Pathology' },
     { id: 'library', label: 'Image Library' },
     { id: 'slides', label: 'Slide Identification' },
     { id: 'osce', label: 'OSCE & Viva' },
+    { id: 'codeBlue', label: 'Code Blue ICU' },
     { id: 'gptAstra', label: 'GPT Astra' },
     { id: 'saved', label: 'Saved Views' },
     { id: 'study', label: 'Study Timer' },
@@ -849,6 +855,15 @@ export default function App() {
           </ErrorBoundary>
         )}
 
+        {activeView === 'pathology3d' && (
+          <ErrorBoundary
+            fallbackTitle="3D Pathology viewport could not initialize"
+            onReset={() => setActiveView('curriculum')}
+          >
+            <Pathology3DView />
+          </ErrorBoundary>
+        )}
+
         {activeView === 'library' && (
           <MedicalImageLibrary
             initialImageId={activeImageId}
@@ -867,6 +882,8 @@ export default function App() {
             onOpenImage={handleOpenImage}
           />
         )}
+
+        {activeView === 'codeBlue' && <CodeBlueSimulatorView />}
 
         {activeView === 'gptAstra' && (
           <GptAstraView

@@ -2,10 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Brain,
   Camera,
+  Crosshair,
+  Eye,
+  EyeOff,
   Loader2,
   Mic,
   MicOff,
   Puzzle,
+  ScanLine,
   Send,
   Sparkles,
   Square,
@@ -30,6 +34,7 @@ import {
   AstraChatMessage,
   AstraMediaAttachment,
   AstraMode,
+  AstraScanResult,
   buildAstraWelcome,
   encodeImageFileForAstra,
   extractPenMotionFramesForAstra,
@@ -37,6 +42,7 @@ import {
   isAstraApiKeyErrorMessage,
   queryGptAstra,
   sanitizeAstraErrorText,
+  scanPageOrBoneWithAstra,
 } from '../utils/astraClient';
 import { speakMedicalText, stopMedicalSpeech } from '../utils/medicalAiHelpers';
 import { extractStudentFirstName } from '../utils/userNameParser';
@@ -63,6 +69,17 @@ import { UltronVisorEyes } from './UltronVisorEyes';
 interface GptAstraViewProps {
   studentName?: string;
   studentEmail?: string;
+}
+
+interface ScanSessionState {
+  id: string;
+  previewUrl: string;
+  name: string;
+  scanning: boolean;
+  error: string | null;
+  result: AstraScanResult | null;
+  activePinId: string | null;
+  showLabels: boolean;
 }
 
 type PillVariant = 'purple' | 'red' | 'green' | 'amber';
@@ -218,12 +235,16 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const [loading, setLoading] = useState(false);
   const [muted, setMuted] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [scanSession, setScanSession] = useState<ScanSessionState | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const scanInputRef = useRef<HTMLInputElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const scanCardRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
+  const scanAbortRef = useRef<AbortController | null>(null);
 
   const [apiKeyError, setApiKeyError] = useState<string | null>(() =>
     getAstraApiKey() ? null : ASTRA_API_KEY_ERROR_MESSAGE
@@ -235,12 +256,13 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
   const handControl = useHandGestureControl();
   const activePreset = PRESET_MODES.find((p) => p.id === mode) ?? PRESET_MODES[2];
   const hasUserMessages = messages.some((m) => m.role === 'user');
-  const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
-  useMedPlusBootAudio(muted, hasUserMessages || hologramMode === 'human');
+  const stageActive = hasUserMessages || Boolean(scanSession);
+  const { stage: bootStage } = useMedPlusBootSequence(stageActive);
+  useMedPlusBootAudio(muted, stageActive || hologramMode === 'human');
   useHumanAssemblyAudio(hologramMode === 'human', muted, humanAssemblyKey);
-  const coreRevealed = bootStage === 'ready' || hasUserMessages;
+  const coreRevealed = bootStage === 'ready' || stageActive;
   const astraCoreState: JarvisCoreState =
-    loading || preparingMedia
+    loading || preparingMedia || scanSession?.scanning
       ? 'thinking'
       : voiceInput.isListening
         ? 'listening'
@@ -283,6 +305,8 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
       mountedRef.current = false;
       abortRef.current?.abort();
       abortRef.current = null;
+      scanAbortRef.current?.abort();
+      scanAbortRef.current = null;
       stopMedicalSpeech();
     };
   }, []);
@@ -347,6 +371,93 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
     } finally {
       if (mountedRef.current) setPreparingMedia(false);
     }
+  };
+
+  const handleScanUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+
+    setMediaStatusNotice(null);
+    setPreparingMedia(true);
+    try {
+      const encoded = await encodeImageFileForAstra(file);
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const scanId = `scan-${Date.now()}`;
+      setScanSession({
+        id: scanId,
+        previewUrl: encoded.previewUrl,
+        name: file.name,
+        scanning: true,
+        error: null,
+        result: null,
+        activePinId: null,
+        showLabels: true,
+      });
+      setPreparingMedia(false);
+
+      window.setTimeout(() => {
+        scanCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+
+      const scanResult = await scanPageOrBoneWithAstra({
+        attachment: encoded,
+        studentHint: input.trim() || undefined,
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
+      setScanSession((prev) =>
+        prev && prev.id === scanId
+          ? {
+              ...prev,
+              scanning: false,
+              result: scanResult,
+              activePinId: scanResult.pins[0]?.id ?? null,
+            }
+          : prev
+      );
+    } catch (err) {
+      if (controller.signal.aborted || !mountedRef.current) return;
+      const message =
+        err instanceof Error
+          ? sanitizeAstraErrorText(err.message)
+          : 'GPT Astra could not scan this page or bone photo.';
+      if (isAstraApiKeyErrorMessage(message)) {
+        setApiKeyError(ASTRA_API_KEY_ERROR_MESSAGE);
+      }
+      setScanSession((prev) =>
+        prev
+          ? { ...prev, scanning: false, error: message }
+          : {
+              id: `scan-err-${Date.now()}`,
+              previewUrl: '',
+              name: file.name,
+              scanning: false,
+              error: message,
+              result: null,
+              activePinId: null,
+              showLabels: true,
+            }
+      );
+    } finally {
+      if (mountedRef.current) {
+        setPreparingMedia(false);
+      }
+      if (scanAbortRef.current === controller) {
+        scanAbortRef.current = null;
+      }
+    }
+  };
+
+  const handleCloseScan = () => {
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
+    setScanSession(null);
   };
 
   const handleRemoveAttachment = (id: string) => {
@@ -692,6 +803,14 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
                 className="hidden"
                 onChange={(e) => void handleVideoUpload(e)}
               />
+              <input
+                ref={scanInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => void handleScanUpload(e)}
+              />
 
               <button
                 type="button"
@@ -745,6 +864,20 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
                 </button>
               );
             })}
+            <button
+              type="button"
+              disabled={preparingMedia || loading || Boolean(scanSession?.scanning)}
+              onClick={() => scanInputRef.current?.click()}
+              title="Scan a textbook diagram, histology slide, or bone photo with interactive callout pins"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all disabled:opacity-50 ${
+                scanSession
+                  ? 'border-cyan-300 bg-cyan-500/25 text-white shadow-[0_0_16px_rgba(34,211,238,0.45)]'
+                  : 'border-cyan-400/45 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25 hover:border-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.2)]'
+              }`}
+            >
+              <ScanLine className="w-3.5 h-3.5 text-cyan-300" />
+              <span>📸 Scan Page / Bone</span>
+            </button>
           </div>
 
           {/* Staged Media Thumbnails */}
@@ -784,7 +917,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         {hologramMode === 'human' ? (
           <HumanHologram3D
             state={astraCoreState}
-            ambient={hasUserMessages}
+            ambient={stageActive}
             assemblyKey={humanAssemblyKey}
             colorOverride={colorOverride}
             handTargetRef={handControl.gestureTargetRef}
@@ -796,7 +929,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         ) : (
           <div
             className={`absolute inset-0 z-0 ${
-              !coreRevealed || hasUserMessages
+              !coreRevealed || stageActive
                 ? 'pointer-events-none [&_*]:!pointer-events-none'
                 : 'pointer-events-auto'
             }`}
@@ -807,7 +940,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           >
             <JarvisHologram3D
               state={astraCoreState}
-              ambient={hasUserMessages}
+              ambient={stageActive}
               handTargetRef={handControl.gestureTargetRef}
               activeThemeColorRef={activeThemeColorRef}
             />
@@ -820,7 +953,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
           handActive={handControl.enabled}
           coreIdLabel={hologramMode === 'human' ? 'TOPOGRAPHY // HUMAN-I' : 'CORE // MEDPLUS-VIII'}
           visible={hologramMode === 'human' ? true : coreRevealed}
-          ambient={hasUserMessages}
+          ambient={stageActive}
         />
 
         {/* Optional Tiny Corner Dual-Tracker HUD Preview (Hands + Eye-Sync) */}
@@ -839,7 +972,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
         {hologramMode === 'core' && (
           <div
             className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
-            style={{ opacity: hasUserMessages ? 0.14 : 1 }}
+            style={{ opacity: stageActive ? 0.14 : 1 }}
           >
             <UltronVisorEyes
               state={astraCoreState}
@@ -849,7 +982,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
               rightEyeOpenRef={handControl.rightEyeOpenRef}
               faceActiveRef={handControl.faceActiveRef}
             />
-            {bootStage === 'waking' && !hasUserMessages && (
+            {bootStage === 'waking' && !stageActive && (
               <WakingTelemetryText state={astraCoreState} cssHex={resolvedTheme.cssHex} />
             )}
           </div>
@@ -857,16 +990,244 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
 
         <div
           className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-6 ${
-            !hasUserMessages ? 'pointer-events-none' : 'pointer-events-auto'
+            !stageActive ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
-          <div className={`max-w-5xl mx-auto ${!hasUserMessages ? 'min-h-full flex flex-col' : 'space-y-5'}`}>
+          <div className={`max-w-5xl mx-auto ${!stageActive ? 'min-h-full flex flex-col' : 'space-y-5'}`}>
             <div className="space-y-5 pointer-events-auto">
               {apiKeyError && (
                 <div className="rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-3 text-xs sm:text-sm font-medium text-amber-100">
                   {apiKeyError}
                 </div>
               )}
+
+              {scanSession && (() => {
+                const pins = scanSession.result?.pins ?? [];
+                const activePin =
+                  pins.find((p) => p.id === scanSession.activePinId) ?? pins[0] ?? null;
+                return (
+                  <section
+                    ref={scanCardRef}
+                    className="relative rounded-2xl border border-cyan-400/45 bg-[#0a0f1f]/95 p-4 sm:p-5 space-y-4 shadow-[0_0_32px_rgba(34,211,238,0.18)]"
+                  >
+                    <HudCornerBrackets tone="cyan" />
+                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-cyan-400/20">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+                          <Crosshair className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="text-sm sm:text-base font-semibold text-white truncate">
+                            {scanSession.scanning
+                              ? 'Scanning Page / Bone Specimen...'
+                              : scanSession.result?.title || scanSession.name}
+                          </h3>
+                          <p className="text-[11px] text-cyan-200/80 truncate">
+                            {scanSession.scanning
+                              ? 'Mapping anatomical landmarks, neurovascular supply & clinical pearls'
+                              : scanSession.result
+                                ? `${scanSession.result.imageType} · ${pins.length} interactive callout pin${pins.length === 1 ? '' : 's'}`
+                                : scanSession.name}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {pins.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setScanSession((prev) =>
+                                prev ? { ...prev, showLabels: !prev.showLabels } : prev
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-cyan-400/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-100 transition-colors"
+                          >
+                            {scanSession.showLabels ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                            <span>{scanSession.showLabels ? 'Hide Labels' : 'Show Labels'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => scanInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-purple-400/40 bg-purple-500/15 hover:bg-purple-500/25 text-purple-100 transition-colors"
+                        >
+                          <ScanLine className="w-3.5 h-3.5" />
+                          <span>Scan Another</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCloseScan}
+                          aria-label="Close scanner"
+                          className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-600/60 bg-slate-900/80 hover:bg-rose-500/20 hover:border-rose-400/50 text-slate-200 hover:text-rose-100 transition-colors"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {scanSession.error && (
+                      <div className="relative z-10 rounded-xl border border-rose-500/45 bg-rose-950/40 px-4 py-3 text-xs sm:text-sm text-rose-100">
+                        {scanSession.error}
+                      </div>
+                    )}
+
+                    {scanSession.previewUrl && (
+                      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-[1.4fr_1fr] gap-4 items-start">
+                        {/* Image Stage With Exact Normalized Callout Pins */}
+                        <div className="rounded-xl border border-cyan-400/25 bg-black/90 p-2 sm:p-3 flex items-center justify-center overflow-hidden">
+                          <div className="relative inline-block max-w-full">
+                            <img
+                              src={scanSession.previewUrl}
+                              alt={scanSession.result?.title || scanSession.name}
+                              className="block max-w-full max-h-[500px] w-auto h-auto rounded-lg select-none"
+                            />
+
+                            {/* Scanning Overlay */}
+                            {scanSession.scanning && (
+                              <div className="absolute inset-0 rounded-lg bg-cyan-950/35 backdrop-blur-[1px] flex flex-col items-center justify-center gap-3 border border-cyan-400/50">
+                                <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_16px_rgba(34,211,238,0.9)] animate-pulse" />
+                                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-black/85 border border-cyan-400/50 text-xs font-semibold text-cyan-100">
+                                  <Loader2 className="w-4 h-4 animate-spin text-cyan-300" />
+                                  <span>Detecting structures &amp; coordinates...</span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Interactive Glowing Callout Pins */}
+                            {!scanSession.scanning &&
+                              pins.map((pin, idx) => {
+                                const isActive = activePin?.id === pin.id;
+                                const alignLeft = pin.x > 66;
+                                return (
+                                  <button
+                                    key={pin.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setScanSession((prev) =>
+                                        prev ? { ...prev, activePinId: pin.id } : prev
+                                      )
+                                    }
+                                    style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                                    className="group absolute -translate-x-1/2 -translate-y-1/2 z-10 focus:outline-none"
+                                    aria-label={`Inspect ${pin.label}`}
+                                  >
+                                    <span
+                                      className={`absolute inset-0 rounded-full ${
+                                        isActive
+                                          ? 'animate-ping bg-cyan-300/60'
+                                          : 'bg-cyan-400/25 group-hover:bg-cyan-300/45'
+                                      }`}
+                                    />
+                                    <span
+                                      className={`relative w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold border-2 transition-transform ${
+                                        isActive
+                                          ? 'scale-115 bg-cyan-400 text-slate-950 border-white shadow-[0_0_18px_rgba(34,211,238,0.95)]'
+                                          : 'bg-[#071224]/90 text-cyan-100 border-cyan-300/90 shadow-[0_0_12px_rgba(34,211,238,0.65)] group-hover:scale-110'
+                                      }`}
+                                    >
+                                      {idx + 1}
+                                    </span>
+
+                                    {(scanSession.showLabels || isActive) && (
+                                      <span
+                                        className={`pointer-events-none hidden sm:block absolute top-1/2 -translate-y-1/2 whitespace-nowrap px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-opacity ${
+                                          alignLeft ? 'right-full mr-2' : 'left-full ml-2'
+                                        } ${
+                                          isActive
+                                            ? 'bg-cyan-500/90 text-slate-950 border-white shadow-[0_0_12px_rgba(34,211,238,0.6)]'
+                                            : 'bg-black/85 text-cyan-100 border-cyan-400/45'
+                                        }`}
+                                      >
+                                        {pin.label}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                          </div>
+                        </div>
+
+                        {/* Pin Inspector & Clinical Pearl Panel */}
+                        <div className="space-y-3 min-w-0">
+                          {scanSession.result?.summary && (
+                            <div className="rounded-xl border border-indigo-400/25 bg-[#121629]/90 p-3.5 text-xs sm:text-sm text-indigo-100 leading-relaxed">
+                              {scanSession.result.summary}
+                            </div>
+                          )}
+
+                          {activePin && (
+                            <div className="rounded-xl border border-cyan-400/45 bg-cyan-950/25 p-4 space-y-3 shadow-[0_0_20px_rgba(34,211,238,0.12)]">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                                    Pin {pins.findIndex((p) => p.id === activePin.id) + 1} · {activePin.category}
+                                  </div>
+                                  <h4 className="text-base font-bold text-white leading-snug mt-0.5">
+                                    {activePin.label}
+                                  </h4>
+                                </div>
+                              </div>
+
+                              <div className="space-y-2.5 text-xs sm:text-sm">
+                                <div className="rounded-lg bg-black/50 border border-cyan-400/20 p-2.5">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300 mb-0.5">
+                                    Nerve / Blood Supply &amp; Key Feature
+                                  </div>
+                                  <p className="text-slate-100 leading-relaxed">{activePin.supply}</p>
+                                </div>
+
+                                <div className="rounded-lg bg-black/50 border border-purple-400/25 p-2.5">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-purple-300 mb-0.5">
+                                    Clinical Pearl
+                                  </div>
+                                  <p className="text-slate-100 leading-relaxed">{activePin.clinicalPearl}</p>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {pins.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                                Detected Structures ({pins.length})
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {pins.map((pin, idx) => {
+                                  const isActive = activePin?.id === pin.id;
+                                  return (
+                                    <button
+                                      key={pin.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setScanSession((prev) =>
+                                          prev ? { ...prev, activePinId: pin.id } : prev
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-all ${
+                                        isActive
+                                          ? 'border-cyan-300 bg-cyan-500/25 text-white'
+                                          : 'border-indigo-400/25 bg-[#121629] text-indigo-100 hover:border-cyan-400/50'
+                                      }`}
+                                    >
+                                      <span className="font-bold text-cyan-300 tabular-nums">{idx + 1}.</span>
+                                      <span>{pin.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
 
               {messages.map((msg) => {
             if (msg.role === 'user') {
@@ -1066,7 +1427,7 @@ export function GptAstraView({ studentName, studentEmail }: GptAstraViewProps) {
 
             </div>
 
-          {!hasUserMessages && !loading && (
+          {!stageActive && !loading && (
             <div className="mt-auto pt-2 flex flex-col gap-4">
               {/* Open interactive 3D viewport window — eyes, 4-layer core & telemetry HUD sit in the centered boot stage */}
               <div className="min-h-[300px] sm:min-h-[340px] pointer-events-none select-none" />

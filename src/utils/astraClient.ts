@@ -600,6 +600,164 @@ export async function queryGptAstra(params: {
   throw new Error('GPT Astra could not complete this request. Please try again.');
 }
 
+export interface AstraScanPin {
+  id: string;
+  label: string;
+  category: string;
+  x: number; // 0..100 normalized left %
+  y: number; // 0..100 normalized top %
+  supply: string;
+  clinicalPearl: string;
+}
+
+export interface AstraScanResult {
+  title: string;
+  imageType: string;
+  summary: string;
+  pins: AstraScanPin[];
+}
+
+/**
+ * Analyzes a textbook diagram, histology image, or bone specimen photo using
+ * gemini-2.5-pro (with fast fallback) and returns interactive normalized callout pins.
+ */
+export async function scanPageOrBoneWithAstra(params: {
+  attachment: AstraMediaAttachment;
+  studentHint?: string;
+  signal?: AbortSignal;
+}): Promise<AstraScanResult> {
+  const apiKey = getAstraApiKey();
+  if (!apiKey) {
+    throw new Error(ASTRA_API_KEY_ERROR_MESSAGE);
+  }
+
+  const systemInstruction = `You are GPT Astra's anatomical & pathology image scanner inside MedPlus AI.
+Inspect the uploaded textbook diagram, histology slide, radiograph, or bone specimen photo and identify 4 to 7 distinct, high-yield visible structures accurately.
+For EVERY identified structure, estimate its exact normalized image coordinate (x: 0..100 left-to-right percentage, y: 0..100 top-to-bottom percentage) directly on top of that visible feature.
+Keep coordinates comfortably inside 8..92 so pins remain visible inside the image frame.
+
+Respond ONLY with a single raw JSON object (no markdown fences) matching these exact keys:
+{
+  "title": "<short descriptive title, e.g., Anterior View of Right Humerus | Cardiac Muscle Histology>",
+  "imageType": "<Anatomy Diagram | Bone Specimen | Histology Slide | Radiograph | Textbook Page>",
+  "summary": "<1-2 concise high-yield overview sentences>",
+  "pins": [
+    {
+      "id": "p1",
+      "label": "<Structure name, e.g., Surgical Neck of Humerus>",
+      "category": "<Bone Landmark | Nerve | Vessel | Muscle | Organ | Histology Feature>",
+      "x": 52,
+      "y": 28,
+      "supply": "<Nerve & blood supply, OR diagnostic stain/histology feature if non-gross>",
+      "clinicalPearl": "<1-2 crisp MBBS/NEET-PG clinical correlation sentences>"
+    }
+  ]
+}`;
+
+  const promptText = params.studentHint?.trim()
+    ? `Identify key structures and pin coordinates on this image. Student hint: ${params.studentHint.trim()}`
+    : 'Identify the 4–7 most important visible anatomical landmarks, tissues, or labeled structures and place accurate callout pin coordinates.';
+
+  let lastError: unknown = null;
+  for (let i = 0; i < ASTRA_VISION_MODELS.length; i++) {
+    const model = ASTRA_VISION_MODELS[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    params.signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = window.setTimeout(() => controller.abort(), PRIMARY_STALL_FALLBACK_MS);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: params.attachment.mimeType,
+                    data: params.attachment.base64Data,
+                  },
+                },
+                { text: promptText },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.25,
+            maxOutputTokens: 1600,
+          },
+        }),
+      });
+
+      const rawBody = await response.text();
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${rawBody.slice(0, 200)}`);
+      }
+      const parsedBody = JSON.parse(rawBody) as RestApiCandidateResponse;
+      const parts = parsedBody?.candidates?.[0]?.content?.parts ?? [];
+      const text = parts
+        .filter((p) => typeof p?.text === 'string' && !p.thought)
+        .map((p) => p.text ?? '')
+        .join('')
+        .trim();
+      if (!text) {
+        throw new Error('Empty scanner response received.');
+      }
+
+      const data = extractJsonObject<Partial<AstraScanResult>>(text);
+      const pins: AstraScanPin[] = Array.isArray(data.pins)
+        ? data.pins
+            .slice(0, 8)
+            .map((pin, idx) => ({
+              id: String(pin.id || `pin-${idx + 1}`),
+              label: String(pin.label || `Structure ${idx + 1}`).trim(),
+              category: String(pin.category || 'Landmark').trim(),
+              x: Math.min(92, Math.max(8, Number.isFinite(Number(pin.x)) ? Number(pin.x) : 20 + idx * 12)),
+              y: Math.min(92, Math.max(8, Number.isFinite(Number(pin.y)) ? Number(pin.y) : 22 + (idx % 3) * 22)),
+              supply: String(pin.supply || 'See standard regional neurovascular supply.').trim(),
+              clinicalPearl: String(pin.clinicalPearl || 'High-yield anatomical correlation.').trim(),
+            }))
+        : [];
+
+      return {
+        title: String(data.title || 'Scanned Medical Specimen').trim(),
+        imageType: String(data.imageType || 'Medical Image').trim(),
+        summary: String(
+          data.summary || 'Interactive callout pins detected. Tap any glowing marker to inspect details.'
+        ).trim(),
+        pins,
+      };
+    } catch (err) {
+      lastError = err;
+      if (params.signal?.aborted) {
+        throw new Error('GPT Astra scan was cancelled.');
+      }
+      if (i < ASTRA_VISION_MODELS.length - 1) {
+        await waitForRetryDelay(FALLBACK_RETRY_DELAY_MS, params.signal);
+        continue;
+      }
+    } finally {
+      clearTimeout(timer);
+      params.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  throw new Error(
+    lastError instanceof Error
+      ? sanitizeAstraErrorText(lastError.message)
+      : 'GPT Astra could not scan this image. Please retry with a clearer photo.'
+  );
+}
+
 /**
  * Encodes uploaded torn-paper/handwriting images sharply at max 1600px width/height
  * and 0.92 JPEG quality to preserve faint ink, handwriting baselines, and torn edge contours.
