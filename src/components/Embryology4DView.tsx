@@ -60,7 +60,6 @@ function getGestationStage(week: number): {
   crlCm: number;
   weightG: number;
   fhrBpm: number;
-  jumpWeek: number;
 } {
   if (week <= 2) {
     return {
@@ -69,47 +68,342 @@ function getGestationStage(week: number): {
       crlCm: Number((0.02 + week * 0.02).toFixed(2)),
       weightG: 1,
       fhrBpm: 0,
-      jumpWeek: 2,
     };
   }
   if (week <= 4) {
     return {
-      stageName: 'Neural Tube Folding',
-      keyMilestone: 'Notochord induces neural plate edges to elevate & fuse dorsally.',
+      stageName: 'Neural Tube Folding & Pharyngeal Arches',
+      keyMilestone: 'C-curved somite embryo folds neural groove & forms 4 branchial arches.',
       crlCm: Number((0.15 + (week - 2) * 0.25).toFixed(2)),
       weightG: 1,
       fhrBpm: week === 3 ? 85 : 112,
-      jumpWeek: 4,
     };
   }
   if (week <= 8) {
     return {
-      stageName: 'Heart Tube & Pharyngeal Arches',
-      keyMilestone: 'Beating looped heart tube, 4 branchial arches & emerging limb buds.',
+      stageName: 'Heart Tube, Eyelids & Digital Rays',
+      keyMilestone: 'Beating looped heart at ~140 BPM, emerging eyelids & webbed finger rays.',
       crlCm: Number((0.6 + (week - 4) * 0.55).toFixed(1)),
       weightG: Math.round(1 + (week - 4) * 1.2),
-      fhrBpm: Math.round(115 + (week - 4) * 14),
-      jumpWeek: 6,
+      fhrBpm: Math.round(126 + (week - 4) * 8),
     };
   }
   if (week <= 18) {
     return {
       stageName: 'Limb Sculpting & Organogenesis',
-      keyMilestone: 'Rapid head/body growth, lens vesicles, kidneys & umbilical cord.',
+      keyMilestone: 'Sculpted face, subtle limb movements & coiled umbilical cord perfusion.',
       crlCm: Number((3.0 + (week - 8) * 1.15).toFixed(1)),
       weightG: Math.round(8 + (week - 8) * 19),
-      fhrBpm: Math.round(168 - (week - 8) * 1.8),
-      jumpWeek: 12,
+      fhrBpm: Math.round(164 - (week - 8) * 1.6),
     };
   }
   return {
     stageName: 'Full Fetal Circulation (Womb-to-Birth)',
-    keyMilestone: 'Ductus venosus, foramen ovale & ductus arteriosus shunt placental O₂.',
+    keyMilestone: 'Practice breathing motions, fetal limb kicks & placental O₂ shunts.',
     crlCm: Number((14.5 + (week - 18) * 1.05).toFixed(1)),
     weightG: Math.round(200 + Math.pow((week - 18) / 20, 1.45) * 3200),
-    fhrBpm: Math.round(150 - (week - 18) * 0.65),
-    jumpWeek: 34,
+    fhrBpm: Math.round(148 - (week - 18) * 0.55),
   };
+}
+
+/** Procedural translucent fetal skin texture with delicate branching capillary network & bump/roughness maps. */
+function createFetalSkinMaps(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const actx = albedoCanvas.getContext('2d')!;
+
+  // Warm pinkish-peach subsurface base (#f4a29e)
+  const bg = actx.createLinearGradient(0, 0, size, size);
+  bg.addColorStop(0, '#f4a29e');
+  bg.addColorStop(0.5, '#f7b7b1');
+  bg.addColorStop(1, '#e89390');
+  actx.fillStyle = bg;
+  actx.fillRect(0, 0, size, size);
+
+  // Subtle subsurface blotches
+  for (let i = 0; i < 65; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const r = 18 + Math.random() * 52;
+    const g = actx.createRadialGradient(x, y, 2, x, y, r);
+    const warm = i % 2 === 0;
+    g.addColorStop(0, warm ? 'rgba(225, 112, 112, 0.14)' : 'rgba(255, 220, 212, 0.18)');
+    g.addColorStop(1, 'rgba(244, 162, 158, 0)');
+    actx.fillStyle = g;
+    actx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Delicate superficial fetal capillaries
+  const drawBranch = (x: number, y: number, ang: number, len: number, width: number, depth: number) => {
+    if (depth <= 0 || len < 4) return;
+    const nx = x + Math.cos(ang) * len;
+    const ny = y + Math.sin(ang) * len;
+    actx.strokeStyle = depth > 2 ? 'rgba(155, 58, 86, 0.18)' : 'rgba(190, 72, 92, 0.12)';
+    actx.lineWidth = width;
+    actx.lineCap = 'round';
+    actx.beginPath();
+    actx.moveTo(x, y);
+    actx.quadraticCurveTo(
+      (x + nx) * 0.5 + (Math.random() - 0.5) * 8,
+      (y + ny) * 0.5 + (Math.random() - 0.5) * 8,
+      nx,
+      ny
+    );
+    actx.stroke();
+    drawBranch(nx, ny, ang + 0.35 + Math.random() * 0.25, len * 0.72, width * 0.65, depth - 1);
+    if (Math.random() > 0.35) {
+      drawBranch(nx, ny, ang - 0.35 - Math.random() * 0.25, len * 0.68, width * 0.62, depth - 1);
+    }
+  };
+  for (let i = 0; i < 18; i++) {
+    drawBranch(
+      Math.random() * size,
+      Math.random() * size,
+      Math.random() * Math.PI * 2,
+      26 + Math.random() * 20,
+      1.8,
+      3
+    );
+  }
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext('2d')!;
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 1800; i++) {
+    const v = 112 + Math.floor(Math.random() * 36);
+    bctx.fillStyle = `rgb(${v},${v},${v})`;
+    bctx.beginPath();
+    bctx.arc(Math.random() * size, Math.random() * size, 1 + Math.random() * 2.5, 0, Math.PI * 2);
+    bctx.fill();
+  }
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rctx = roughCanvas.getContext('2d')!;
+  rctx.fillStyle = '#626262';
+  rctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 200; i++) {
+    const v = 70 + Math.floor(Math.random() * 55);
+    rctx.fillStyle = `rgba(${v},${v},${v},0.25)`;
+    rctx.beginPath();
+    rctx.arc(Math.random() * size, Math.random() * size, 8 + Math.random() * 24, 0, Math.PI * 2);
+    rctx.fill();
+  }
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, bumpMap, roughnessMap };
+}
+
+/** Procedural vascularized placental disc texture. */
+function createPlacentaMaps(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#6e1923';
+  ctx.fillRect(0, 0, size, size);
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, size * 0.5);
+  grad.addColorStop(0, '#9f2a38');
+  grad.addColorStop(0.65, '#6d1620');
+  grad.addColorStop(1, '#3b0b12');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Cotyledon lobules
+  for (let i = 0; i < 28; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const rad = Math.random() * size * 0.38;
+    const x = cx + Math.cos(a) * rad;
+    const y = cy + Math.sin(a) * rad;
+    const g = ctx.createRadialGradient(x, y, 4, x, y, 36);
+    g.addColorStop(0, 'rgba(170, 48, 62, 0.35)');
+    g.addColorStop(1, 'rgba(55, 8, 16, 0.1)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, 36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Radiating chorionic surface vessels
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(220, 68, 92, 0.72)' : 'rgba(92, 118, 210, 0.58)';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const midX = cx + Math.cos(a + 0.15) * size * 0.22;
+    const midY = cy + Math.sin(a + 0.15) * size * 0.22;
+    const endX = cx + Math.cos(a) * size * 0.44;
+    const endY = cy + Math.sin(a) * size * 0.44;
+    ctx.quadraticCurveTo(midX, midY, endX, endY);
+    ctx.stroke();
+  }
+
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bctx = bump.getContext('2d')!;
+  bctx.fillStyle = '#707070';
+  bctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 120; i++) {
+    const v = 90 + Math.floor(Math.random() * 80);
+    bctx.fillStyle = `rgba(${v},${v},${v},0.45)`;
+    bctx.beginPath();
+    bctx.arc(Math.random() * size, Math.random() * size, 8 + Math.random() * 20, 0, Math.PI * 2);
+    bctx.fill();
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bumpMap = new THREE.CanvasTexture(bump);
+  return { map, bumpMap };
+}
+
+/** Creates a soft radial glow dot texture for floating vernix/amniotic micro-particles. */
+function createParticleTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255, 245, 232, 0.92)');
+  g.addColorStop(0.45, 'rgba(244, 198, 190, 0.35)');
+  g.addColorStop(1, 'rgba(244, 198, 190, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Sweeps an organic tapered lofted tube along a 3D curve with custom radius & oval aspect profile. */
+function createOrganicLoftGeometry(
+  curve: THREE.Curve<THREE.Vector3>,
+  radiusFn: (t: number) => { rx: number; rz: number },
+  tubularSegs = 40,
+  radialSegs = 22
+): THREE.BufferGeometry {
+  const frames = curve.computeFrenetFrames(tubularSegs, false);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (let i = 0; i <= tubularSegs; i++) {
+    const t = i / tubularSegs;
+    curve.getPointAt(t, p);
+    const { rx, rz } = radiusFn(t);
+    const N = frames.normals[i];
+    const B = frames.binormals[i];
+    for (let j = 0; j <= radialSegs; j++) {
+      const v = (j / radialSegs) * Math.PI * 2;
+      const cosV = Math.cos(v);
+      const sinV = Math.sin(v);
+      n.copy(N).multiplyScalar(cosV * rx).addScaledVector(B, sinV * rz);
+      positions.push(p.x + n.x, p.y + n.y, p.z + n.z);
+      uvs.push(j / radialSegs, t);
+    }
+  }
+
+  const row = radialSegs + 1;
+  for (let i = 0; i < tubularSegs; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * row + j;
+      const b = (i + 1) * row + j;
+      const c = (i + 1) * row + j + 1;
+      const d = i * row + j + 1;
+      indices.push(a, d, b);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Builds a sculpted multi-segment fetal arm or leg with joints and fanned digital rays. */
+function buildFetalLimb(
+  mat: THREE.Material,
+  isArm: boolean,
+  side: -1 | 1
+): {
+  root: THREE.Group;
+  distalPivot: THREE.Group;
+  handFoot: THREE.Group;
+} {
+  const root = new THREE.Group();
+  const proxLen = isArm ? 0.42 : 0.5;
+  const distLen = isArm ? 0.36 : 0.46;
+  const rTop = isArm ? 0.115 : 0.145;
+  const rMid = isArm ? 0.088 : 0.105;
+
+  const proxGeo = new THREE.CylinderGeometry(rMid, rTop, proxLen, 14);
+  proxGeo.translate(0, -proxLen * 0.5, 0);
+  const prox = new THREE.Mesh(proxGeo, mat);
+  const jointCap = new THREE.Mesh(new THREE.SphereGeometry(rTop * 0.96, 12, 10), mat);
+  root.add(jointCap, prox);
+
+  const distalPivot = new THREE.Group();
+  distalPivot.position.set(0, -proxLen, 0);
+  const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(rMid * 0.95, 12, 10), mat);
+  const distGeo = new THREE.CylinderGeometry(rMid * 0.72, rMid * 0.92, distLen, 14);
+  distGeo.translate(0, -distLen * 0.5, 0);
+  const dist = new THREE.Mesh(distGeo, mat);
+  distalPivot.add(elbowCap, dist);
+  root.add(distalPivot);
+
+  // Palm/Foot + 5 fanned digital rays/fingers
+  const handFoot = new THREE.Group();
+  handFoot.position.set(0, -distLen, 0);
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(isArm ? 0.085 : 0.105, 12, 10), mat);
+  palm.scale.set(isArm ? 1.15 : 1.0, isArm ? 0.95 : 0.55, isArm ? 0.55 : 1.55);
+  palm.position.set(0, -0.05, isArm ? 0 : 0.06);
+  handFoot.add(palm);
+
+  const fingerGeo = new THREE.CapsuleGeometry(isArm ? 0.016 : 0.019, isArm ? 0.09 : 0.06, 4, 8);
+  for (let i = 0; i < 5; i++) {
+    const spread = ((i - 2) / 2) * (isArm ? 0.52 : 0.36);
+    const f = new THREE.Mesh(fingerGeo, mat);
+    if (isArm) {
+      f.position.set(Math.sin(spread) * 0.085, -0.145, side * 0.015);
+      f.rotation.z = Math.sin(spread) * 0.55;
+    } else {
+      f.position.set(Math.sin(spread) * 0.075, -0.05, 0.19);
+      f.rotation.x = Math.PI / 2;
+      f.rotation.z = -spread * 0.28;
+    }
+    handFoot.add(f);
+  }
+  distalPivot.add(handFoot);
+
+  return { root, distalPivot, handFoot };
 }
 
 function createLabelSprite(title: string, sub: string, accentHex: string, widthPx = 300): THREE.Sprite {
@@ -169,7 +463,6 @@ export const Embryology4DView: React.FC = () => {
   const teratogenRef = useRef<TeratogenId>(teratogen);
   teratogenRef.current = teratogen;
 
-  // Smooth auto-play Week 1 -> 38 time machine progression
   useEffect(() => {
     if (!isAutoPlaying) return;
     const id = window.setInterval(() => {
@@ -212,7 +505,7 @@ export const Embryology4DView: React.FC = () => {
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(Math.max(container.clientWidth, 1), Math.max(container.clientHeight, 1));
     renderer.domElement.style.display = 'block';
@@ -221,8 +514,8 @@ export const Embryology4DView: React.FC = () => {
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x05080f);
-    scene.fog = new THREE.FogExp2(0x05080f, 0.044);
+    scene.background = new THREE.Color(0x07050b);
+    scene.fog = new THREE.FogExp2(0x07050b, 0.04);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -230,74 +523,125 @@ export const Embryology4DView: React.FC = () => {
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(
-      40,
+      38,
       Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1),
       0.1,
       60
     );
-    camera.position.set(0.0, 0.9, 8.2);
+    camera.position.set(0.35, 0.85, 8.2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0.0, 0.0, 0.0);
+    controls.target.set(0.15, 0.0, 0.0);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 3.0;
+    controls.minDistance = 2.8;
     controls.maxDistance = 14.0;
     controls.update();
 
-    // Warm amniotic backlit studio lighting
-    const hemi = new THREE.HemisphereLight(0xfde68a, 0x1e1b2e, 0.95);
-    const key = new THREE.DirectionalLight(0xfff1e6, 2.0);
-    key.position.set(4.0, 5.5, 5.2);
-    const fill = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    fill.position.set(-4.5, 1.5, 3.0);
-    const rim = new THREE.DirectionalLight(0xf472b6, 1.0);
-    rim.position.set(0.0, 2.8, -5.0);
-    scene.add(hemi, key, fill, rim);
+    // Warm amniotic backlit studio lighting rig (ultrasound-inspired golden/rose translucency)
+    const hemi = new THREE.HemisphereLight(0xffe7d6, 0x261224, 1.0);
+    const key = new THREE.DirectionalLight(0xfff1e6, 2.2);
+    key.position.set(4.5, 5.2, 5.4);
+    const subsurfaceBack = new THREE.DirectionalLight(0xff7e6e, 1.45);
+    subsurfaceBack.position.set(-2.5, 1.2, -5.2);
+    const fill = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+    fill.position.set(-4.5, 1.8, 3.4);
+    scene.add(hemi, key, subsurfaceBack, fill);
 
-    // Translucent Amniotic Sac Bubble framing the developing conceptus
-    const sacMat = new THREE.MeshPhysicalMaterial({
-      color: 0x3b82f6,
-      roughness: 0.14,
+    // Procedural PBR Textures
+    const fetalMaps = createFetalSkinMaps();
+    const placentaMaps = createPlacentaMaps();
+    const vernixTex = createParticleTexture();
+
+    const skinMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: fetalMaps.map,
+      bumpMap: fetalMaps.bumpMap,
+      bumpScale: 0.015,
+      roughnessMap: fetalMaps.roughnessMap,
+      roughness: 0.42,
       metalness: 0.0,
-      transparent: true,
-      opacity: 0.075,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.24,
+      sheen: 0.45,
+      sheenColor: new THREE.Color(0xffcbc2),
+      emissive: new THREE.Color(0x5a181e),
+      emissiveIntensity: 0.14,
+    });
+
+    const translucentSkinMat = skinMat.clone();
+    translucentSkinMat.transparent = true;
+    translucentSkinMat.opacity = 0.86;
+
+    // Translucent Amniotic Sac Sphere (genuine transmission on hardware GPUs, clean blend on SwiftShader)
+    const sacMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf4c6be,
+      roughness: 0.15,
+      metalness: 0.0,
+      ior: 1.36,
+      thickness: 0.42,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
       side: THREE.DoubleSide,
       depthWrite: false,
+      ...(isSoftwareGl
+        ? { transparent: true, opacity: 0.12 }
+        : { transmission: 0.72, transparent: true, opacity: 0.95 }),
     });
-    const amnioticSac = new THREE.Mesh(new THREE.SphereGeometry(3.15, 36, 28), sacMat);
+    const amnioticSac = new THREE.Mesh(new THREE.SphereGeometry(3.25, 48, 36), sacMat);
     amnioticSac.renderOrder = 2;
     scene.add(amnioticSac);
 
+    // Subtle floating vernix / amniotic micro-particles inside the sac
+    const PARTICLE_COUNT = 160;
+    const pPos = new Float32Array(PARTICLE_COUNT * 3);
+    const pVel = new Float32Array(PARTICLE_COUNT);
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const r = 1.45 + Math.random() * 1.55;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      pPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      pPos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      pPos[i * 3 + 2] = r * Math.cos(phi);
+      pVel[i] = 0.4 + Math.random() * 0.8;
+    }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    const pMat = new THREE.PointsMaterial({
+      map: vernixTex,
+      size: 0.12,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const vernixParticles = new THREE.Points(pGeo, pMat);
+    scene.add(vernixParticles);
+
     // =========================================================================
-    // PHASE A (Weeks 1-2): Zygote Cleavage / Morula / Blastocyst
+    // PHASE A (Weeks 1-2): Morula / Blastocyst Cleavage Spheres
     // =========================================================================
     const cleavageGroup = new THREE.Group();
     scene.add(cleavageGroup);
 
     const zona = new THREE.Mesh(
-      new THREE.SphereGeometry(1.45, 28, 22),
+      new THREE.SphereGeometry(1.48, 36, 28),
       new THREE.MeshPhysicalMaterial({
         color: 0xfde68a,
         transparent: true,
-        opacity: 0.18,
-        roughness: 0.2,
+        opacity: 0.2,
+        roughness: 0.14,
+        clearcoat: 1.0,
         depthWrite: false,
       })
     );
     cleavageGroup.add(zona);
 
-    const blastomereGeo = new THREE.SphereGeometry(0.42, 20, 18);
-    const blastomereMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf5a9b8,
-      roughness: 0.35,
-      metalness: 0.02,
-      clearcoat: 0.35,
-    });
+    const blastomereGeo = new THREE.SphereGeometry(0.42, 24, 20);
     const blastomeres: THREE.Mesh[] = [];
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < 16; i++) {
-      const m = new THREE.Mesh(blastomereGeo, blastomereMat);
+      const m = new THREE.Mesh(blastomereGeo, skinMat);
       const y = 1 - (i / 15) * 2;
       const rad = Math.sqrt(1 - y * y);
       const theta = goldenAngle * i;
@@ -310,242 +654,334 @@ export const Embryology4DView: React.FC = () => {
     cleavageGroup.add(lblCleavage);
 
     // =========================================================================
-    // PHASE B (Weeks 3-4): Dorsal Neural Tube Folding + Notochord
+    // PHASE B (Weeks 3-4): C-Curved Somite Embryo + Folding Neural Groove + Arches
     // =========================================================================
     const neurulaGroup = new THREE.Group();
     scene.add(neurulaGroup);
 
-    const discMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf1b2a6,
-      roughness: 0.48,
-      metalness: 0.02,
-      clearcoat: 0.2,
-    });
-    const discBase = new THREE.Mesh(new THREE.CapsuleGeometry(0.85, 2.6, 12, 24), discMat);
-    discBase.rotation.x = Math.PI / 2;
-    discBase.scale.set(1.25, 1.0, 0.36);
-    discBase.position.y = -0.35;
-    neurulaGroup.add(discBase);
+    const neurulaSpine = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.0, 0.95, 0.45),
+      new THREE.Vector3(-0.35, 0.55, -0.15),
+      new THREE.Vector3(-0.42, -0.25, -0.25),
+      new THREE.Vector3(0.05, -0.95, 0.25),
+    ]);
+    const neurulaBodyGeo = createOrganicLoftGeometry(
+      neurulaSpine,
+      (t) => ({
+        rx: 0.36 + Math.sin(t * Math.PI) * 0.24 - t * 0.12,
+        rz: 0.32 + Math.sin(t * Math.PI) * 0.2,
+      }),
+      36,
+      20
+    );
+    const neurulaBody = new THREE.Mesh(neurulaBodyGeo, skinMat);
+    neurulaGroup.add(neurulaBody);
 
-    // Neural Groove & Left/Right folding ridges closing into dorsal Neural Tube
+    // Paired elevated neural groove ridges along dorsal curve
     const neuralMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.38,
-      roughness: 0.32,
-      metalness: 0.15,
+      emissiveIntensity: 0.45,
+      roughness: 0.28,
+      metalness: 0.1,
     });
-    const leftFold = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 2.7, 16), neuralMat);
-    leftFold.rotation.x = Math.PI / 2;
-    const rightFold = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 2.7, 16), neuralMat);
-    rightFold.rotation.x = Math.PI / 2;
+    const leftFoldPts: THREE.Vector3[] = [];
+    const rightFoldPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 14; i++) {
+      const p = neurulaSpine.getPointAt(i / 14);
+      leftFoldPts.push(new THREE.Vector3(p.x - 0.14, p.y, p.z + 0.38));
+      rightFoldPts.push(new THREE.Vector3(p.x + 0.14, p.y, p.z + 0.38));
+    }
+    const leftFold = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(leftFoldPts), 24, 0.09, 12, false), neuralMat);
+    const rightFold = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rightFoldPts), 24, 0.09, 12, false), neuralMat);
     neurulaGroup.add(leftFold, rightFold);
 
-    // Crimson Valproate Neural Tube Defect Warning Sac
-    const ntdSacMat = new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      emissive: 0xf43f5e,
-      emissiveIntensity: 0.72,
-      roughness: 0.28,
+    // 4 sculpted ventral pharyngeal arches
+    const archMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf48c8a,
+      roughness: 0.38,
+      clearcoat: 0.55,
+      emissive: 0x7f1d1d,
+      emissiveIntensity: 0.15,
     });
-    const ntdSacNeurula = new THREE.Mesh(new THREE.SphereGeometry(0.38, 18, 16), ntdSacMat);
-    ntdSacNeurula.position.set(0, 0.22, 0.65);
-    neurulaGroup.add(ntdSacNeurula);
+    for (let i = 0; i < 4; i++) {
+      const arch = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28 - i * 0.032, 0.048, 12, 24, Math.PI),
+        archMat
+      );
+      arch.rotation.set(Math.PI / 2, 0, -Math.PI / 2);
+      arch.position.set(0.16 - i * 0.04, 0.48 - i * 0.12, 0.22);
+      neurulaGroup.add(arch);
+    }
 
-    // Somites flanking neural tube
-    const somiteGeo = new THREE.BoxGeometry(0.28, 0.22, 0.24);
-    for (let i = 0; i < 6; i++) {
-      const z = -1.0 + i * 0.4;
-      const sl = new THREE.Mesh(somiteGeo, discMat);
-      sl.position.set(-0.62, -0.05, z);
-      const sr = new THREE.Mesh(somiteGeo, discMat);
-      sr.position.set(0.62, -0.05, z);
+    // Paired somite segments
+    const somiteGeo = new THREE.SphereGeometry(0.13, 12, 10);
+    for (let i = 0; i < 7; i++) {
+      const t = 0.2 + i * 0.095;
+      const p = neurulaSpine.getPointAt(t);
+      const sl = new THREE.Mesh(somiteGeo, skinMat);
+      sl.position.set(p.x - 0.18, p.y, p.z - 0.26);
+      sl.scale.set(1.0, 0.72, 0.75);
+      const sr = new THREE.Mesh(somiteGeo, skinMat);
+      sr.position.set(p.x + 0.18, p.y, p.z - 0.26);
+      sr.scale.set(1.0, 0.72, 0.75);
       neurulaGroup.add(sl, sr);
     }
-    const lblNeurula = createLabelSprite('Neural Tube', 'Weeks 3–4 Folding', '#38bdf8', 300);
-    lblNeurula.position.set(0, 1.45, 0);
+
+    const ntdSacMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf43f5e,
+      emissive: 0xe11d48,
+      emissiveIntensity: 0.85,
+      roughness: 0.22,
+      clearcoat: 0.8,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const ntdSacNeurula = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 18), ntdSacMat);
+    ntdSacNeurula.position.set(-0.42, -0.15, -0.58);
+    neurulaGroup.add(ntdSacNeurula);
+
+    const lblNeurula = createLabelSprite('Neural Groove', 'Weeks 3–4 · 4 Arches', '#38bdf8', 320);
+    lblNeurula.position.set(0, 1.55, 0);
     neurulaGroup.add(lblNeurula);
 
     // =========================================================================
-    // PHASE C (Weeks 5-38): Embryo → Full Fetus + Pharyngeal Arches + Circulation
+    // PHASE C (Weeks 5-38): Sculpted Organic Fetus + Beating Heart + Placenta
     // =========================================================================
     const fetusRoot = new THREE.Group();
     scene.add(fetusRoot);
 
-    const tissueMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf3b8aa,
-      roughness: 0.44,
-      metalness: 0.02,
-      clearcoat: 0.26,
-      clearcoatRoughness: 0.35,
-    });
-
-    // Curled Spinal Torso Curve
+    // Tapered Anatomical Lofted Fetal Torso (chest swell -> waist -> rounded gluteal pelvis)
     const spineCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.35, 1.15, 0.22),
-      new THREE.Vector3(-0.62, 0.4, -0.15),
-      new THREE.Vector3(-0.48, -0.5, -0.25),
-      new THREE.Vector3(0.05, -1.25, 0.12),
+      new THREE.Vector3(-0.08, 0.96, 0.14),  // cervical base
+      new THREE.Vector3(-0.44, 0.56, -0.08), // upper thoracic curve
+      new THREE.Vector3(-0.56, 0.0, -0.16),  // lumbar curve
+      new THREE.Vector3(-0.34, -0.68, -0.1), // lower back
+      new THREE.Vector3(0.08, -1.16, 0.14),  // rounded pelvis
     ]);
-    const torsoMesh = new THREE.Mesh(new THREE.TubeGeometry(spineCurve, 28, 0.56, 20, false), tissueMat);
+    const torsoGeo = createOrganicLoftGeometry(
+      spineCurve,
+      (t) => {
+        // Organic human fetal silhouette: narrower neck, broad thorax/abdomen, tapered breech
+        const swell = Math.sin(t * Math.PI);
+        const rx = 0.24 + swell * 0.34 + (t > 0.35 && t < 0.78 ? 0.08 : 0);
+        const rz = 0.26 + swell * 0.3;
+        return { rx, rz };
+      },
+      44,
+      24
+    );
+    const torsoMesh = new THREE.Mesh(torsoGeo, translucentSkinMat);
     fetusRoot.add(torsoMesh);
 
-    // Cranium / Head
+    // Sculpted Fetal Head & Facial Features
     const headPivot = new THREE.Group();
-    headPivot.position.set(0.28, 1.35, 0.22);
+    headPivot.position.set(0.2, 1.28, 0.16);
     fetusRoot.add(headPivot);
 
-    const skullMesh = new THREE.Mesh(new THREE.SphereGeometry(0.76, 30, 24), tissueMat);
-    skullMesh.scale.set(1.0, 1.08, 1.04);
-    headPivot.add(skullMesh);
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.76, 36, 28), skinMat);
+    cranium.scale.set(0.98, 1.08, 1.04);
+    headPivot.add(cranium);
 
-    // Eyes (turn opaque milky-white for Rubella Congenital Cataracts!)
-    const eyeLensMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.15,
-      metalness: 0.2,
+    // Delicate facial mounds (forehead/brow, cheeks, chin, nose bridge)
+    const cheekL = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 14), skinMat);
+    cheekL.position.set(0.56, -0.18, 0.26);
+    const cheekR = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 14), skinMat);
+    cheekR.position.set(0.56, -0.18, -0.26);
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), skinMat);
+    chin.position.set(0.52, -0.44, 0);
+    chin.scale.set(1.05, 0.78, 1.15);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), skinMat);
+    nose.position.set(0.76, -0.12, 0);
+    nose.scale.set(1.25, 0.9, 0.92);
+    headPivot.add(cheekL, cheekR, chin, nose);
+
+    // Sculpted Eye Sockets, Lenses (turn milky-white for Rubella Cataracts!) & Eyelids
+    const eyeLensMat = new THREE.MeshPhysicalMaterial({
+      color: 0x162235,
+      roughness: 0.08,
+      metalness: 0.1,
+      clearcoat: 1.0,
     });
-    const eyeLeft = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 14), eyeLensMat);
-    eyeLeft.position.set(0.62, -0.02, 0.33);
-    const eyeRight = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 14), eyeLensMat);
-    eyeRight.position.set(0.62, -0.02, -0.33);
-    headPivot.add(eyeLeft, eyeRight);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 16), eyeLensMat);
+    eyeL.position.set(0.62, 0.02, 0.3);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 16), eyeLensMat);
+    eyeR.position.set(0.62, 0.02, -0.3);
+    const eyelidGeo = new THREE.SphereGeometry(0.132, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.45);
+    const lidL = new THREE.Mesh(eyelidGeo, skinMat);
+    lidL.position.copy(eyeL.position);
+    lidL.rotation.z = -0.35;
+    const lidR = new THREE.Mesh(eyelidGeo, skinMat);
+    lidR.position.copy(eyeR.position);
+    lidR.rotation.z = -0.35;
+    headPivot.add(eyeL, eyeR, lidL, lidR);
 
-    // Otic / Inner-Ear Warning Nodes (Rubella SNHL)
+    // Sculpted Ear Pinnae + Rubella Inner-Ear Warning Glow
     const earMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xf59e0b,
       emissiveIntensity: 0.0,
       roughness: 0.3,
     });
-    const earLeft = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 12), earMat);
-    earLeft.position.set(-0.08, -0.1, 0.72);
-    const earRight = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 12), earMat);
-    earRight.position.set(-0.08, -0.1, -0.72);
-    headPivot.add(earLeft, earRight);
+    const earL = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.036, 10, 18), skinMat);
+    earL.position.set(-0.08, -0.1, 0.72);
+    earL.scale.set(0.72, 1.15, 0.65);
+    const earR = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.036, 10, 18), skinMat);
+    earR.position.set(-0.08, -0.1, -0.72);
+    earR.scale.set(0.72, 1.15, 0.65);
+    const snhlGlowL = new THREE.Mesh(new THREE.RingGeometry(0.13, 0.19, 24), earMat);
+    snhlGlowL.position.copy(earL.position);
+    snhlGlowL.position.z += 0.03;
+    const snhlGlowR = new THREE.Mesh(new THREE.RingGeometry(0.13, 0.19, 24), earMat);
+    snhlGlowR.position.copy(earR.position);
+    snhlGlowR.position.z -= 0.03;
+    snhlGlowR.rotation.y = Math.PI;
+    headPivot.add(earL, earR, snhlGlowL, snhlGlowR);
 
-    // 4 Pharyngeal (Branchial) Arches prominently sculpted in Weeks 4-8
+    // 4 Pharyngeal Arches visible Weeks 5–8 folding into neck
     const archesGroup = new THREE.Group();
-    archesGroup.position.set(0.32, 0.62, 0.15);
-    const archMat = new THREE.MeshStandardMaterial({
-      color: 0xfb7185,
-      emissive: 0xe11d48,
-      emissiveIntensity: 0.16,
-      roughness: 0.4,
-    });
+    archesGroup.position.set(0.24, 0.6, 0.1);
     for (let i = 0; i < 4; i++) {
       const arch = new THREE.Mesh(
-        new THREE.TorusGeometry(0.34 - i * 0.04, 0.055, 10, 20, Math.PI),
+        new THREE.TorusGeometry(0.32 - i * 0.036, 0.048, 10, 22, Math.PI),
         archMat
       );
       arch.rotation.set(Math.PI / 2, 0, -Math.PI / 2);
-      arch.position.set(0.05 - i * 0.04, -i * 0.13, 0);
+      arch.position.set(0.05 - i * 0.03, -i * 0.11, 0);
       archesGroup.add(arch);
     }
     fetusRoot.add(archesGroup);
 
-    // Beating Primitive Heart Tube / Fetal Heart + Ductus Arteriosus Shunt
-    const heartMat = new THREE.MeshStandardMaterial({
-      color: 0xe11d48,
-      emissive: 0xbe123c,
-      emissiveIntensity: 0.5,
-      roughness: 0.28,
-      metalness: 0.15,
-    });
+    // Visible Translucent Cardiac Window & Beating Multi-Chambered Fetal Heart (~140 BPM)
     const heartGroup = new THREE.Group();
-    heartGroup.position.set(0.28, 0.16, 0.35);
-    const heartCore = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 16), heartMat);
-    heartCore.scale.set(1.15, 0.92, 0.85);
-    heartGroup.add(heartCore);
+    heartGroup.position.set(0.18, 0.16, 0.22);
+    const heartMat = new THREE.MeshPhysicalMaterial({
+      color: 0xdc2626,
+      emissive: 0x991b1b,
+      emissiveIntensity: 0.58,
+      roughness: 0.24,
+      clearcoat: 0.85,
+    });
+    const ventricle = new THREE.Mesh(new THREE.SphereGeometry(0.24, 22, 18), heartMat);
+    ventricle.scale.set(1.12, 0.96, 0.88);
+    const atrium = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 14), heartMat);
+    atrium.position.set(-0.08, 0.18, 0.08);
+    const septalGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const septalGlow = new THREE.Mesh(new THREE.SphereGeometry(0.38, 20, 16), septalGlowMat);
+    heartGroup.add(ventricle, atrium, septalGlow);
     fetusRoot.add(heartGroup);
 
-    // Ductus Arteriosus Warning Tube (glows bright red on Rubella PDA)
-    const pdaMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xef4444,
-      emissiveIntensity: 0.2,
-      roughness: 0.25,
-    });
-    const ductusArteriosus = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.48, 12), pdaMat);
-    ductusArteriosus.position.set(0.25, 0.42, 0.44);
-    ductusArteriosus.rotation.z = 0.55;
-    fetusRoot.add(ductusArteriosus);
+    // Articulated Multi-Segment Limbs with Digital Rays/Fingers
+    const armL = buildFetalLimb(skinMat, true, 1);
+    armL.root.position.set(-0.08, 0.42, 0.44);
+    armL.root.rotation.set(0.18, 0.2, 0.72);
+    armL.distalPivot.rotation.set(-0.2, 0.0, 0.88);
 
-    // Upper & Lower Limbs (truncate drastically for Thalidomide Phocomelia!)
-    const limbGroupL = new THREE.Group();
-    const limbGroupR = new THREE.Group();
-    const armGeo = new THREE.CapsuleGeometry(0.14, 0.72, 8, 14);
-    const armL = new THREE.Mesh(armGeo, tissueMat);
-    armL.position.set(0.32, 0.22, 0.55);
-    armL.rotation.set(0.2, 0.15, 1.05);
-    const armR = new THREE.Mesh(armGeo, tissueMat);
-    armR.position.set(0.32, 0.22, -0.55);
-    armR.rotation.set(-0.2, -0.15, 1.05);
+    const armR = buildFetalLimb(skinMat, true, -1);
+    armR.root.position.set(-0.08, 0.42, -0.44);
+    armR.root.rotation.set(-0.18, -0.2, 0.72);
+    armR.distalPivot.rotation.set(0.2, 0.0, 0.88);
 
-    const legGeo = new THREE.CapsuleGeometry(0.16, 0.82, 8, 14);
-    const legL = new THREE.Mesh(legGeo, tissueMat);
-    legL.position.set(0.45, -1.08, 0.34);
-    legL.rotation.set(0.18, 0, -0.68);
-    const legR = new THREE.Mesh(legGeo, tissueMat);
-    legR.position.set(0.45, -1.08, -0.34);
-    legR.rotation.set(-0.18, 0, -0.68);
+    const legL = buildFetalLimb(skinMat, false, 1);
+    legL.root.position.set(0.06, -0.82, 0.34);
+    legL.root.rotation.set(0.12, 0.1, 1.05);
+    legL.distalPivot.rotation.set(0.0, 0.0, -1.25);
 
-    limbGroupL.add(armL, legL);
-    limbGroupR.add(armR, legR);
-    fetusRoot.add(limbGroupL, limbGroupR);
+    const legR = buildFetalLimb(skinMat, false, -1);
+    legR.root.position.set(0.06, -0.82, -0.34);
+    legR.root.rotation.set(-0.12, -0.1, 1.05);
+    legR.distalPivot.rotation.set(0.0, 0.0, -1.25);
 
-    // Dorsal Lumbar Spina Bifida Herniation Sac (Valproate NTD)
-    const spinaBifidaSac = new THREE.Mesh(new THREE.SphereGeometry(0.36, 18, 16), ntdSacMat);
-    spinaBifidaSac.position.set(-0.98, -0.45, 0);
-    spinaBifidaSac.scale.set(0.95, 1.15, 0.9);
+    fetusRoot.add(armL.root, armR.root, legL.root, legR.root);
+
+    // Open Dorsal Lumbar Neural Tube Defect (Valproate Spina Bifida)
+    const spinaBifidaSac = new THREE.Mesh(new THREE.SphereGeometry(0.35, 22, 18), ntdSacMat);
+    spinaBifidaSac.position.set(-0.95, -0.35, 0);
+    spinaBifidaSac.scale.set(0.9, 1.25, 0.82);
     fetusRoot.add(spinaBifidaSac);
 
-    // Discoid Placenta + Coiled Umbilical Cord + Animated Fetal Circulation Beads
+    // Vascularized Discoid Placenta + Twisted Helical Umbilical Cord
     const placentaGroup = new THREE.Group();
-    placentaGroup.position.set(2.45, -0.25, -0.35);
-    const placentaMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.15, 1.0, 0.34, 32).rotateZ(Math.PI / 2),
+    placentaGroup.position.set(2.38, -0.22, -0.28);
+    const placentaDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.18, 1.04, 0.36, 36).rotateZ(Math.PI / 2),
       new THREE.MeshStandardMaterial({
-        color: 0x7f1d1d,
-        emissive: 0x450a0a,
-        emissiveIntensity: 0.25,
-        roughness: 0.65,
+        map: placentaMaps.map,
+        bumpMap: placentaMaps.bumpMap,
+        bumpScale: 0.04,
+        roughness: 0.56,
+        metalness: 0.05,
       })
     );
-    placentaGroup.add(placentaMesh);
+    placentaGroup.add(placentaDisc);
     fetusRoot.add(placentaGroup);
 
-    const umbilicalCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.35, -0.58, 0.08),
-      new THREE.Vector3(1.1, -0.82, 0.28),
-      new THREE.Vector3(1.68, -0.35, -0.1),
-      new THREE.Vector3(2.38, -0.25, -0.32),
-    ]);
-    const cordMesh = new THREE.Mesh(
-      new THREE.TubeGeometry(umbilicalCurve, 28, 0.1, 10, false),
-      new THREE.MeshStandardMaterial({
-        color: 0x991b1b,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.22,
-        roughness: 0.35,
-      })
-    );
-    fetusRoot.add(cordMesh);
+    // Main umbilical curve (Wharton's jelly translucent outer sheath + 2 helical vessels!)
+    const cordSpinePts = [
+      new THREE.Vector3(0.34, -0.58, 0.08),
+      new THREE.Vector3(1.05, -0.92, 0.25),
+      new THREE.Vector3(1.68, -0.38, -0.05),
+      new THREE.Vector3(2.3, -0.22, -0.26),
+    ];
+    const umbilicalCurve = new THREE.CatmullRomCurve3(cordSpinePts);
+    const jellyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf7d2cb,
+      roughness: 0.16,
+      clearcoat: 0.85,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const jellySheath = new THREE.Mesh(new THREE.TubeGeometry(umbilicalCurve, 36, 0.115, 14, false), jellyMat);
+    fetusRoot.add(jellySheath);
 
-    const flowBeadGeo = new THREE.SphereGeometry(0.085, 10, 10);
-    const flowBeadMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
-    const flowBeads = Array.from({ length: 6 }, () => {
+    const buildHelicalVessel = (phaseOffset: number, colorHex: number, radius: number) => {
+      const pts: THREE.Vector3[] = [];
+      const frames = umbilicalCurve.computeFrenetFrames(44, false);
+      const p = new THREE.Vector3();
+      for (let i = 0; i <= 44; i++) {
+        const t = i / 44;
+        umbilicalCurve.getPointAt(t, p);
+        const ang = t * Math.PI * 10 + phaseOffset;
+        p.addScaledVector(frames.normals[i], Math.cos(ang) * 0.055);
+        p.addScaledVector(frames.binormals[i], Math.sin(ang) * 0.055);
+        pts.push(p.clone());
+      }
+      return new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 44, radius, 8, false),
+        new THREE.MeshStandardMaterial({
+          color: colorHex,
+          emissive: colorHex,
+          emissiveIntensity: 0.28,
+          roughness: 0.3,
+        })
+      );
+    };
+    const umbVein = buildHelicalVessel(0, 0xef4444, 0.036);
+    const umbArtA = buildHelicalVessel(Math.PI * 0.8, 0x3b82f6, 0.025);
+    const umbArtB = buildHelicalVessel(Math.PI * 1.45, 0x6366f1, 0.025);
+    fetusRoot.add(umbVein, umbArtA, umbArtB);
+
+    const flowBeadGeo = new THREE.SphereGeometry(0.068, 10, 10);
+    const flowBeadMat = new THREE.MeshBasicMaterial({ color: 0xff6b81 });
+    const flowBeads = Array.from({ length: 7 }, () => {
       const b = new THREE.Mesh(flowBeadGeo, flowBeadMat);
       fetusRoot.add(b);
       return b;
     });
 
-    const lblFetus = createLabelSprite('Placenta & Cord', 'Ductus Venosus · O₂', '#f43f5e', 300);
-    lblFetus.position.set(2.3, 1.15, -0.25);
+    const lblFetus = createLabelSprite('Placenta & Cord', '2 Arteries · 1 Vein', '#f43f5e', 300);
+    lblFetus.position.set(2.3, 1.18, -0.25);
     fetusRoot.add(lblFetus);
 
-    const lblDefect = createLabelSprite('TERATOGEN ALERT', 'Pathology Active', '#f43f5e', 300);
-    lblDefect.position.set(-1.35, 1.95, 0.3);
+    const lblDefect = createLabelSprite('TERATOGEN ALERT', 'Morphology Affected', '#f43f5e', 310);
+    lblDefect.position.set(-1.35, 1.98, 0.3);
     lblDefect.visible = false;
     scene.add(lblDefect);
 
@@ -567,92 +1003,114 @@ export const Embryology4DView: React.FC = () => {
       neurulaGroup.visible = w === 3 || w === 4;
       fetusRoot.visible = w >= 5;
 
-      // Subtle floating rotation in amniotic fluid
-      amnioticSac.rotation.y += dt * 0.05;
+      // Gentle vernix micro-particle drift
+      vernixParticles.rotation.y += dt * 0.035;
+      vernixParticles.rotation.x = Math.sin(elapsed * 0.25) * 0.08;
 
-      // Phase A: Cleavage Divisions (Week 1 -> 2)
+      // Phase A: Cleavage Divisions (Weeks 1–2)
       if (cleavageGroup.visible) {
-        cleavageGroup.rotation.y += dt * 0.35;
+        cleavageGroup.rotation.y += dt * 0.32;
         const activeCells = w === 1 ? 4 : 16;
         const spread = w === 1 ? 0.36 : 0.72;
         blastomeres.forEach((b, i) => {
           b.visible = i < activeCells;
           const dir = b.userData.dir as THREE.Vector3;
-          const pulse = 1.0 + Math.sin(elapsed * 2.4 + i) * 0.05;
+          const pulse = 1.0 + Math.sin(elapsed * 2.2 + i) * 0.04;
           b.position.copy(dir).multiplyScalar(spread);
           b.scale.setScalar((w === 1 ? 1.18 : 0.72) * pulse);
         });
       }
 
-      // Phase B: Neural Tube Folding (Week 3 -> 4)
+      // Phase B: Neural Groove Folding (Weeks 3–4)
       if (neurulaGroup.visible) {
-        neurulaGroup.rotation.y = Math.sin(elapsed * 0.45) * 0.35;
+        neurulaGroup.rotation.y = Math.sin(elapsed * 0.42) * 0.32;
         const isValp = ter === 'valproate';
-        const closeFactor = w === 3 ? 0.35 : isValp ? 0.25 : 1.0;
-        const gapX = THREE.MathUtils.lerp(0.55, 0.14, closeFactor);
-        const ridgeY = THREE.MathUtils.lerp(0.02, 0.26, closeFactor);
-        leftFold.position.set(-gapX, ridgeY, 0);
-        rightFold.position.set(gapX, ridgeY, 0);
+        const closeFactor = w === 3 ? 0.25 : isValp ? 0.15 : 1.0;
+        const spreadX = THREE.MathUtils.lerp(0.18, 0.0, closeFactor);
+        leftFold.position.x = -spreadX;
+        rightFold.position.x = spreadX;
         neuralMat.color.setHex(isValp ? 0xf43f5e : 0x38bdf8);
         neuralMat.emissive.setHex(isValp ? 0xe11d48 : 0x0284c7);
         ntdSacNeurula.visible = isValp;
         if (isValp) {
-          ntdSacNeurula.scale.setScalar(1.0 + Math.sin(elapsed * 5.0) * 0.12);
+          ntdSacNeurula.scale.setScalar(1.0 + Math.sin(elapsed * 5.0) * 0.1);
         }
       }
 
-      // Phase C: Embryo -> Full Fetus (Weeks 5–38)
+      // Phase C: Sculpted Fetus (Weeks 5–38)
       if (fetusRoot.visible) {
         const growth = THREE.MathUtils.clamp((w - 5) / 33, 0, 1);
-        const baseScale = THREE.MathUtils.lerp(0.72, 1.24, growth);
+        const baseScale = THREE.MathUtils.lerp(0.76, 1.22, growth);
         fetusRoot.scale.setScalar(baseScale);
-        fetusRoot.position.y = Math.sin(elapsed * 1.1) * 0.08;
-        fetusRoot.rotation.y = Math.sin(elapsed * 0.35) * 0.22;
+        fetusRoot.position.y = Math.sin(elapsed * 1.05) * 0.07;
+        fetusRoot.rotation.y = Math.sin(elapsed * 0.32) * 0.18;
 
-        // Pharyngeal arches prominent Weeks 5–8, then fold into face/neck
+        // Subtle head-to-body ratio evolution (large embryonic head shrinking relatively toward term)
+        headPivot.scale.setScalar(THREE.MathUtils.lerp(1.12, 0.88, growth));
+
+        // Subtle chest practice breathing motion (Weeks 16–38)
+        const breathAmp = w >= 16 ? 0.032 : 0.0;
+        const breath = 1.0 + Math.sin(elapsed * 1.8) * breathAmp;
+        torsoMesh.scale.set(breath, 1.0, breath);
+
+        // Pharyngeal arches prominent Weeks 5–8
         archesGroup.visible = w <= 9;
-        archesGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.25, THREE.MathUtils.clamp((w - 5) / 4, 0, 1)));
+        archesGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.2, THREE.MathUtils.clamp((w - 5) / 4, 0, 1)));
 
-        // Realistic Beating Primitive/Fetal Heart
+        // Realistic double-pulse beating fetal heart (~140 BPM default)
         const stageInfo = getGestationStage(w);
-        const bpm = Math.max(90, stageInfo.fhrBpm || 140);
-        const beat = 1.0 + Math.pow(Math.max(0, Math.sin(elapsed * (bpm / 60) * Math.PI * 2)), 4) * 0.22;
-        heartGroup.scale.setScalar(beat * THREE.MathUtils.lerp(0.85, 1.15, growth));
+        const bpm = Math.max(96, stageInfo.fhrBpm || 140);
+        const phase = (elapsed * (bpm / 60)) % 1;
+        const lub = Math.exp(-Math.pow((phase - 0.12) * 14, 2)) * 0.18;
+        const dub = Math.exp(-Math.pow((phase - 0.28) * 18, 2)) * 0.11;
+        heartGroup.scale.setScalar((1.0 + lub + dub) * THREE.MathUtils.lerp(0.88, 1.08, growth));
 
-        // Limb Growth (normal elongation vs Thalidomide Phocomelia!)
+        // Subtle living limb kicks & reaches (normal vs Thalidomide Phocomelia!)
         const isThal = ter === 'thalidomide';
         const limbFactor = isThal
-          ? 0.26
-          : THREE.MathUtils.lerp(0.32, 1.08, THREE.MathUtils.clamp((w - 5) / 14, 0, 1));
-        armL.scale.set(isThal ? 1.15 : 1.0, limbFactor, 1.0);
-        armR.scale.set(isThal ? 1.15 : 1.0, limbFactor, 1.0);
-        legL.scale.set(isThal ? 1.15 : 1.0, limbFactor, 1.0);
-        legR.scale.set(isThal ? 1.15 : 1.0, limbFactor, 1.0);
+          ? 0.28
+          : THREE.MathUtils.lerp(0.45, 1.08, THREE.MathUtils.clamp((w - 5) / 14, 0, 1));
+        const moveAmp = w >= 9 && !isThal ? 0.14 : 0.02;
+
+        armL.root.scale.setScalar(limbFactor);
+        armR.root.scale.setScalar(limbFactor);
+        legL.root.scale.setScalar(limbFactor);
+        legR.root.scale.setScalar(limbFactor);
+
+        armL.root.rotation.z = 0.72 + Math.sin(elapsed * 1.3) * moveAmp;
+        armR.root.rotation.z = 0.72 + Math.sin(elapsed * 1.3 + 1.8) * moveAmp;
+        legL.root.rotation.z = 1.05 + Math.sin(elapsed * 1.6 + 0.6) * moveAmp * 1.25;
+        legR.root.rotation.z = 1.05 + Math.sin(elapsed * 1.6 + 2.4) * moveAmp * 1.25;
 
         // Valproate Spina Bifida Lumbar Herniation
         const isValp = ter === 'valproate';
         spinaBifidaSac.visible = isValp;
         if (isValp) {
-          spinaBifidaSac.scale.setScalar(0.95 + Math.sin(elapsed * 4.5) * 0.1);
+          spinaBifidaSac.scale.setScalar(0.95 + Math.sin(elapsed * 4.5) * 0.08);
         }
 
-        // Rubella Congenital Triad: Opaque Milky Cataracts + PDA Glow + Inner Ear Warning
+        // Rubella Congenital Triad: Opaque Milky Cataracts + Cardiac Septal Glow + SNHL Inner Ear Rings
         const isRub = ter === 'rubella';
-        eyeLensMat.color.setHex(isRub ? 0xf8fafc : 0x0f172a);
+        eyeLensMat.color.setHex(isRub ? 0xf8fafc : 0x162235);
         eyeLensMat.emissive.setHex(isRub ? 0xe2e8f0 : 0x000000);
-        eyeLensMat.emissiveIntensity = isRub ? 0.65 : 0.0;
-        pdaMat.emissiveIntensity = isRub ? 1.15 + Math.sin(elapsed * 7.0) * 0.45 : 0.15;
-        earMat.emissiveIntensity = isRub ? 0.95 + Math.sin(elapsed * 6.0) * 0.3 : 0.0;
+        eyeLensMat.emissiveIntensity = isRub ? 0.72 : 0.0;
+        septalGlowMat.opacity = isRub ? 0.35 + Math.sin(elapsed * 6.0) * 0.2 : 0.0;
+        earMat.emissiveIntensity = isRub ? 0.95 + Math.sin(elapsed * 5.0) * 0.3 : 0.0;
+        snhlGlowL.visible = isRub;
+        snhlGlowR.visible = isRub;
 
-        // Fetal Circulation Umbilical Flow Beads
-        const showPlacenta = w >= 8;
+        // Placenta & animated oxygenated umbilical blood pulses
+        const showPlacenta = w >= 7;
         placentaGroup.visible = showPlacenta;
-        cordMesh.visible = showPlacenta;
+        jellySheath.visible = showPlacenta;
+        umbVein.visible = showPlacenta;
+        umbArtA.visible = showPlacenta;
+        umbArtB.visible = showPlacenta;
         lblFetus.visible = showPlacenta;
         flowBeads.forEach((b, i) => {
           b.visible = showPlacenta;
           if (showPlacenta) {
-            const t = (elapsed * 0.55 + i / flowBeads.length) % 1;
+            const t = (elapsed * 0.5 + i / flowBeads.length) % 1;
             umbilicalCurve.getPointAt(1 - t, b.position);
           }
         });
@@ -711,9 +1169,17 @@ export const Embryology4DView: React.FC = () => {
       window.clearTimeout(rafId);
       ro.disconnect();
       controls.dispose();
-      const disposedSet = new Set<{ dispose: () => void }>([envTex]);
+      const disposedSet = new Set<{ dispose: () => void }>([
+        envTex,
+        fetalMaps.map,
+        fetalMaps.bumpMap,
+        fetalMaps.roughnessMap,
+        placentaMaps.map,
+        placentaMaps.bumpMap,
+        vernixTex,
+      ]);
       scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Sprite) {
           if ('geometry' in obj && obj.geometry) {
             disposedSet.add(obj.geometry);
           }
@@ -738,7 +1204,7 @@ export const Embryology4DView: React.FC = () => {
 
   if (webglError) {
     return (
-      <div className="min-h-[calc(100vh-4rem)] bg-[#05080F] text-slate-100 flex items-center justify-center p-6">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#07050B] text-slate-100 flex items-center justify-center p-6">
         <div className="max-w-md rounded-xl border border-slate-800 bg-[#0C121B] p-6 text-center space-y-2">
           <h1 className="text-lg font-bold">Embryology 4D Unavailable</h1>
           <p className="text-sm text-slate-400">{webglError}</p>
@@ -748,12 +1214,12 @@ export const Embryology4DView: React.FC = () => {
   }
 
   return (
-    <div className="relative h-[calc(100vh-4rem)] min-h-[540px] w-full bg-[#05080F] overflow-hidden text-slate-100">
+    <div className="relative h-[calc(100vh-4rem)] min-h-[540px] w-full bg-[#07050B] overflow-hidden text-slate-100">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top Gestation Telemetry Ribbon */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-start justify-between gap-3">
-        <div className="pointer-events-auto rounded-xl bg-[#090E18]/92 border border-slate-800 px-4 py-2.5 max-w-md">
+        <div className="pointer-events-auto rounded-xl bg-[#0B0912]/92 border border-slate-800 px-4 py-2.5 max-w-md">
           <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
             <span>Womb-to-Birth 4D</span>
             <span aria-hidden="true">·</span>
@@ -763,7 +1229,7 @@ export const Embryology4DView: React.FC = () => {
           <p className="text-[11px] text-slate-300 leading-snug mt-1">{stage.keyMilestone}</p>
         </div>
 
-        <div className="pointer-events-auto rounded-xl bg-[#090E18]/92 border border-slate-800 px-4 py-2.5 space-y-1.5 max-w-sm">
+        <div className="pointer-events-auto rounded-xl bg-[#0B0912]/92 border border-slate-800 px-4 py-2.5 space-y-1.5 max-w-sm">
           <div className="flex items-center gap-4 font-mono tabular-nums">
             <div>
               <div className="text-[10px] text-slate-400">FHR</div>
@@ -813,15 +1279,14 @@ export const Embryology4DView: React.FC = () => {
         <button
           type="button"
           onClick={() => setHudOpen((v) => !v)}
-          className="pointer-events-auto mb-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-t-lg bg-[#090E18]/92 border border-slate-700 text-[11px] font-medium text-slate-300 hover:text-white"
+          className="pointer-events-auto mb-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-t-lg bg-[#0B0912]/92 border border-slate-700 text-[11px] font-medium text-slate-300 hover:text-white"
         >
           {hudOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
           {hudOpen ? 'Hide Controls' : 'Show Controls'}
         </button>
 
         {hudOpen && (
-          <div className="pointer-events-auto w-full rounded-xl bg-[#090E18]/95 border border-slate-700/90 px-4 py-3 space-y-2.5 shadow-2xl">
-            {/* Gestation Slider Row */}
+          <div className="pointer-events-auto w-full rounded-xl bg-[#0B0912]/95 border border-slate-700/90 px-4 py-3 space-y-2.5 shadow-2xl">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -864,7 +1329,6 @@ export const Embryology4DView: React.FC = () => {
               </button>
             </div>
 
-            {/* Stage Jumps & Trigger Teratogen Row */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
               <div className="flex flex-wrap items-center gap-1">
                 {([
