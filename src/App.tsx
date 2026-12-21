@@ -89,7 +89,7 @@ type AppView =
   | 'admin';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('curriculum');
+  const [activeView, setActiveView] = useState<AppView>('atlas3d');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [medicalAiOpen, setMedicalAiOpen] = useState(false);
@@ -276,7 +276,7 @@ export default function App() {
   // Strictly prevent access to Admin Dashboard if user is not admin
   useEffect(() => {
     if (activeView === 'admin' && userProfile?.role !== 'admin') {
-      setActiveView('curriculum');
+      setActiveView('atlas3d');
     }
   }, [activeView, userProfile?.role]);
 
@@ -431,7 +431,7 @@ export default function App() {
     setMedicalAiOpen(false);
     setUpgradeViewOpen(false);
     setReceiptModalOpen(false);
-    setActiveView('curriculum');
+    setActiveView('atlas3d');
   };
 
   const handleDismissReceipt = async () => {
@@ -637,23 +637,14 @@ export default function App() {
   }
 
   const navItems: { id: AppView; label: string }[] = [
-    { id: 'curriculum', label: 'Curriculum' },
     { id: 'atlas3d', label: '3D Atlas' },
-    { id: 'pathology3d', label: '3D Pathology' },
-    { id: 'library', label: 'Image Library' },
-    { id: 'slides', label: 'Slide Identification' },
-    { id: 'osce', label: 'OSCE & Viva' },
-    { id: 'codeBlue', label: 'Code Blue ICU' },
-    { id: 'bioFlow', label: 'Bio-Flow 3D' },
-    { id: 'neuroReflex', label: 'Neuro-Reflex' },
-    { id: 'geneForge', label: 'Gene-Forge 3D' },
-    { id: 'embryology4d', label: 'Embryology 4D' },
-    { id: 'forensicLab', label: 'Forensic Lab' },
-    { id: 'gptAstra', label: 'GPT Astra' },
-    { id: 'saved', label: 'Saved Views' },
-    { id: 'study', label: 'Study Timer' },
     { id: 'subjects19', label: 'NMC Question Answer' },
     { id: 'competitivePyqs', label: 'NEET PG • INI-CET • USMLE' },
+    { id: 'slides', label: 'Slide Identification' },
+    { id: 'gptAstra', label: 'GPT Astra' },
+    { id: 'codeBlue', label: 'ICU' },
+    { id: 'bioFlow', label: 'Bio-Flow' },
+    { id: 'embryology4d', label: 'Embryology' },
     ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin Dashboard' }] : []),
   ];
 
@@ -666,7 +657,7 @@ export default function App() {
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           onClick={() => {
-            setActiveView('curriculum');
+            setActiveView('atlas3d');
             setMobileMenuOpen(false);
           }}
           className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-teal-700 rounded"
@@ -855,7 +846,7 @@ export default function App() {
         {activeView === 'atlas3d' && (
           <ErrorBoundary
             fallbackTitle="3D Atlas viewport could not initialize"
-            onReset={() => setActiveView('curriculum')}
+            onReset={() => setActiveView('subjects19')}
           >
             <Atlas3DViewer
               initialTarget={active3DTarget}
@@ -903,7 +894,7 @@ export default function App() {
         {activeView === 'bioFlow' && (
           <ErrorBoundary
             fallbackTitle="Bio-Flow 3D viewport could not initialize"
-            onReset={() => setActiveView('curriculum')}
+            onReset={() => setActiveView('atlas3d')}
           >
             <BioFlow3DView />
           </ErrorBoundary>
@@ -912,7 +903,7 @@ export default function App() {
         {activeView === 'neuroReflex' && (
           <ErrorBoundary
             fallbackTitle="Neuro-Reflex Lab viewport could not initialize"
-            onReset={() => setActiveView('curriculum')}
+            onReset={() => setActiveView('atlas3d')}
           >
             <NeuroReflexView />
           </ErrorBoundary>
@@ -921,7 +912,7 @@ export default function App() {
         {activeView === 'geneForge' && (
           <ErrorBoundary
             fallbackTitle="Gene-Forge 3D viewport could not initialize"
-            onReset={() => setActiveView('curriculum')}
+            onReset={() => setActiveView('atlas3d')}
           >
             <GeneForge3DView />
           </ErrorBoundary>
@@ -930,7 +921,7 @@ export default function App() {
         {activeView === 'embryology4d' && (
           <ErrorBoundary
             fallbackTitle="Embryology 4D viewport could not initialize"
-            onReset={() => setActiveView('curriculum')}
+            onReset={() => setActiveView('atlas3d')}
           >
             <Embryology4DView />
           </ErrorBoundary>
@@ -939,7 +930,7 @@ export default function App() {
         {activeView === 'forensicLab' && (
           <ErrorBoundary
             fallbackTitle="Forensic Lab viewport could not initialize"
-            onReset={() => setActiveView('curriculum')}
+            onReset={() => setActiveView('atlas3d')}
           >
             <ForensicLabView />
           </ErrorBoundary>
