@@ -21,13 +21,10 @@ interface HumanHologram3DProps {
   faceActiveRef?: React.MutableRefObject<boolean>;
 }
 
-// Pure pitch-black stage & jewel-tone particle palette
+// Pure pitch-black stage & vivid bioluminescent jewel-tone particle palette
 const BG_PURE_BLACK = 0x000000;
 const COL_ELECTRIC_BLUE = 0x38bdf8;
 const COL_ULTRAVIOLET = 0xa855f7;
-const COL_DEEP_INDIGO = 0x3730a3;
-const COL_VISAGE_INDIGO = 0x312e81;
-const COL_CHAMPAGNE = 0xfde68a;
 
 // 4.0-second base-to-human particle assembly duration
 const ASSEMBLE_DURATION_SEC = 4.0;
@@ -43,15 +40,15 @@ const MAX_HAND_PITCH_RAD = THREE.MathUtils.degToRad(10);
 const FACE_WAVE_ORIGIN_HEAD = new THREE.Vector3(0.0, 0.56, 0.39);
 const FACE_WAVE_ORIGIN_TORSO = new THREE.Vector3(0.0, HEAD_PIVOT_Y + 0.56, 0.39);
 
-// 124,000 total pure THREE.Points micro-particles (zero solid meshes, zero lines, zero sprites)
-const HEAD_PARTICLE_COUNT = 40000;   // 25% dim interior volume (10k) + 75% outer shell (30k)
-const TORSO_PARTICLE_COUNT = 48000;  // 25% dim interior volume (12k) + 75% outer shell (36k)
-const HAIR_PARTICLE_COUNT = 32000;   // cascading hair streams strictly as micro-particles
-const AMBIENT_MIST_COUNT = 4000;     // sparse cosmic specks in pure #000000 void
+// 324,000 total pure THREE.Points micro-particles (zero solid meshes, zero lines, zero sprites)
+const HEAD_PARTICLE_COUNT = 102000;   // 25% luminous interior volume (25.5k) + 75% outer shell (76.5k)
+const TORSO_PARTICLE_COUNT = 120000;  // 25% luminous interior volume (30k) + 75% outer shell (90k)
+const HAIR_PARTICLE_COUNT = 90000;    // cascading flowing hair streams strictly as micro-particles
+const AMBIENT_MIST_COUNT = 12000;     // delicate cosmic specks in pure #000000 void
 
-// 76 flowing CatmullRomCurve3 paths used purely to guide streaming hair particles (no lines rendered)
-const HAIR_HEAD_STRAND_COUNT = 46;
-const HAIR_FLOW_STRAND_COUNT = 30;
+// 96 flowing CatmullRomCurve3 paths used purely to guide streaming hair particles (no lines rendered)
+const HAIR_HEAD_STRAND_COUNT = 56;
+const HAIR_FLOW_STRAND_COUNT = 40;
 
 // Pre-allocated math helpers for zero GC inside render loop
 const _tmpColor = new THREE.Color();
@@ -438,20 +435,20 @@ function buildVolumeAndShellParticlesGeometry(
                 : 0.03;
       const isGold = Math.random() < goldChance;
 
-      colorMix[i3] = isGold ? 0.12 : 0.35 + edgeBand * 0.58 + Math.random() * 0.12;
-      colorMix[i3 + 1] = clamp(0.32 + edgeBand * 0.55 + Math.random() * 0.22, 0, 1);
-      colorMix[i3 + 2] = isGold ? 0.72 + Math.random() * 0.28 : 0.0;
+      colorMix[i3] = isGold ? 0.14 : 0.38 + edgeBand * 0.54 + Math.random() * 0.14;
+      colorMix[i3 + 1] = clamp(0.36 + edgeBand * 0.52 + Math.random() * 0.24, 0, 1);
+      colorMix[i3 + 2] = isGold ? 0.78 + Math.random() * 0.22 : 0.0;
 
-      // Balanced base luminance; Fresnel boost in vertex shader naturally brightens the pure silhouette
-      intensities[i] = (0.34 + Math.random() * 0.28) * bottomFade;
-      sizes[i] = isGold ? 1.18 : 0.78 + Math.random() * 0.44;
+      // Balanced per-particle energy for 324k additive points so silhouette gleams richly without white blowout
+      intensities[i] = (0.20 + Math.random() * 0.18) * bottomFade;
+      sizes[i] = isGold ? 1.24 : 0.80 + Math.random() * 0.46;
     } else {
-      // Sparse dim interior volume: deep indigo (#3730a3) at ~0.15 opacity
-      colorMix[i3] = 0.08 + Math.random() * 0.14;
-      colorMix[i3 + 1] = 0.18 + Math.random() * 0.20;
+      // Luminous interior volume & face core: electric sapphire-blue & rich cosmic violet
+      colorMix[i3] = 0.25 + Math.random() * 0.55;
+      colorMix[i3 + 1] = 0.30 + Math.random() * 0.55;
       colorMix[i3 + 2] = 0.0;
-      intensities[i] = (0.12 + Math.random() * 0.07) * bottomFade;
-      sizes[i] = 0.72 + Math.random() * 0.36;
+      intensities[i] = (0.14 + Math.random() * 0.10) * bottomFade;
+      sizes[i] = 0.82 + Math.random() * 0.42;
     }
 
     seeds[i] = Math.random() * Math.PI * 2;
@@ -613,11 +610,11 @@ function buildFlowingHairParticlesGeometry(params: {
     const tipFade = 1.0 - smoothstep(0.64, 1.0, along);
     const rootFade = smoothstep(0.0, 0.06, along);
     pInts[i] =
-      (isOuterWisp ? 0.38 + Math.random() * 0.36 : 0.13 + Math.random() * 0.08) *
+      (isOuterWisp ? 0.22 + Math.random() * 0.22 : 0.12 + Math.random() * 0.09) *
       tipFade *
       (0.45 + rootFade * 0.55);
     pSeeds[i] = entry.seed + Math.random() * 0.7;
-    pSizes[i] = isGold ? 1.24 : 0.72 + Math.random() * 0.54;
+    pSizes[i] = isGold ? 1.28 : 0.76 + Math.random() * 0.56;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -667,11 +664,11 @@ function buildAmbientMistGeometry(count: number): THREE.BufferGeometry {
     const g = Math.random();
     colorMix[i3] = 0.35 + Math.random() * 0.55;
     colorMix[i3 + 1] = 0.3 + Math.random() * 0.6;
-    colorMix[i3 + 2] = g > 0.78 ? 0.82 : 0.0;
-    ints[i] = 0.12 + Math.random() * 0.22;
+    colorMix[i3 + 2] = g > 0.74 ? 0.86 : 0.0;
+    ints[i] = 0.16 + Math.random() * 0.24;
     shellFlags[i] = 1.0;
     seeds[i] = Math.random() * Math.PI * 2;
-    sizes[i] = g > 0.9 ? 1.25 : 0.6 + Math.random() * 0.55;
+    sizes[i] = g > 0.88 ? 1.32 : 0.68 + Math.random() * 0.58;
   }
 
   const geo = new THREE.BufferGeometry();
@@ -790,14 +787,15 @@ function createFresnelParticleMaterial(params: {
         float ndv = abs(dot(nView, vDir));
         float fresnel = pow(clamp(1.0 - ndv, 0.0, 1.0), 1.65);
 
-        float twinkle = 0.84 + 0.16 * sin(uTime * 2.6 + aSeed * 4.1);
+        float twinkle = 0.86 + 0.14 * sin(uTime * 2.6 + aSeed * 4.1);
+        // Bright, vivid visibility across BOTH luminous interior volume AND dense outer Fresnel shell
         float shellGain = aShellFlag > 0.5
-          ? (uIsHair > 0.5 ? 0.90 + fresnel * 0.65 : (uIsMist > 0.5 ? 0.72 : 0.26 + fresnel * 1.62))
-          : 0.42;
+          ? (uIsHair > 0.5 ? 0.72 + fresnel * 0.56 : (uIsMist > 0.5 ? 0.75 : 0.38 + fresnel * 1.18))
+          : 0.44;
 
-        float sizeMul = aSize * (aShellFlag > 0.5 ? (0.88 + fresnel * 0.36) : 0.78)
-                      * (1.0 + waveBand * 0.78 + uSpeechPulse * 0.10);
-        gl_PointSize = clamp(uPointSize * uPixelRatio * (340.0 / dist) * sizeMul, 1.0, 5.2);
+        float sizeMul = aSize * (aShellFlag > 0.5 ? (0.90 + fresnel * 0.34) : 0.86)
+                      * (1.0 + waveBand * 0.72 + uSpeechPulse * 0.10);
+        gl_PointSize = clamp(uPointSize * uPixelRatio * (340.0 / dist) * sizeMul, 1.2, 6.2);
 
         vColorMix = aColorMix;
         vWave = waveBand;
@@ -825,44 +823,50 @@ function createFresnelParticleMaterial(params: {
         float d = length(uv);
         if (d > 0.5) discard;
 
-        // Crisp pinpoint bioluminescent spark with clean falloff against pure #000000
+        // Crisp luminous bioluminescent spark with velvety halo against pure #000000
         float halo = smoothstep(0.5, 0.04, d);
-        float core = pow(halo, 2.0);
+        float core = pow(halo, 1.9);
 
-        vec3 deepIndigo = vec3(0.118, 0.106, 0.294);     // #1e1b4b
-        vec3 visageIndigo = vec3(0.192, 0.180, 0.506);   // #312e81
-        vec3 volumeIndigo = vec3(0.216, 0.188, 0.639);   // #3730a3
+        // Luminous Interior Volume & Face Core palette (#3b82f6 / #38bdf8 & #8b5cf6 / #a855f7)
+        vec3 sapphireBlue = vec3(0.231, 0.510, 0.965);   // #3b82f6
         vec3 electricBlue = mix(vec3(0.220, 0.741, 0.973), uTint, 0.35);       // #38bdf8
-        vec3 ultraviolet = mix(vec3(0.659, 0.333, 0.969), uSecondaryTint, 0.35); // #a855f7
-        vec3 champagneGold = vec3(0.992, 0.902, 0.541);  // #fde68a
+        vec3 cosmicViolet = vec3(0.545, 0.361, 0.965);   // #8b5cf6
+        vec3 ultraViolet  = mix(vec3(0.659, 0.333, 0.969), uSecondaryTint, 0.35); // #a855f7
+
+        // Bright Outer Edge & Flowing Hair palette (#60a5fa / #7dd3fc, #c084fc, #fde68a / #fbbf24)
+        vec3 brightCyan   = mix(vec3(0.376, 0.647, 0.980), vec3(0.490, 0.827, 0.988), 0.55); // #60a5fa/#7dd3fc
+        vec3 neonViolet   = vec3(0.753, 0.518, 0.988);   // #c084fc
+        vec3 champagne    = mix(vec3(0.992, 0.902, 0.541), vec3(0.984, 0.749, 0.141), 0.32); // #fde68a/#fbbf24
 
         vec3 col;
         if (vShell < 0.5) {
-          // Sparse dim interior volume: deep sapphire-indigo
-          col = mix(deepIndigo, volumeIndigo, 0.55 + 0.30 * vShimmer);
+          // Interior volume & deep core: luminous electric sapphire-blue & rich cosmic violet
+          vec3 interiorBlue = mix(sapphireBlue, electricBlue, vColorMix.x);
+          vec3 interiorViolet = mix(cosmicViolet, ultraViolet, vColorMix.y);
+          col = mix(interiorBlue, interiorViolet, 0.35 + 0.38 * vShimmer);
         } else if (uIsHair > 0.5 || uIsMist > 0.5) {
-          // Hair streams & ambient specks: electric blue, ultraviolet & champagne-gold shimmer
-          col = mix(volumeIndigo, electricBlue, vColorMix.x);
-          col = mix(col, ultraviolet, vColorMix.y * 0.68);
-          col = mix(col, champagneGold, vColorMix.z * 0.85);
+          // Flowing hair streams & ambient specks: bright cyan-blue, neon violet & warm champagne-gold
+          col = mix(brightCyan, neonViolet, vColorMix.y * 0.74);
+          col = mix(col, electricBlue, vColorMix.x * 0.35);
+          col = mix(col, champagne, vColorMix.z * 0.88);
         } else {
-          // Outer surface shell: smooth, evenly lit deep sapphire-indigo on front visage,
-          // naturally blossoming into electric blue, ultraviolet & delicate champagne-gold along silhouette
-          vec3 faceBase = mix(deepIndigo, visageIndigo, 0.65 + 0.22 * vShimmer);
-          vec3 shellRim = mix(electricBlue, ultraviolet, vColorMix.y * 0.62);
-          shellRim = mix(shellRim, champagneGold, vColorMix.z * 0.78);
-          float rimBlend = smoothstep(0.14, 0.78, vFresnel);
-          col = mix(faceBase, shellRim, clamp(rimBlend + vColorMix.z * 0.42, 0.0, 1.0));
+          // Outer surface shell: soft iridescent violet-blue visage seamlessly rising into
+          // bright cyan-blue, neon violet & warm champagne-gold along silhouette & collarbones
+          vec3 faceCore = mix(electricBlue, cosmicViolet, 0.42 + 0.18 * vShimmer);
+          vec3 shellRim = mix(brightCyan, neonViolet, vColorMix.y * 0.64);
+          shellRim = mix(shellRim, champagne, vColorMix.z * 0.84);
+          float rimBlend = smoothstep(0.10, 0.76, vFresnel);
+          col = mix(faceCore, shellRim, clamp(rimBlend + vColorMix.z * 0.48, 0.0, 1.0));
         }
 
-        // Subtle iridescent violet-gold blink ripple wave
-        vec3 waveCol = mix(ultraviolet, champagneGold, 0.54);
-        col = mix(col, waveCol, clamp(vWave * 0.88, 0.0, 1.0));
-        // Gentle tinted energy peak without harsh white blowout
-        col *= 0.78 + core * 0.48 + vWave * 0.32;
+        // Iridescent violet-gold blink ripple wave
+        vec3 waveCol = mix(neonViolet, champagne, 0.54);
+        col = mix(col, waveCol, clamp(vWave * 0.90, 0.0, 1.0));
+        // Rich jewel-tone energy peak balanced for 324,000 additive particles
+        col *= 0.62 + core * 0.36 + vWave * 0.34;
 
-        float a = halo * (vAlpha + vWave * 0.42) * uOpacity;
-        if (a < 0.006) discard;
+        float a = halo * (vAlpha + vWave * 0.36) * uOpacity;
+        if (a < 0.005) discard;
         gl_FragColor = vec4(col, a);
       }
     `,
@@ -1061,9 +1065,9 @@ export function HumanHologram3D({
         composer.addPass(new RenderPass(scene, camera));
         bloomPass = new UnrealBloomPass(
           new THREE.Vector2(initialW, initialH),
-          0.38,
-          0.36,
-          0.32
+          0.46,
+          0.40,
+          0.38
         );
         composer.addPass(bloomPass);
       } catch {
@@ -1079,7 +1083,7 @@ export function HumanHologram3D({
     };
 
     // =========================================================================
-    // PURE 124,000-PARTICLE FEMALE AI HOLOGRAM (ZERO MESHES, ZERO LINES, ZERO GLARE)
+    // PURE 324,000-PARTICLE FEMALE AI HOLOGRAM (ZERO MESHES, ZERO LINES, ZERO GLARE)
     // =========================================================================
     const bustGroup = new THREE.Group();
     bustGroup.position.set(0, -0.06, 0);
@@ -1092,12 +1096,12 @@ export function HumanHologram3D({
     headGroup.position.set(0, HEAD_PIVOT_Y, 0);
     bustGroup.add(headGroup);
 
-    // 1. Torso, Neck, Clavicles & Shoulders (48,000 particles: 25% dim interior + 75% outer shell)
+    // 1. Torso, Neck, Clavicles & Shoulders (120,000 particles: 25% luminous interior + 75% outer shell)
     const torsoPointMat = track(
       createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_TORSO,
-        baseSize: 0.011,
-        opacity: 0.66,
+        baseSize: 0.015,
+        opacity: 0.85,
       })
     );
     const torsoPointsGeo = track(
@@ -1107,12 +1111,12 @@ export function HumanHologram3D({
     torsoPoints.frustumCulled = false;
     torsoGroup.add(torsoPoints);
 
-    // 2. Smooth Faceless Female Head (40,000 particles: 25% dim interior + 75% outer shell)
+    // 2. Smooth Faceless Female Head (102,000 particles: 25% luminous interior + 75% outer shell)
     const headPointMat = track(
       createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_HEAD,
-        baseSize: 0.011,
-        opacity: 0.72,
+        baseSize: 0.015,
+        opacity: 0.85,
       })
     );
     const headPointsGeo = track(
@@ -1122,7 +1126,7 @@ export function HumanHologram3D({
     headPoints.frustumCulled = false;
     headGroup.add(headPoints);
 
-    // 3. Long Flowing Luminous Hair Streams (32,000 particles guided by 76 curves — zero lines)
+    // 3. Long Flowing Luminous Hair Streams (90,000 particles guided by 96 curves — zero lines)
     const headHairCount = Math.floor(HAIR_PARTICLE_COUNT * 0.6);
     const headHairGeo = track(
       buildFlowingHairParticlesGeometry({
@@ -1135,8 +1139,8 @@ export function HumanHologram3D({
     const headHairMat = track(
       createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_HEAD,
-        baseSize: 0.011,
-        opacity: 0.64,
+        baseSize: 0.015,
+        opacity: 0.85,
         hairSwayStrength: 0.055,
         isHair: true,
       })
@@ -1156,8 +1160,8 @@ export function HumanHologram3D({
     const backHairMat = track(
       createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_TORSO,
-        baseSize: 0.011,
-        opacity: 0.56,
+        baseSize: 0.015,
+        opacity: 0.85,
         hairSwayStrength: 0.088,
         isHair: true,
       })
@@ -1166,13 +1170,13 @@ export function HumanHologram3D({
     backHairPoints.frustumCulled = false;
     torsoGroup.add(backHairPoints);
 
-    // 4. Sparse Cosmic Stardust Wisps (4,000 fine specks in pure #000000 void)
+    // 4. Delicate Cosmic Stardust Wisps (12,000 fine specks in pure #000000 void)
     const mistGeo = track(buildAmbientMistGeometry(AMBIENT_MIST_COUNT));
     const mistMat = track(
       createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_TORSO,
-        baseSize: 0.011,
-        opacity: 0.36,
+        baseSize: 0.015,
+        opacity: 0.62,
         isMist: true,
       })
     );
@@ -1377,8 +1381,8 @@ export function HumanHologram3D({
 
       if (bloomPass) {
         const targetBloom =
-          (activeState === 'speaking' ? 0.44 : activeState === 'thinking' ? 0.40 : 0.36) +
-          wavePulseBoost * 0.14;
+          (activeState === 'speaking' ? 0.54 : activeState === 'thinking' ? 0.48 : 0.44) +
+          wavePulseBoost * 0.16;
         bloomPass.strength = THREE.MathUtils.damp(bloomPass.strength, targetBloom, 4.2, dt);
       }
 
@@ -1445,7 +1449,7 @@ export function HumanHologram3D({
       aria-label={
         ambient
           ? undefined
-          : 'Pure pitch-black 124,000-particle female AI hologram sculpted exclusively by inside-to-outside Fresnel particle density with zero solid meshes or outline tubes'
+          : 'Pure pitch-black 324,000-particle bioluminescent female AI hologram sculpted exclusively by inside-to-outside Fresnel particle density with zero solid meshes or outline tubes'
       }
       aria-hidden={ambient}
     >
