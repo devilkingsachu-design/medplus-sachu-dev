@@ -21,18 +21,15 @@ interface HumanHologram3DProps {
   faceActiveRef?: React.MutableRefObject<boolean>;
 }
 
-// Luminous ethereal female AI palette
-const BG_COSMIC_NAVY = 0x030712;
-const COL_SAPPHIRE = 0x38bdf8;
-const COL_COBALT = 0x2563eb;
-const COL_INDIGO = 0x4f46e5;
-const COL_VIOLET = 0x8b5cf6;
-const COL_ORCHID = 0xc084fc;
+// Pure pitch-black stage & jewel-tone particle palette
+const BG_PURE_BLACK = 0x000000;
+const COL_ELECTRIC_BLUE = 0x38bdf8;
+const COL_ULTRAVIOLET = 0xa855f7;
+const COL_DEEP_INDIGO = 0x3730a3;
+const COL_VISAGE_INDIGO = 0x312e81;
 const COL_CHAMPAGNE = 0xfde68a;
-const COL_ROSE = 0xf9a8d4;
-const COL_VISAGE_SHEEN = 0xede9fe;
 
-// 4.0-second particle assembly duration
+// 4.0-second base-to-human particle assembly duration
 const ASSEMBLE_DURATION_SEC = 4.0;
 
 // Anatomical pivot (base of head / upper cervical joint)
@@ -46,23 +43,22 @@ const MAX_HAND_PITCH_RAD = THREE.MathUtils.degToRad(10);
 const FACE_WAVE_ORIGIN_HEAD = new THREE.Vector3(0.0, 0.56, 0.39);
 const FACE_WAVE_ORIGIN_TORSO = new THREE.Vector3(0.0, HEAD_PIVOT_Y + 0.56, 0.39);
 
-// 112,000 total ultra-fine pinpoint bioluminescent micro-particles
-const HEAD_PARTICLE_COUNT = 36000;
-const TORSO_PARTICLE_COUNT = 42000;
-const HAIR_PARTICLE_COUNT = 28000;
-const AMBIENT_MIST_COUNT = 6000;
+// 124,000 total pure THREE.Points micro-particles (zero solid meshes, zero lines, zero sprites)
+const HEAD_PARTICLE_COUNT = 40000;   // 25% dim interior volume (10k) + 75% outer shell (30k)
+const TORSO_PARTICLE_COUNT = 48000;  // 25% dim interior volume (12k) + 75% outer shell (36k)
+const HAIR_PARTICLE_COUNT = 32000;   // cascading hair streams strictly as micro-particles
+const AMBIENT_MIST_COUNT = 4000;     // sparse cosmic specks in pure #000000 void
 
-// 68 flowing luminous CatmullRomCurve3 hair strands
-const HAIR_HEAD_STRAND_COUNT = 42;
-const HAIR_FLOW_STRAND_COUNT = 26;
+// 76 flowing CatmullRomCurve3 paths used purely to guide streaming hair particles (no lines rendered)
+const HAIR_HEAD_STRAND_COUNT = 46;
+const HAIR_FLOW_STRAND_COUNT = 30;
 
 // Pre-allocated math helpers for zero GC inside render loop
 const _tmpColor = new THREE.Color();
-const _tmpPrimary = new THREE.Color(COL_SAPPHIRE);
-const _tmpSecondary = new THREE.Color(COL_ORCHID);
-const _tmpGold = new THREE.Color(COL_CHAMPAGNE);
-const _targetTint = new THREE.Color(COL_SAPPHIRE);
-const _defaultTint = new THREE.Color(COL_SAPPHIRE);
+const _tmpPrimary = new THREE.Color(COL_ELECTRIC_BLUE);
+const _tmpSecondary = new THREE.Color(COL_ULTRAVIOLET);
+const _targetTint = new THREE.Color(COL_ELECTRIC_BLUE);
+const _defaultTint = new THREE.Color(COL_ELECTRIC_BLUE);
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -73,7 +69,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Deterministic pseudo-random helper so silhouette sculpting is consistent & symmetric where desired. */
+/** Deterministic pseudo-random helper for balanced, symmetric hair stream sculpting. */
 function hash1(n: number): number {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
   return s - Math.floor(s);
@@ -101,9 +97,9 @@ function cubicBezierEaseOut(t: number): number {
 }
 
 /**
- * Evaluates a point on the sleek, graceful, COMPLETELY FACELESS female head silhouette
+ * Evaluates a point on the sleek, graceful, completely faceless female head contour
  * in head-local coordinates (`hy` in [0.0, 1.18]; `theta = 0` is smooth front visage `+Z`).
- * Strictly zero eyes, zero eye sockets, zero nose mesh, zero mouth crease.
+ * Zero eyes, zero eye sockets, zero nose ridge, zero mouth crease.
  */
 function sampleFemaleHead(hy: number, theta: number, out: THREE.Vector3): void {
   const sinT = Math.sin(theta);
@@ -143,7 +139,7 @@ function sampleFemaleHead(hy: number, theta: number, out: THREE.Vector3): void {
     zShift = 0.018 * (1 - u) - 0.045 * u;
   }
 
-  // Subtle cheekbone fullness for unmistakably feminine, serene sculpture (still 100% faceless)
+  // Subtle cheekbone fullness for unmistakably feminine, serene sculpture (100% faceless)
   const frontMask = smoothstep(-0.25, 0.72, cosT);
   const cheek =
     Math.exp(-Math.pow((hy - 0.48) / 0.13, 2)) *
@@ -159,17 +155,14 @@ function sampleFemaleHead(hy: number, theta: number, out: THREE.Vector3): void {
     frontMask;
   rz += chinProjection * 0.036;
 
-  // Gentle occipital fullness at the back of the head so side profile looks graceful
+  // Gentle occipital fullness at the back of the head for a graceful side profile
   const occiput =
     smoothstep(0.30, 0.65, hy) *
     (1 - smoothstep(0.84, 1.12, hy)) *
     smoothstep(-0.15, -0.85, cosT);
   const backDelta = occiput * 0.052;
 
-  // Smooth slight forward tilt poise
   const zPoise = smoothstep(0.18, 0.95, hy) * 0.022;
-
-  // Very gentle side taper near chin so face reads sleek & elegant
   const jawNarrow = hy < 0.30 && cosT > 0.15 ? 0.90 + 0.10 * smoothstep(0.0, 0.30, hy) : 1.0;
 
   const x = sinT * Math.max(0.004, rx) * jawNarrow;
@@ -180,7 +173,7 @@ function sampleFemaleHead(hy: number, theta: number, out: THREE.Vector3): void {
 
 /**
  * Evaluates a point on the graceful feminine neck, delicate clavicles, sloped shoulders,
- * and upper torso silhouette (`y` from -1.68 = fading lower bust to 0.30 = upper cervical merge).
+ * and upper torso contour (`y` from -1.68 = fading lower bust to 0.30 = upper cervical merge).
  */
 function sampleFemaleTorso(y: number, theta: number, out: THREE.Vector3): void {
   const sinT = Math.sin(theta);
@@ -202,7 +195,7 @@ function sampleFemaleTorso(y: number, theta: number, out: THREE.Vector3): void {
     // Subtle sternocleidomastoid tendons sweeping gently down to suprasternal notch
     const scmAngle = 0.36 + (1 - u) * 0.22;
     const scm = Math.exp(-Math.pow((absT - scmAngle) / 0.16, 2)) * smoothstep(0.0, 0.65, cosT);
-    rz += scm * 0.014;
+    rz += scm * 0.015;
   } else if (y > -0.62) {
     // Delicate sloping trapezius flare into collarbones & refined feminine shoulders
     const u = clamp((-0.22 - y) / 0.40, 0, 1);
@@ -216,16 +209,16 @@ function sampleFemaleTorso(y: number, theta: number, out: THREE.Vector3): void {
     const clavAngleBand = smoothstep(0.14, 0.52, absT) * (1 - smoothstep(0.82, 1.24, absT));
     const clavY = -0.49 + Math.pow(absT - 0.2, 2) * 0.045;
     const clav = Math.exp(-Math.pow((y - clavY) / 0.042, 2)) * clavAngleBand * smoothstep(0.1, 0.75, cosT);
-    rz += clav * 0.038;
+    rz += clav * 0.042;
 
     // Subtle suprasternal hollow notch right between the collarbones
     const notch =
       Math.exp(-Math.pow((y + 0.47) / 0.048, 2)) *
       Math.exp(-Math.pow(absT / 0.16, 2)) *
       smoothstep(0.2, 0.8, cosT);
-    rz -= notch * 0.022;
+    rz -= notch * 0.024;
   } else {
-    // Rounded deltoid shoulders tapering down into elegant upper torso / bust silhouette
+    // Rounded deltoid shoulders tapering down into elegant upper torso / bust contour
     const u = clamp((-0.62 - y) / 1.06, 0, 1);
     const deltoidCap = Math.sin(clamp(u * 2.2, 0, 1) * Math.PI * 0.5);
     rx = 0.967 + 0.045 * Math.sin(deltoidCap * Math.PI) - 0.34 * Math.pow(u, 0.86);
@@ -247,7 +240,6 @@ function sampleFemaleTorso(y: number, theta: number, out: THREE.Vector3): void {
     rz += chestCurve * 0.088 - sternumDip * 0.022 - spineDip * 0.032;
   }
 
-  // Graceful downward shoulder slope on outer deltoids
   const slopeY =
     y < -0.44 && y > -0.96
       ? -Math.pow(Math.abs(sinT), 2.2) * 0.085 * smoothstep(-0.42, -0.72, y)
@@ -257,68 +249,44 @@ function sampleFemaleTorso(y: number, theta: number, out: THREE.Vector3): void {
 }
 
 /**
- * Generates a smooth indexed BufferGeometry mesh from a cylindrical/vertical surface sampler
- * with outward vertex normals for the translucent sapphire-indigo Fresnel core.
+ * Estimates smooth outward surface normal via finite differences for pure-particle Fresnel density shading.
  */
-function buildSmoothLoftGeometry(
-  stacks: number,
-  slices: number,
+function sampleSurfaceNormal(
+  y: number,
+  theta: number,
   yMin: number,
   yMax: number,
   sampler: (y: number, theta: number, out: THREE.Vector3) => void,
-  scaleInset = 0.972
-): THREE.BufferGeometry {
-  const positions = new Float32Array((stacks + 1) * (slices + 1) * 3);
-  const uvs = new Float32Array((stacks + 1) * (slices + 1) * 2);
-  const indices: number[] = [];
-  const p = new THREE.Vector3();
-
-  let vi = 0;
-  let uvi = 0;
-  for (let i = 0; i <= stacks; i++) {
-    const v = i / stacks;
-    const y = yMin + v * (yMax - yMin);
-    for (let j = 0; j <= slices; j++) {
-      const u = j / slices;
-      const theta = u * Math.PI * 2;
-      sampler(y, theta, p);
-      positions[vi++] = p.x * scaleInset;
-      positions[vi++] = p.y;
-      positions[vi++] = p.z * scaleInset;
-      uvs[uvi++] = u;
-      uvs[uvi++] = v;
-    }
+  centerPt: THREE.Vector3,
+  pTheta: THREE.Vector3,
+  pY: THREE.Vector3,
+  tTheta: THREE.Vector3,
+  tY: THREE.Vector3,
+  outNormal: THREE.Vector3
+): void {
+  const dT = 0.018;
+  const dY = 0.01;
+  sampler(y, theta + dT, pTheta);
+  sampler(clamp(y + dY, yMin, yMax), theta, pY);
+  tTheta.subVectors(pTheta, centerPt);
+  tY.subVectors(pY, centerPt);
+  // Cross product (dTheta × dY) points strictly outward for (sin(t), y, cos(t))
+  outNormal.crossVectors(tTheta, tY);
+  if (outNormal.lengthSq() < 1e-10) {
+    outNormal.set(Math.sin(theta), 0.15, Math.cos(theta));
   }
-
-  // Outward winding for theta increasing CCW around +Y from +Z (sin(t), y, cos(t))
-  const stride = slices + 1;
-  for (let i = 0; i < stacks; i++) {
-    for (let j = 0; j < slices; j++) {
-      const a = i * stride + j;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      indices.push(a, b, d);
-      indices.push(a, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+  outNormal.normalize();
 }
 
 /**
- * Generates pinpoint bioluminescent surface micro-particles for either the faceless female head
- * or the graceful neck/clavicles/shoulders/torso, with rich per-particle color weighting:
- *   aColorMix.x: cobalt/indigo -> sapphire
- *   aColorMix.y: neon violet/orchid blend
- *   aColorMix.z: warm champagne-gold / rose-white rim highlight
+ * Generates ultra-fine pure micro-particles using an **inside-to-outside radial density gradient**
+ * (Fresnel shell concentration):
+ *   - 25% interior volume particles: sparse, dim (`opacity ~ 0.15`), deep sapphire-indigo (`#3730a3`)
+ *   - 75% outer surface shell particles: tightly packed on outer surface (`r in [0.976, 1.005]`),
+ *     defining the entire human silhouette naturally from pure particle density with zero solid meshes
+ *     and zero drawn outline borders.
  */
-function buildSurfaceParticlesGeometry(
+function buildVolumeAndShellParticlesGeometry(
   count: number,
   yMin: number,
   yMax: number,
@@ -326,132 +294,195 @@ function buildSurfaceParticlesGeometry(
   isHead: boolean
 ): THREE.BufferGeometry {
   const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
   const startPositions = new Float32Array(count * 3);
   const delays = new Float32Array(count);
-  const colorMix = new Float32Array(count * 3);
+  const colorMix = new Float32Array(count * 3); // x: shell-blue, y: ultraviolet, z: champagne-gold
   const intensities = new Float32Array(count);
+  const shellFlags = new Float32Array(count);   // 0 = dim interior volume, 1 = dense outer shell
   const seeds = new Float32Array(count);
   const sizes = new Float32Array(count);
 
   const p = new THREE.Vector3();
+  const pT = new THREE.Vector3();
+  const pY = new THREE.Vector3();
+  const tT = new THREE.Vector3();
+  const tY = new THREE.Vector3();
+  const nrm = new THREE.Vector3();
   const worldYOffset = isHead ? HEAD_PIVOT_Y : 0;
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
+    // Exactly 75% outer surface shell, 25% sparse dim interior volume
+    const isOuterShell = Math.random() < 0.75;
     const rSel = Math.random();
 
-    // Bias extra particle density onto the serene front visage, jawline, clavicles & shoulder crests
     let v = Math.random();
-    let theta = Math.random() * Math.PI * 2;
-    if (isHead) {
-      if (rSel < 0.34) {
-        // Luminous smooth front visage density
-        v = 0.10 + Math.random() * 0.72;
-        theta = (Math.random() - 0.5) * 1.95;
-      } else if (rSel < 0.50) {
-        // Crisp jawline & cheek rim emphasis
-        v = 0.08 + Math.random() * 0.42;
-        const side = Math.random() < 0.5 ? -1 : 1;
-        theta = side * (0.45 + Math.random() * 0.95);
-      }
-    } else {
-      if (rSel < 0.24) {
-        // Delicate clavicle & shoulder crest emphasis
-        v = 0.58 + Math.random() * 0.22;
-        theta = (Math.random() - 0.5) * 2.55;
-      } else if (rSel < 0.40) {
-        // Slender neck tendons emphasis
-        v = 0.74 + Math.random() * 0.24;
-        theta = (Math.random() - 0.5) * 2.1;
+    let theta = (Math.random() - 0.5) * Math.PI * 2;
+
+    if (isOuterShell) {
+      if (isHead) {
+        if (rSel < 0.16) {
+          // Graceful jawline & chin density emphasis (symmetric left & right)
+          v = 0.05 + Math.random() * 0.36;
+          const side = i % 2 === 0 ? 1 : -1;
+          theta = side * (0.20 + Math.random() * 1.15);
+        } else if (rSel < 0.34) {
+          // Smooth, evenly distributed faceless visage density (no asymmetry, zero hotspot)
+          v = 0.14 + Math.random() * 0.68;
+          theta = (Math.random() - 0.5) * 1.9;
+        }
+      } else {
+        if (rSel < 0.18) {
+          // Delicate collarbones / clavicles natural density highlight
+          v = 0.57 + Math.random() * 0.09;
+          const side = i % 2 === 0 ? 1 : -1;
+          theta = side * (0.12 + Math.random() * 1.08);
+        } else if (rSel < 0.33) {
+          // Slender neck contour & sternocleidomastoid density
+          v = 0.70 + Math.random() * 0.28;
+          theta = (Math.random() - 0.5) * 2.15;
+        } else if (rSel < 0.43) {
+          // Sloped feminine shoulder contour emphasis
+          v = 0.46 + Math.random() * 0.20;
+          const side = i % 2 === 0 ? 1 : -1;
+          theta = side * (0.95 + Math.random() * 0.90);
+        }
       }
     }
 
     const y = yMin + v * (yMax - yMin);
     sampler(y, theta, p);
+    sampleSurfaceNormal(y, theta, yMin, yMax, sampler, p, pT, pY, tT, tY, nrm);
 
-    const jitter = isHead ? 0.0085 : 0.014;
-    const px = p.x + (Math.random() - 0.5) * jitter;
-    const py = p.y + (Math.random() - 0.5) * jitter;
-    const pz = p.z + (Math.random() - 0.5) * jitter;
+    // Axis centerline inside the head/torso for radial inside-to-outside distribution
+    const axisZ = isHead ? 0.025 : -0.055;
+    let radialScale = 1.0;
+    let jitter = 0.004;
+
+    if (isOuterShell) {
+      // Tightly concentrated outer Fresnel surface shell
+      radialScale = 0.976 + Math.random() * 0.029;
+      jitter = isHead ? 0.0042 : 0.0065;
+    } else {
+      // Sparse dim interior volume filling smoothly inward toward centerline
+      radialScale = 0.16 + Math.pow(Math.random(), 0.58) * 0.78;
+      jitter = isHead ? 0.012 : 0.018;
+    }
+
+    const px = p.x * radialScale + (Math.random() - 0.5) * jitter;
+    const py = p.y + (Math.random() - 0.5) * jitter * (isOuterShell ? 0.8 : 1.3);
+    const pz = axisZ + (p.z - axisZ) * radialScale + (Math.random() - 0.5) * jitter;
+
     positions[i3] = px;
     positions[i3 + 1] = py;
     positions[i3 + 2] = pz;
 
-    // Dispersed graceful spiral starting positions for 4.0s assembly
-    const spreadAngle = Math.random() * Math.PI * 2;
-    const spreadRad = 1.6 + Math.random() * 2.8;
-    startPositions[i3] = Math.cos(spreadAngle) * spreadRad + px * 0.4;
-    startPositions[i3 + 1] = -2.6 + Math.random() * 4.4 - worldYOffset;
-    startPositions[i3 + 2] = Math.sin(spreadAngle) * spreadRad * 0.65 + 0.6;
+    normals[i3] = nrm.x;
+    normals[i3 + 1] = nrm.y;
+    normals[i3 + 2] = nrm.z;
 
-    // Head finishes gracefully just after torso rises into formation
-    delays[i] = (isHead ? 0.14 + v * 0.28 : v * 0.22) + Math.random() * 0.07;
+    // 4.0-second base-to-human formation: particles rise from a serene circular cosmic base below
+    const baseAngle = Math.random() * Math.PI * 2;
+    const baseRadius = 0.25 + Math.pow(Math.random(), 0.7) * 1.45;
+    startPositions[i3] = Math.cos(baseAngle) * baseRadius;
+    startPositions[i3 + 1] = -1.78 - Math.random() * 0.45 - worldYOffset;
+    startPositions[i3 + 2] = Math.sin(baseAngle) * baseRadius * 0.72;
 
-    const cosT = Math.cos(theta);
+    // Bottom torso rises first (0.0), sweeping smoothly upward to crown (0.48)
+    const worldYNorm = clamp((y + worldYOffset + 1.68) / 3.10, 0, 1);
+    delays[i] = worldYNorm * 0.44 + Math.random() * 0.06;
+
+    shellFlags[i] = isOuterShell ? 1.0 : 0.0;
+
     const absSinT = Math.abs(Math.sin(theta));
-    const frontSheen = smoothstep(-0.35, 0.92, cosT);
-    const silhouetteRim = smoothstep(0.55, 0.98, absSinT);
+    const cosT = Math.cos(theta);
+    const edgeBand = smoothstep(0.45, 0.96, absSinT);
+    const bottomFade = isHead ? 1.0 : smoothstep(0.0, 0.22, v);
 
-    // Rich sapphire/cobalt base + violet/orchid edges + rare warm champagne-gold / rose highlights
-    const sapphireWeight = isHead ? 0.52 + frontSheen * 0.48 : 0.38 + frontSheen * 0.44;
-    const violetWeight = clamp(
-      silhouetteRim * 0.85 + (1 - frontSheen) * 0.55 + Math.random() * 0.22,
-      0,
-      1
-    );
-    const isRimGold = isHead
-      ? (v > 0.12 && v < 0.78 && silhouetteRim > 0.62 && Math.random() < 0.28) ||
-        (cosT > 0.78 && v > 0.35 && v < 0.68 && Math.random() < 0.14)
-      : (v > 0.54 && v < 0.80 && Math.cos(theta) > 0.35 && Math.random() < 0.22) ||
-        (silhouetteRim > 0.75 && v > 0.35 && Math.random() < 0.18);
-    const goldWeight = isRimGold ? 0.55 + Math.random() * 0.45 : 0.0;
+    if (isOuterShell) {
+      // Check organic delicate champagne-gold zones: clavicles, neck contours, jawline & temple rim
+      const onClavicle =
+        !isHead &&
+        Math.abs(y - (-0.49 + Math.pow(Math.abs(theta) - 0.2, 2) * 0.045)) < 0.048 &&
+        Math.abs(theta) > 0.14 &&
+        Math.abs(theta) < 1.24 &&
+        cosT > 0.2;
+      const onNeckContour =
+        !isHead &&
+        y > -0.45 &&
+        y < 0.24 &&
+        Math.abs(Math.abs(theta) - (0.36 + (1 - clamp((y + 0.22) / 0.52, 0, 1)) * 0.22)) < 0.14 &&
+        cosT > 0.05;
+      const onJawRim =
+        isHead &&
+        y > 0.02 &&
+        y < 0.48 &&
+        edgeBand > 0.48;
+      const onShoulderCrest =
+        !isHead &&
+        y > -0.78 &&
+        y < -0.44 &&
+        absSinT > 0.74;
 
-    colorMix[i3] = sapphireWeight;
-    colorMix[i3 + 1] = violetWeight;
-    colorMix[i3 + 2] = goldWeight;
+      const goldChance = onClavicle
+        ? 0.52
+        : onNeckContour
+          ? 0.28
+          : onJawRim
+            ? 0.26
+            : onShoulderCrest
+              ? 0.22
+              : edgeBand > 0.78
+                ? 0.11
+                : 0.03;
+      const isGold = Math.random() < goldChance;
 
-    // Softly dissolve bottom edge of upper torso into cosmic stardust
-    const bottomFade = isHead ? 1.0 : smoothstep(0.0, 0.24, v);
-    const baseLum = isHead
-      ? 0.28 + frontSheen * 0.48 + silhouetteRim * 0.28
-      : 0.20 + frontSheen * 0.34 + silhouetteRim * 0.30;
-    intensities[i] = baseLum * bottomFade * (0.72 + Math.random() * 0.42);
+      colorMix[i3] = isGold ? 0.12 : 0.35 + edgeBand * 0.58 + Math.random() * 0.12;
+      colorMix[i3 + 1] = clamp(0.32 + edgeBand * 0.55 + Math.random() * 0.22, 0, 1);
+      colorMix[i3 + 2] = isGold ? 0.72 + Math.random() * 0.28 : 0.0;
+
+      // Balanced base luminance; Fresnel boost in vertex shader naturally brightens the pure silhouette
+      intensities[i] = (0.34 + Math.random() * 0.28) * bottomFade;
+      sizes[i] = isGold ? 1.18 : 0.78 + Math.random() * 0.44;
+    } else {
+      // Sparse dim interior volume: deep indigo (#3730a3) at ~0.15 opacity
+      colorMix[i3] = 0.08 + Math.random() * 0.14;
+      colorMix[i3 + 1] = 0.18 + Math.random() * 0.20;
+      colorMix[i3 + 2] = 0.0;
+      intensities[i] = (0.12 + Math.random() * 0.07) * bottomFade;
+      sizes[i] = 0.72 + Math.random() * 0.36;
+    }
+
     seeds[i] = Math.random() * Math.PI * 2;
-    sizes[i] = isRimGold ? 1.28 : 0.78 + Math.random() * 0.52;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aNormal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('aStartPos', new THREE.BufferAttribute(startPositions, 3));
   geo.setAttribute('aDelay', new THREE.BufferAttribute(delays, 1));
   geo.setAttribute('aColorMix', new THREE.BufferAttribute(colorMix, 3));
   geo.setAttribute('aIntensity', new THREE.BufferAttribute(intensities, 1));
+  geo.setAttribute('aShellFlag', new THREE.BufferAttribute(shellFlags, 1));
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
   geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   return geo;
 }
 
 /**
- * Generates long flowing luminous 3D hair curves (`THREE.CatmullRomCurve3`) parting softly at
- * the crown and draping gracefully past her temples, neck, and shoulders, plus dense streaming
- * micro-particles along those exact curves.
+ * Generates pure `THREE.Points` cascading hair streams guided by 76 `THREE.CatmullRomCurve3`
+ * curves parting softly at the crown and flowing past her temples, neck, and shoulders.
+ * Strictly zero LineSegments / tubes — silky organic flow built purely from micro-particles.
  */
-function buildFlowingHairLayer(params: {
+function buildFlowingHairParticlesGeometry(params: {
   strandCount: number;
   particleCount: number;
-  pointsPerStrand: number;
   inHeadSpace: boolean;
   layerSeed: number;
-}): { lineGeo: THREE.BufferGeometry; particleGeo: THREE.BufferGeometry } {
-  const { strandCount, particleCount, pointsPerStrand, inHeadSpace, layerSeed } = params;
-  const linePos: number[] = [];
-  const lineStarts: number[] = [];
-  const lineDelays: number[] = [];
-  const lineAlong: number[] = [];
-  const lineColorMix: number[] = [];
-  const lineSeeds: number[] = [];
-
-  const curves: Array<{ curve: THREE.CatmullRomCurve3; seed: number; colorTone: number; lengthFactor: number }> = [];
+}): THREE.BufferGeometry {
+  const { strandCount, particleCount, inHeadSpace, layerSeed } = params;
+  const curves: Array<{ curve: THREE.CatmullRomCurve3; seed: number; colorTone: number }> = [];
   const yOffset = inHeadSpace ? 0 : HEAD_PIVOT_Y;
   const headPt = new THREE.Vector3();
 
@@ -462,14 +493,13 @@ function buildFlowingHairLayer(params: {
     const r3 = hash1(s * 43.9 + layerSeed);
 
     const side = s % 2 === 0 ? 1 : -1;
-    // Soft center parting near crown
     const partOffset = (0.018 + Math.pow(r0, 1.35) * 0.24) * side;
     const crownStartAngle = side * (0.28 + r1 * (inHeadSpace ? 2.15 : 2.65));
     const startY = 1.13 - Math.pow(r0, 1.6) * 0.14;
 
     const lengthFactor = inHeadSpace ? 0.85 + r2 * 0.65 : 1.0 + r2 * 0.75;
-    const strandSpanY = (inHeadSpace ? 1.55 : 1.98) * lengthFactor;
-    const flareOut = (inHeadSpace ? 0.42 : 0.64) + r3 * 0.34;
+    const strandSpanY = (inHeadSpace ? 1.55 : 2.02) * lengthFactor;
+    const flareOut = (inHeadSpace ? 0.42 : 0.66) + r3 * 0.34;
     const waveFreq = 2.0 + r1 * 1.4;
     const wavePhase = r2 * Math.PI * 2;
 
@@ -479,30 +509,32 @@ function buildFlowingHairLayer(params: {
     for (let k = 0; k < ctrlCount; k++) {
       const t = k / (ctrlCount - 1);
       if (k === 0) {
-        // Crown parting root
         controlPts.push(new THREE.Vector3(partOffset * 0.55, startY + yOffset, 0.08 - r1 * 0.16));
       } else if (k === 1) {
-        // Sweep across upper parietal skull
         const hy = clamp(startY - 0.18, 0.2, 1.14);
         sampleFemaleHead(hy, crownStartAngle * 0.92, headPt);
         controlPts.push(
           new THREE.Vector3(
-            headPt.x * 1.06 + side * 0.03,
+            headPt.x * 1.05 + side * 0.025,
             hy + yOffset,
-            headPt.z * 1.06 - 0.02
+            headPt.z * 1.05 - 0.02
           )
         );
       } else {
-        // Cascade gracefully past temples, jawline, neck, and billowing past shoulders
         const cascadeT = (t - 0.18) / 0.82;
         const dropY = startY - 0.18 - cascadeT * strandSpanY;
-        const templeWave = Math.sin(cascadeT * waveFreq * Math.PI + wavePhase) * (0.045 + cascadeT * 0.11);
+        const templeWave =
+          Math.sin(cascadeT * waveFreq * Math.PI + wavePhase) * (0.045 + cascadeT * 0.11);
         const shoulderBillow = smoothstep(0.28, 0.85, cascadeT) * flareOut;
         const sweepBack = inHeadSpace
           ? -0.06 - cascadeT * (0.34 + r3 * 0.22)
           : -0.14 - cascadeT * (0.58 + r1 * 0.26);
 
-        const baseX = side * (0.34 + Math.pow(Math.abs(Math.sin(crownStartAngle)), 0.72) * 0.16 + shoulderBillow * (0.55 + r0 * 0.55));
+        const baseX =
+          side *
+          (0.34 +
+            Math.pow(Math.abs(Math.sin(crownStartAngle)), 0.72) * 0.16 +
+            shoulderBillow * (0.55 + r0 * 0.55));
         const x = baseX + templeWave + (inHeadSpace ? 0 : side * cascadeT * 0.18);
         const z =
           Math.cos(crownStartAngle) * 0.24 * (1 - cascadeT * 0.55) +
@@ -513,446 +545,163 @@ function buildFlowingHairLayer(params: {
       }
     }
 
-    const curve = new THREE.CatmullRomCurve3(controlPts, false, 'centripetal', 0.5);
-    const seed = r0 * Math.PI * 2 + layerSeed;
-    const colorTone = r3;
-    curves.push({ curve, seed, colorTone, lengthFactor });
-
-    // Multi-segment LineSegments along the CatmullRomCurve3 for glowing luminous ribbons
-    const sampled = curve.getPoints(pointsPerStrand);
-    const baseDelay = inHeadSpace ? 0.24 + r0 * 0.20 : 0.28 + r0 * 0.22;
-    for (let i = 0; i < sampled.length - 1; i++) {
-      const p0 = sampled[i];
-      const p1 = sampled[i + 1];
-      const u0 = i / (sampled.length - 1);
-      const u1 = (i + 1) / (sampled.length - 1);
-
-      linePos.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
-      lineStarts.push(
-        p0.x * 1.8, p0.y + 1.4, p0.z - 0.9,
-        p1.x * 1.8, p1.y + 1.4, p1.z - 0.9
-      );
-      lineDelays.push(baseDelay + u0 * 0.14, baseDelay + u1 * 0.14);
-      lineAlong.push(u0, u1);
-      lineSeeds.push(seed, seed);
-
-      // Blend cobalt-blue, neon cyan-violet, and shimmering champagne-gold / rose highlights
-      const goldHit = colorTone > 0.72 ? 0.82 : colorTone > 0.48 ? 0.34 : 0.0;
-      const violetHit = clamp(0.38 + colorTone * 0.62, 0, 1);
-      const sapphireHit = clamp(1.0 - goldHit * 0.6, 0, 1);
-      lineColorMix.push(sapphireHit, violetHit, goldHit, sapphireHit, violetHit, goldHit);
-    }
+    curves.push({
+      curve: new THREE.CatmullRomCurve3(controlPts, false, 'centripetal', 0.5),
+      seed: r0 * Math.PI * 2 + layerSeed,
+      colorTone: r3,
+    });
   }
 
-  const lineGeo = new THREE.BufferGeometry();
-  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
-  lineGeo.setAttribute('aStartPos', new THREE.Float32BufferAttribute(lineStarts, 3));
-  lineGeo.setAttribute('aDelay', new THREE.Float32BufferAttribute(lineDelays, 1));
-  lineGeo.setAttribute('aAlong', new THREE.Float32BufferAttribute(lineAlong, 1));
-  lineGeo.setAttribute('aColorMix', new THREE.Float32BufferAttribute(lineColorMix, 3));
-  lineGeo.setAttribute('aSeed', new THREE.Float32BufferAttribute(lineSeeds, 1));
-
-  // Dense streaming micro-particles flowing along the exact hair curves
   const pPos = new Float32Array(particleCount * 3);
+  const pNormals = new Float32Array(particleCount * 3);
   const pStarts = new Float32Array(particleCount * 3);
   const pDelays = new Float32Array(particleCount);
-  const pAlong = new Float32Array(particleCount);
   const pColorMix = new Float32Array(particleCount * 3);
   const pInts = new Float32Array(particleCount);
+  const pShellFlags = new Float32Array(particleCount);
   const pSeeds = new Float32Array(particleCount);
   const pSizes = new Float32Array(particleCount);
 
   const curvePt = new THREE.Vector3();
+  const worldYOffset = inHeadSpace ? HEAD_PIVOT_Y : 0;
+
   for (let i = 0; i < particleCount; i++) {
     const i3 = i * 3;
     const entry = curves[i % curves.length];
-    const along = Math.pow(Math.random(), 0.92);
+    const along = Math.pow(Math.random(), 0.9);
     entry.curve.getPoint(along, curvePt);
 
-    const spread = 0.012 + along * 0.068;
-    const px = curvePt.x + (Math.random() - 0.5) * spread;
-    const py = curvePt.y + (Math.random() - 0.5) * spread * 0.6;
-    const pz = curvePt.z + (Math.random() - 0.5) * spread;
+    // Gaussian-like silky micro-spread along each flowing hair stream (tighter near crown, wispy at tips)
+    const spread = 0.008 + along * 0.064;
+    const r = Math.pow(Math.random(), 1.35) * spread;
+    const phi = Math.random() * Math.PI * 2;
+    const px = curvePt.x + Math.cos(phi) * r;
+    const py = curvePt.y + (Math.random() - 0.5) * spread * 0.45;
+    const pz = curvePt.z + Math.sin(phi) * r;
 
     pPos[i3] = px;
     pPos[i3 + 1] = py;
     pPos[i3 + 2] = pz;
 
-    const ang = Math.random() * Math.PI * 2;
-    const dist = 1.8 + Math.random() * 2.4;
-    pStarts[i3] = Math.cos(ang) * dist;
-    pStarts[i3 + 1] = 2.0 + Math.random() * 1.4 - (inHeadSpace ? HEAD_PIVOT_Y : 0);
-    pStarts[i3 + 2] = Math.sin(ang) * dist * 0.6 - 0.5;
+    // Outward radial normal relative to head centerline so hair silhouette shimmers gently
+    const nLen = Math.hypot(px, pz) || 1;
+    pNormals[i3] = px / nLen;
+    pNormals[i3 + 1] = 0.14;
+    pNormals[i3 + 2] = pz / nLen;
 
-    pDelays[i] = 0.22 + along * 0.24 + Math.random() * 0.06;
-    pAlong[i] = along;
+    // Base-to-human assembly start from circular cosmic ring below
+    const baseAngle = Math.random() * Math.PI * 2;
+    const baseRad = 0.45 + Math.random() * 1.35;
+    pStarts[i3] = Math.cos(baseAngle) * baseRad;
+    pStarts[i3 + 1] = -1.85 - Math.random() * 0.4 - worldYOffset;
+    pStarts[i3 + 2] = Math.sin(baseAngle) * baseRad * 0.7;
 
-    const isGold = entry.colorTone > 0.72 || (along > 0.15 && along < 0.85 && Math.random() < 0.16);
-    pColorMix[i3] = isGold ? 0.22 : 0.45 + Math.random() * 0.55;
-    pColorMix[i3 + 1] = clamp(0.35 + entry.colorTone * 0.58 + along * 0.22, 0, 1);
-    pColorMix[i3 + 2] = isGold ? 0.68 + Math.random() * 0.32 : 0.0;
+    const worldYNorm = clamp((py + worldYOffset + 1.68) / 3.10, 0, 1);
+    pDelays[i] = 0.12 + worldYNorm * 0.36 + along * 0.06;
 
-    // Fade tips gracefully so hair dissolves into glowing ethereal cosmic wisps
-    const tipFade = 1.0 - smoothstep(0.68, 1.0, along);
-    const rootFade = smoothstep(0.0, 0.08, along);
-    pInts[i] = (0.35 + Math.random() * 0.55) * tipFade * (0.45 + rootFade * 0.55);
-    pSeeds[i] = entry.seed + Math.random() * 0.8;
-    pSizes[i] = isGold ? 1.32 : 0.72 + Math.random() * 0.60;
-  }
+    // 75% bright outer strand highlights, 25% softer recessed depth wisps
+    const isOuterWisp = Math.random() < 0.75;
+    pShellFlags[i] = isOuterWisp ? 1.0 : 0.0;
 
-  const particleGeo = new THREE.BufferGeometry();
-  particleGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-  particleGeo.setAttribute('aStartPos', new THREE.BufferAttribute(pStarts, 3));
-  particleGeo.setAttribute('aDelay', new THREE.BufferAttribute(pDelays, 1));
-  particleGeo.setAttribute('aAlong', new THREE.BufferAttribute(pAlong, 1));
-  particleGeo.setAttribute('aColorMix', new THREE.BufferAttribute(pColorMix, 3));
-  particleGeo.setAttribute('aIntensity', new THREE.BufferAttribute(pInts, 1));
-  particleGeo.setAttribute('aSeed', new THREE.BufferAttribute(pSeeds, 1));
-  particleGeo.setAttribute('aSize', new THREE.BufferAttribute(pSizes, 1));
+    const isGold =
+      isOuterWisp && (entry.colorTone > 0.68 || (along > 0.12 && along < 0.85 && Math.random() < 0.16));
+    pColorMix[i3] = isGold ? 0.14 : 0.40 + Math.random() * 0.55;
+    pColorMix[i3 + 1] = clamp(0.38 + entry.colorTone * 0.52 + along * 0.18, 0, 1);
+    pColorMix[i3 + 2] = isGold ? 0.72 + Math.random() * 0.28 : 0.0;
 
-  return { lineGeo, particleGeo };
-}
-
-/**
- * Generates curved bioluminescent anatomical energy filaments tracing the jawline, neck tendons,
- * collarbones, shoulder crests, and torso contours with champagne-gold / cobalt / violet tones.
- */
-function buildEnergyFilamentsGeometry(isHead: boolean): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const starts: number[] = [];
-  const delays: number[] = [];
-  const alongArr: number[] = [];
-  const colorMix: number[] = [];
-  const seeds: number[] = [];
-
-  const pt = new THREE.Vector3();
-  const offset = isHead ? 0.011 : 0.014;
-
-  const pushCurve = (
-    rawPts: Array<[number, number]>,
-    sampler: (y: number, t: number, out: THREE.Vector3) => void,
-    colorVec: [number, number, number],
-    delayBase: number,
-    seed: number,
-    segments = 44
-  ) => {
-    const v3Pts = rawPts.map(([y, t]) => {
-      sampler(y, t, pt);
-      // Slight radial push outward to sit crisply over translucent core
-      const lenXZ = Math.hypot(pt.x, pt.z) || 1;
-      return new THREE.Vector3(
-        pt.x + (pt.x / lenXZ) * offset,
-        pt.y,
-        pt.z + (pt.z / lenXZ) * offset
-      );
-    });
-    const curve = new THREE.CatmullRomCurve3(v3Pts, false, 'centripetal', 0.5);
-    const sampled = curve.getPoints(segments);
-    for (let i = 0; i < sampled.length - 1; i++) {
-      const a = sampled[i];
-      const b = sampled[i + 1];
-      const u0 = i / (sampled.length - 1);
-      const u1 = (i + 1) / (sampled.length - 1);
-      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      starts.push(a.x * 1.4, -2.2, a.z + 1.0, b.x * 1.4, -2.2, b.z + 1.0);
-      delays.push(delayBase + u0 * 0.14, delayBase + u1 * 0.14);
-      alongArr.push(u0, u1);
-      colorMix.push(...colorVec, ...colorVec);
-      seeds.push(seed, seed);
-    }
-  };
-
-  if (isHead) {
-    // Sleek jawline contour ribbons (champagne-gold & violet rim highlight, strictly faceless)
-    pushCurve(
-      [[0.03, 0.0], [0.11, 0.36], [0.24, 0.78], [0.40, 1.18], [0.58, 1.48]],
-      sampleFemaleHead,
-      [0.25, 0.65, 0.92],
-      0.28,
-      0.4
-    );
-    pushCurve(
-      [[0.03, 0.0], [0.11, -0.36], [0.24, -0.78], [0.40, -1.18], [0.58, -1.48]],
-      sampleFemaleHead,
-      [0.25, 0.65, 0.92],
-      0.28,
-      1.1
-    );
-    // Cheek-to-temple luminous sapphire-violet ribbons
-    pushCurve(
-      [[0.16, 0.24], [0.34, 0.56], [0.54, 0.72], [0.76, 0.86], [0.96, 1.25]],
-      sampleFemaleHead,
-      [0.85, 0.88, 0.18],
-      0.32,
-      2.2
-    );
-    pushCurve(
-      [[0.16, -0.24], [0.34, -0.56], [0.54, -0.72], [0.76, -0.86], [0.96, -1.25]],
-      sampleFemaleHead,
-      [0.85, 0.88, 0.18],
-      0.32,
-      2.8
-    );
-    // Graceful temple-to-crown arcs framing the smooth visage
-    for (const side of [-1, 1]) {
-      pushCurve(
-        [[0.22, side * 0.96], [0.46, side * 1.05], [0.72, side * 0.94], [0.96, side * 0.62], [1.11, side * 0.18]],
-        sampleFemaleHead,
-        [0.42, 0.95, 0.52],
-        0.34,
-        3.5 + side
-      );
-      // Outer subtle cobalt halo contour
-      pushCurve(
-        [[0.46, side * 1.48], [0.72, side * 1.40], [0.94, side * 1.12], [1.08, side * 0.65], [1.15, 0.0]],
-        sampleFemaleHead,
-        [0.95, 0.50, 0.0],
-        0.36,
-        4.6 + side
-      );
-    }
-  } else {
-    // Delicate clavicle / collarbone highlight ribbons (left & right)
-    for (const side of [-1, 1]) {
-      pushCurve(
-        [[-0.49, side * 0.12], [-0.47, side * 0.45], [-0.48, side * 0.82], [-0.55, side * 1.24], [-0.66, side * 1.62]],
-        sampleFemaleTorso,
-        [0.18, 0.58, 0.95],
-        0.18,
-        0.6 + side
-      );
-      // Secondary violet-sapphire ribbon tracing just below clavicle
-      pushCurve(
-        [[-0.57, side * 0.08], [-0.56, side * 0.42], [-0.59, side * 0.88], [-0.70, side * 1.38]],
-        sampleFemaleTorso,
-        [0.90, 0.78, 0.25],
-        0.22,
-        1.7 + side
-      );
-      // Neck sternocleidomastoid tendon ribbons
-      pushCurve(
-        [[0.22, side * 0.48], [0.04, side * 0.42], [-0.14, side * 0.36], [-0.32, side * 0.26], [-0.48, side * 0.12]],
-        sampleFemaleTorso,
-        [0.72, 0.92, 0.48],
-        0.16,
-        2.9 + side
-      );
-      // Sweeping shoulder crest down deltoid curve
-      pushCurve(
-        [[-0.36, side * 0.88], [-0.48, side * 1.28], [-0.66, side * 1.56], [-0.94, side * 1.58], [-1.28, side * 1.48]],
-        sampleFemaleTorso,
-        [0.45, 0.95, 0.65],
-        0.20,
-        4.1 + side
-      );
-      // Graceful curved upper torso / chest contour sweeps
-      pushCurve(
-        [[-0.50, side * 0.04], [-0.76, side * 0.36], [-1.02, side * 0.64], [-1.28, side * 0.72], [-1.52, side * 0.58]],
-        sampleFemaleTorso,
-        [0.88, 0.72, 0.30],
-        0.24,
-        5.2 + side
-      );
-      pushCurve(
-        [[-0.78, side * 0.16], [-1.05, side * 0.26], [-1.32, side * 0.20], [-1.54, side * 0.08]],
-        sampleFemaleTorso,
-        [0.65, 0.96, 0.15],
-        0.26,
-        6.1 + side
-      );
-    }
-    // Delicate central sternum filament
-    pushCurve(
-      [[-0.46, 0.0], [-0.70, 0.0], [-0.96, 0.0], [-1.24, 0.0], [-1.50, 0.0]],
-      sampleFemaleTorso,
-      [0.32, 0.56, 0.98],
-      0.20,
-      7.4
-    );
+    // Fade tips organically into pure pitch-black void
+    const tipFade = 1.0 - smoothstep(0.64, 1.0, along);
+    const rootFade = smoothstep(0.0, 0.06, along);
+    pInts[i] =
+      (isOuterWisp ? 0.38 + Math.random() * 0.36 : 0.13 + Math.random() * 0.08) *
+      tipFade *
+      (0.45 + rootFade * 0.55);
+    pSeeds[i] = entry.seed + Math.random() * 0.7;
+    pSizes[i] = isGold ? 1.24 : 0.72 + Math.random() * 0.54;
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('aStartPos', new THREE.Float32BufferAttribute(starts, 3));
-  geo.setAttribute('aDelay', new THREE.Float32BufferAttribute(delays, 1));
-  geo.setAttribute('aAlong', new THREE.Float32BufferAttribute(alongArr, 1));
-  geo.setAttribute('aColorMix', new THREE.Float32BufferAttribute(colorMix, 3));
-  geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
+  geo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  geo.setAttribute('aNormal', new THREE.BufferAttribute(pNormals, 3));
+  geo.setAttribute('aStartPos', new THREE.BufferAttribute(pStarts, 3));
+  geo.setAttribute('aDelay', new THREE.BufferAttribute(pDelays, 1));
+  geo.setAttribute('aColorMix', new THREE.BufferAttribute(pColorMix, 3));
+  geo.setAttribute('aIntensity', new THREE.BufferAttribute(pInts, 1));
+  geo.setAttribute('aShellFlag', new THREE.BufferAttribute(pShellFlags, 1));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(pSeeds, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(pSizes, 1));
   return geo;
 }
 
 /**
- * Generates ambient floating stardust & gentle cosmic wisps around the bust & crown.
+ * Generates very sparse, delicate cosmic stardust specks drifting silently in pure `#000000` space.
  */
 function buildAmbientMistGeometry(count: number): THREE.BufferGeometry {
   const pos = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
   const starts = new Float32Array(count * 3);
   const delays = new Float32Array(count);
   const colorMix = new Float32Array(count * 3);
   const ints = new Float32Array(count);
+  const shellFlags = new Float32Array(count);
   const seeds = new Float32Array(count);
   const sizes = new Float32Array(count);
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
-    const isHalo = i < count * 0.45;
-    if (isHalo) {
-      const ang = Math.random() * Math.PI * 2;
-      const r = 0.65 + Math.random() * 1.45;
-      const y = -1.6 + Math.random() * 3.4;
-      pos[i3] = Math.cos(ang) * r;
-      pos[i3 + 1] = y;
-      pos[i3 + 2] = Math.sin(ang) * r * 0.6 - 0.35;
-    } else {
-      const ang = Math.random() * Math.PI * 2;
-      const r = 0.25 + Math.random() * 2.8;
-      pos[i3] = Math.cos(ang) * r;
-      pos[i3 + 1] = -2.1 + Math.random() * 4.4;
-      pos[i3 + 2] = -0.6 - Math.random() * 2.2;
-    }
+    const ang = Math.random() * Math.PI * 2;
+    const r = 0.85 + Math.random() * 2.25;
+    pos[i3] = Math.cos(ang) * r;
+    pos[i3 + 1] = -1.9 + Math.random() * 4.0;
+    pos[i3 + 2] = Math.sin(ang) * r * 0.65 - 0.35;
 
-    starts[i3] = pos[i3] * 1.7;
-    starts[i3 + 1] = pos[i3 + 1] - 0.8;
-    starts[i3 + 2] = pos[i3 + 2] - 0.5;
+    normals[i3] = Math.cos(ang);
+    normals[i3 + 1] = 0;
+    normals[i3 + 2] = Math.sin(ang);
 
-    delays[i] = 0.1 + Math.random() * 0.45;
+    starts[i3] = pos[i3] * 0.65;
+    starts[i3 + 1] = -2.0;
+    starts[i3 + 2] = pos[i3 + 2] * 0.65;
+
+    delays[i] = 0.15 + Math.random() * 0.45;
     const g = Math.random();
-    colorMix[i3] = 0.45 + Math.random() * 0.55;
-    colorMix[i3 + 1] = Math.random();
-    colorMix[i3 + 2] = g > 0.72 ? 0.85 : g > 0.58 ? 0.35 : 0.0;
-    ints[i] = 0.16 + Math.random() * 0.38;
+    colorMix[i3] = 0.35 + Math.random() * 0.55;
+    colorMix[i3 + 1] = 0.3 + Math.random() * 0.6;
+    colorMix[i3 + 2] = g > 0.78 ? 0.82 : 0.0;
+    ints[i] = 0.12 + Math.random() * 0.22;
+    shellFlags[i] = 1.0;
     seeds[i] = Math.random() * Math.PI * 2;
-    sizes[i] = g > 0.88 ? 1.55 : 0.65 + Math.random() * 0.75;
+    sizes[i] = g > 0.9 ? 1.25 : 0.6 + Math.random() * 0.55;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aNormal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('aStartPos', new THREE.BufferAttribute(starts, 3));
   geo.setAttribute('aDelay', new THREE.BufferAttribute(delays, 1));
   geo.setAttribute('aColorMix', new THREE.BufferAttribute(colorMix, 3));
   geo.setAttribute('aIntensity', new THREE.BufferAttribute(ints, 1));
+  geo.setAttribute('aShellFlag', new THREE.BufferAttribute(shellFlags, 1));
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
   geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   return geo;
 }
 
 /**
- * Translucent sapphire-blue / cosmic-indigo Fresnel glass core with a soft violet-white specular
- * sheen sweeping gently across the completely smooth, faceless female visage.
+ * Pure `THREE.Points` GPU shader with inside-to-outside Fresnel shell concentration:
+ *  - Interior volume (`aShellFlag = 0.0`): dim (`opacity ~ 0.15`), deep sapphire-indigo (`#3730a3`)
+ *  - Outer shell (`aShellFlag = 1.0`): smooth, evenly lit deep sapphire-indigo (`#1e1b4b`/`#312e81`)
+ *    across the front faceless visage with ZERO white specular glare, organically intensifying into
+ *    electric blue (`#38bdf8`), ultraviolet (`#a855f7`), and delicate champagne-gold (`#fde68a`)
+ *    along the grazing Fresnel silhouette, collarbones, neck contours, and flowing hair streams.
  */
-function createCoreGlassMaterial(isHead: boolean, waveOrigin: THREE.Vector3): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uAssemble: { value: 0 },
-      uWaveAge: { value: 99 },
-      uWaveOrigin: { value: waveOrigin.clone() },
-      uTint: { value: new THREE.Color(COL_SAPPHIRE) },
-      uIsHead: { value: isHead ? 1.0 : 0.0 },
-      uSpeechPulse: { value: 0.0 },
-    },
-    vertexShader: `
-      uniform float uTime;
-      uniform float uWaveAge;
-      uniform vec3 uWaveOrigin;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      varying vec3 vLocalPos;
-      varying float vWave;
-      varying vec2 vUv;
-
-      void main() {
-        vUv = uv;
-        vLocalPos = position;
-
-        vec3 toVert = position - uWaveOrigin;
-        float dist = length(toVert);
-        float radius = uWaveAge * 2.15;
-        float waveBand = exp(-pow((dist - radius) / 0.24, 2.0))
-                       * smoothstep(1.9, 0.0, uWaveAge)
-                       * smoothstep(0.0, 0.04, uWaveAge);
-        vWave = waveBand;
-
-        vec3 displaced = position;
-        vec3 nDir = length(normal) > 0.001 ? normalize(normal) : vec3(0.0, 1.0, 0.0);
-        displaced += nDir * waveBand * 0.018;
-
-        vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
-        vViewPos = -mvPos.xyz;
-        vNormalView = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform float uAssemble;
-      uniform vec3 uTint;
-      uniform float uIsHead;
-      uniform float uSpeechPulse;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      varying vec3 vLocalPos;
-      varying float vWave;
-      varying vec2 vUv;
-
-      void main() {
-        vec3 N = normalize(vNormalView);
-        vec3 V = normalize(vViewPos);
-        float ndv = max(0.0, dot(N, V));
-        float fresnel = pow(1.0 - ndv, 2.55);
-
-        vec3 deepIndigo = vec3(0.11, 0.14, 0.44);
-        vec3 sapphire = mix(vec3(0.22, 0.74, 0.97), uTint, 0.35);
-        vec3 violet = vec3(0.58, 0.36, 0.98);
-        vec3 visageSheen = vec3(0.93, 0.91, 1.0);
-        vec3 goldWave = vec3(0.99, 0.90, 0.54);
-        vec3 roseEdge = vec3(0.98, 0.66, 0.83);
-
-        // Soft directional specular sheen sweeping across the smooth faceless visage
-        vec3 keyDir = normalize(vec3(0.32 * sin(uTime * 0.38) + 0.18, 0.48, 0.84));
-        vec3 halfVec = normalize(keyDir + V);
-        float spec = pow(max(0.0, dot(N, halfVec)), 18.0);
-        float rimTop = pow(max(0.0, N.y * 0.6 + (1.0 - ndv) * 0.6), 2.8);
-
-        // Soft bottom fade on torso so silhouette dissolves seamlessly
-        float vertFade = uIsHead > 0.5
-          ? 1.0
-          : smoothstep(0.0, 0.28, vUv.y);
-
-        vec3 col = mix(deepIndigo, sapphire, fresnel * 0.78 + ndv * 0.22);
-        col = mix(col, violet, pow(fresnel, 1.45) * 0.62);
-        col += visageSheen * spec * (uIsHead > 0.5 ? 0.52 : 0.22);
-        col += roseEdge * rimTop * 0.20 * fresnel;
-        col += mix(violet, goldWave, 0.65) * vWave * 0.85;
-        col += sapphire * uSpeechPulse * 0.18;
-
-        float reveal = smoothstep(0.18, 0.92, uAssemble);
-        float baseAlpha = uIsHead > 0.5
-          ? (0.28 + fresnel * 0.56 + spec * 0.22)
-          : (0.18 + fresnel * 0.48 + spec * 0.14);
-        float a = clamp((baseAlpha + vWave * 0.42) * reveal * vertFade, 0.0, 0.88);
-        if (a < 0.005) discard;
-        gl_FragColor = vec4(col, a);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.FrontSide,
-    blending: THREE.NormalBlending,
-  });
-}
-
-/**
- * Custom GPU vertex+fragment shader for 112,000+ ultra-fine pinpoint particles
- * (`size = 0.011`, `AdditiveBlending`, `depthWrite = false`), supporting 4.0s assembly,
- * zero-gravity hair sway, and expanding iridescent violet-gold blink ripple wave.
- */
-function createPinpointParticleMaterial(params: {
+function createFresnelParticleMaterial(params: {
   waveOrigin: THREE.Vector3;
   baseSize: number;
   opacity: number;
   hairSwayStrength?: number;
   isMist?: boolean;
+  isHair?: boolean;
 }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -965,15 +714,18 @@ function createPinpointParticleMaterial(params: {
       uOpacity: { value: params.opacity },
       uHairSway: { value: params.hairSwayStrength ?? 0.0 },
       uIsMist: { value: params.isMist ? 1.0 : 0.0 },
-      uTint: { value: new THREE.Color(COL_SAPPHIRE) },
-      uSecondaryTint: { value: new THREE.Color(COL_ORCHID) },
+      uIsHair: { value: params.isHair ? 1.0 : 0.0 },
+      uTint: { value: new THREE.Color(COL_ELECTRIC_BLUE) },
+      uSecondaryTint: { value: new THREE.Color(COL_ULTRAVIOLET) },
       uSpeechPulse: { value: 0.0 },
     },
     vertexShader: `
+      attribute vec3 aNormal;
       attribute vec3 aStartPos;
       attribute float aDelay;
       attribute vec3 aColorMix;
       attribute float aIntensity;
+      attribute float aShellFlag;
       attribute float aSeed;
       attribute float aSize;
       uniform float uTime;
@@ -984,10 +736,13 @@ function createPinpointParticleMaterial(params: {
       uniform float uPixelRatio;
       uniform float uHairSway;
       uniform float uIsMist;
+      uniform float uIsHair;
       uniform float uSpeechPulse;
       varying vec3 vColorMix;
       varying float vAlpha;
       varying float vWave;
+      varying float vFresnel;
+      varying float vShell;
       varying float vShimmer;
 
       void main() {
@@ -995,23 +750,23 @@ function createPinpointParticleMaterial(params: {
         float eased = 1.0 - pow(1.0 - localT, 3.0);
         vec3 pos = mix(aStartPos, position, eased);
 
-        // Graceful orbital stream swirl during the 4.0-second assembly
-        float swirlAmp = sin(eased * 3.14159265) * 0.42;
-        pos.x += sin(aSeed + eased * 5.2) * swirlAmp;
-        pos.z += cos(aSeed * 1.17 + eased * 4.4) * swirlAmp * 0.72;
+        // Graceful orbital stream swirl as particles rise from base to human silhouette over 4.0s
+        float swirlAmp = sin(eased * 3.14159265) * 0.34;
+        pos.x += sin(aSeed + eased * 4.8) * swirlAmp;
+        pos.z += cos(aSeed * 1.13 + eased * 4.1) * swirlAmp * 0.72;
 
-        // Gentle zero-gravity flowing wave for hair streams & ambient mist
+        // Gentle zero-gravity flowing wave for hair streams & ambient wisps
         if (uHairSway > 0.001) {
           float fallFactor = clamp((1.05 - position.y) * 0.45, 0.0, 1.0);
           float sway = fallFactor * fallFactor * uHairSway;
-          pos.x += sin(uTime * 1.15 + position.y * 1.9 + aSeed) * sway;
-          pos.z += cos(uTime * 0.92 + position.y * 1.6 + aSeed * 1.3) * sway * 0.85;
-          pos.y += sin(uTime * 0.75 + aSeed) * sway * 0.14;
+          pos.x += sin(uTime * 1.12 + position.y * 1.85 + aSeed) * sway;
+          pos.z += cos(uTime * 0.90 + position.y * 1.55 + aSeed * 1.3) * sway * 0.85;
+          pos.y += sin(uTime * 0.74 + aSeed) * sway * 0.14;
         } else if (uIsMist > 0.5) {
-          pos.y += mod(uTime * 0.11 + aSeed * 0.28, 0.85) - 0.42;
-          pos.x += sin(uTime * 0.48 + aSeed) * 0.09;
+          pos.y += mod(uTime * 0.09 + aSeed * 0.28, 0.85) - 0.42;
+          pos.x += sin(uTime * 0.44 + aSeed) * 0.08;
         } else {
-          pos.y += sin(uTime * 1.25 + aSeed) * 0.003 * eased;
+          pos.y += sin(uTime * 1.2 + aSeed) * 0.0025 * eased;
         }
 
         // Expanding iridescent violet-gold blink ripple wave from center of faceless visage
@@ -1023,170 +778,91 @@ function createPinpointParticleMaterial(params: {
                        * smoothstep(0.0, 0.04, uWaveAge)
                        * eased;
         vec3 radialDir = distFromFace > 0.001 ? toVert / distFromFace : vec3(0.0, 0.0, 1.0);
-        pos += radialDir * waveBand * (uIsMist > 0.5 ? 0.09 : 0.055);
+        pos += radialDir * waveBand * (uIsMist > 0.5 ? 0.08 : 0.052);
 
         vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
         gl_Position = projectionMatrix * mvPos;
         float dist = max(1.15, -mvPos.z);
 
-        float twinkle = 0.82 + 0.18 * sin(uTime * 2.8 + aSeed * 4.1);
-        float sizeMul = aSize * (1.0 + waveBand * 0.88 + uSpeechPulse * 0.14);
-        gl_PointSize = clamp(uPointSize * uPixelRatio * (330.0 / dist) * sizeMul, 1.0, 9.0);
+        // Pure-particle Fresnel shell factor (symmetric, view-based — zero right-side hotspot glare)
+        vec3 nView = normalize(normalMatrix * aNormal);
+        vec3 vDir = normalize(-mvPos.xyz);
+        float ndv = abs(dot(nView, vDir));
+        float fresnel = pow(clamp(1.0 - ndv, 0.0, 1.0), 1.65);
+
+        float twinkle = 0.84 + 0.16 * sin(uTime * 2.6 + aSeed * 4.1);
+        float shellGain = aShellFlag > 0.5
+          ? (uIsHair > 0.5 ? 0.90 + fresnel * 0.65 : (uIsMist > 0.5 ? 0.72 : 0.26 + fresnel * 1.62))
+          : 0.42;
+
+        float sizeMul = aSize * (aShellFlag > 0.5 ? (0.88 + fresnel * 0.36) : 0.78)
+                      * (1.0 + waveBand * 0.78 + uSpeechPulse * 0.10);
+        gl_PointSize = clamp(uPointSize * uPixelRatio * (340.0 / dist) * sizeMul, 1.0, 5.2);
 
         vColorMix = aColorMix;
         vWave = waveBand;
+        vFresnel = fresnel;
+        vShell = aShellFlag;
         vShimmer = twinkle;
-        vAlpha = aIntensity * smoothstep(0.0, 0.22, localT) * twinkle;
+        vAlpha = aIntensity * shellGain * smoothstep(0.0, 0.22, localT) * twinkle;
       }
     `,
     fragmentShader: `
       uniform float uOpacity;
+      uniform float uIsHair;
+      uniform float uIsMist;
       uniform vec3 uTint;
       uniform vec3 uSecondaryTint;
       varying vec3 vColorMix;
       varying float vAlpha;
       varying float vWave;
+      varying float vFresnel;
+      varying float vShell;
       varying float vShimmer;
 
       void main() {
         vec2 uv = gl_PointCoord - vec2(0.5);
         float d = length(uv);
         if (d > 0.5) discard;
-        // Crisp pinpoint bioluminescent spark with silky micro-halo
-        float halo = smoothstep(0.5, 0.06, d);
-        float core = pow(halo, 2.4);
 
-        vec3 cobalt = vec3(0.145, 0.388, 0.922);
-        vec3 sapphire = mix(vec3(0.220, 0.741, 0.973), uTint, 0.35);
-        vec3 orchid = mix(vec3(0.753, 0.518, 0.988), uSecondaryTint, 0.35);
-        vec3 champagne = vec3(0.992, 0.902, 0.541);
-        vec3 roseWhite = vec3(0.976, 0.659, 0.831);
+        // Crisp pinpoint bioluminescent spark with clean falloff against pure #000000
+        float halo = smoothstep(0.5, 0.04, d);
+        float core = pow(halo, 2.0);
 
-        vec3 col = mix(cobalt, sapphire, vColorMix.x);
-        col = mix(col, orchid, vColorMix.y * 0.72);
-        vec3 warmRim = mix(roseWhite, champagne, clamp(vShimmer, 0.0, 1.0));
-        col = mix(col, warmRim, vColorMix.z * 0.82);
+        vec3 deepIndigo = vec3(0.118, 0.106, 0.294);     // #1e1b4b
+        vec3 visageIndigo = vec3(0.192, 0.180, 0.506);   // #312e81
+        vec3 volumeIndigo = vec3(0.216, 0.188, 0.639);   // #3730a3
+        vec3 electricBlue = mix(vec3(0.220, 0.741, 0.973), uTint, 0.35);       // #38bdf8
+        vec3 ultraviolet = mix(vec3(0.659, 0.333, 0.969), uSecondaryTint, 0.35); // #a855f7
+        vec3 champagneGold = vec3(0.992, 0.902, 0.541);  // #fde68a
 
-        // Iridescent violet-gold ripple wave highlight
-        vec3 waveCol = mix(orchid, champagne, 0.58);
-        col = mix(col, waveCol, clamp(vWave * 0.92, 0.0, 1.0));
-        col = mix(col, vec3(1.0), clamp(core * 0.42 + vWave * 0.32, 0.0, 0.82));
-
-        float a = halo * (vAlpha + vWave * 0.78) * uOpacity;
-        if (a < 0.008) discard;
-        gl_FragColor = vec4(col, a);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-}
-
-/**
- * Custom GPU shader for glowing curved energy filaments & flowing CatmullRomCurve3 hair ribbons.
- */
-function createFilamentLineMaterial(params: {
-  waveOrigin: THREE.Vector3;
-  opacity: number;
-  hairSwayStrength?: number;
-  isHair?: boolean;
-}): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uAssemble: { value: 0 },
-      uWaveAge: { value: 99 },
-      uWaveOrigin: { value: params.waveOrigin.clone() },
-      uOpacity: { value: params.opacity },
-      uHairSway: { value: params.hairSwayStrength ?? 0.0 },
-      uIsHair: { value: params.isHair ? 1.0 : 0.0 },
-      uTint: { value: new THREE.Color(COL_SAPPHIRE) },
-      uSecondaryTint: { value: new THREE.Color(COL_ORCHID) },
-      uSpeechPulse: { value: 0.0 },
-    },
-    vertexShader: `
-      attribute vec3 aStartPos;
-      attribute float aDelay;
-      attribute float aAlong;
-      attribute vec3 aColorMix;
-      attribute float aSeed;
-      uniform float uTime;
-      uniform float uAssemble;
-      uniform float uWaveAge;
-      uniform vec3 uWaveOrigin;
-      uniform float uHairSway;
-      uniform float uIsHair;
-      varying vec3 vColorMix;
-      varying float vAlong;
-      varying float vAlpha;
-      varying float vWave;
-      varying float vPulse;
-
-      void main() {
-        float localT = clamp((uAssemble - aDelay) / max(0.22, 1.0 - aDelay), 0.0, 1.0);
-        float eased = 1.0 - pow(1.0 - localT, 3.0);
-        vec3 pos = mix(aStartPos, position, eased);
-
-        if (uHairSway > 0.001) {
-          float fallFactor = clamp(aAlong, 0.0, 1.0);
-          float sway = fallFactor * fallFactor * uHairSway;
-          pos.x += sin(uTime * 1.15 + position.y * 1.9 + aSeed) * sway;
-          pos.z += cos(uTime * 0.92 + position.y * 1.6 + aSeed * 1.3) * sway * 0.85;
-          pos.y += sin(uTime * 0.75 + aSeed) * sway * 0.14;
+        vec3 col;
+        if (vShell < 0.5) {
+          // Sparse dim interior volume: deep sapphire-indigo
+          col = mix(deepIndigo, volumeIndigo, 0.55 + 0.30 * vShimmer);
+        } else if (uIsHair > 0.5 || uIsMist > 0.5) {
+          // Hair streams & ambient specks: electric blue, ultraviolet & champagne-gold shimmer
+          col = mix(volumeIndigo, electricBlue, vColorMix.x);
+          col = mix(col, ultraviolet, vColorMix.y * 0.68);
+          col = mix(col, champagneGold, vColorMix.z * 0.85);
+        } else {
+          // Outer surface shell: smooth, evenly lit deep sapphire-indigo on front visage,
+          // naturally blossoming into electric blue, ultraviolet & delicate champagne-gold along silhouette
+          vec3 faceBase = mix(deepIndigo, visageIndigo, 0.65 + 0.22 * vShimmer);
+          vec3 shellRim = mix(electricBlue, ultraviolet, vColorMix.y * 0.62);
+          shellRim = mix(shellRim, champagneGold, vColorMix.z * 0.78);
+          float rimBlend = smoothstep(0.14, 0.78, vFresnel);
+          col = mix(faceBase, shellRim, clamp(rimBlend + vColorMix.z * 0.42, 0.0, 1.0));
         }
 
-        vec3 toVert = position - uWaveOrigin;
-        float distFromFace = length(toVert);
-        float waveRadius = uWaveAge * 2.15;
-        float waveBand = exp(-pow((distFromFace - waveRadius) / 0.24, 2.0))
-                       * smoothstep(1.9, 0.0, uWaveAge)
-                       * smoothstep(0.0, 0.04, uWaveAge)
-                       * eased;
-        vec3 radialDir = distFromFace > 0.001 ? toVert / distFromFace : vec3(0.0, 0.0, 1.0);
-        pos += radialDir * waveBand * 0.04;
+        // Subtle iridescent violet-gold blink ripple wave
+        vec3 waveCol = mix(ultraviolet, champagneGold, 0.54);
+        col = mix(col, waveCol, clamp(vWave * 0.88, 0.0, 1.0));
+        // Gentle tinted energy peak without harsh white blowout
+        col *= 0.78 + core * 0.48 + vWave * 0.32;
 
-        // Traveling luminous glint pulse sweeping gracefully along ribbons & hair curves
-        float pulse = pow(0.5 + 0.5 * sin(aAlong * 9.0 - uTime * 2.4 + aSeed * 2.0), 4.0);
-        float tipFade = uIsHair > 0.5 ? (1.0 - smoothstep(0.68, 1.0, aAlong)) : 1.0;
-        float rootFade = uIsHair > 0.5 ? smoothstep(0.0, 0.08, aAlong) : 1.0;
-
-        vColorMix = aColorMix;
-        vAlong = aAlong;
-        vWave = waveBand;
-        vPulse = pulse;
-        vAlpha = smoothstep(0.0, 0.28, localT) * tipFade * (0.45 + rootFade * 0.55) * (0.58 + pulse * 0.52);
-
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uOpacity;
-      uniform vec3 uTint;
-      uniform vec3 uSecondaryTint;
-      uniform float uSpeechPulse;
-      varying vec3 vColorMix;
-      varying float vAlong;
-      varying float vAlpha;
-      varying float vWave;
-      varying float vPulse;
-
-      void main() {
-        vec3 cobalt = vec3(0.145, 0.388, 0.922);
-        vec3 sapphire = mix(vec3(0.220, 0.741, 0.973), uTint, 0.35);
-        vec3 violet = mix(vec3(0.545, 0.361, 0.965), uSecondaryTint, 0.35);
-        vec3 champagne = vec3(0.992, 0.902, 0.541);
-        vec3 rose = vec3(0.976, 0.659, 0.831);
-
-        vec3 col = mix(cobalt, sapphire, vColorMix.x);
-        col = mix(col, violet, vColorMix.y * 0.70);
-        vec3 warm = mix(rose, champagne, vPulse);
-        col = mix(col, warm, vColorMix.z * 0.85);
-        col = mix(col, vec3(1.0), clamp(vPulse * 0.28 + vWave * 0.55, 0.0, 0.85));
-        col += mix(violet, champagne, 0.6) * vWave * 0.75;
-
-        float a = (vAlpha * (1.0 + uSpeechPulse * 0.25) + vWave * 0.65) * uOpacity;
-        if (a < 0.005) discard;
+        float a = halo * (vAlpha + vWave * 0.42) * uOpacity;
+        if (a < 0.006) discard;
         gl_FragColor = vec4(col, a);
       }
     `,
@@ -1197,94 +873,14 @@ function createFilamentLineMaterial(params: {
 }
 
 /**
- * Sweeping ambient nebula light waves in the dark blue-black background (`#030712`).
- */
-function createNebulaBackdropMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uAssemble: { value: 0 },
-      uWaveAge: { value: 99 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform float uAssemble;
-      uniform float uWaveAge;
-      varying vec2 vUv;
-
-      void main() {
-        vec2 p = vUv - vec2(0.5, 0.52);
-        float dist = length(p * vec2(1.15, 0.92));
-
-        // Layered sweeping silk nebula aurora ribbons behind the female bust
-        float w1 = sin(p.x * 4.2 + uTime * 0.22 + sin(p.y * 3.1 - uTime * 0.14) * 1.4);
-        float w2 = cos(p.x * 3.4 - uTime * 0.18 + p.y * 4.5);
-        float bandA = exp(-pow((p.y + 0.06 + w1 * 0.12) / 0.24, 2.0));
-        float bandB = exp(-pow((p.y - 0.14 + w2 * 0.14) / 0.28, 2.0));
-
-        vec3 base = vec3(0.012, 0.027, 0.071); // #030712
-        vec3 cobalt = vec3(0.06, 0.16, 0.48);
-        vec3 indigo = vec3(0.18, 0.12, 0.46);
-        vec3 violet = vec3(0.38, 0.18, 0.62);
-        vec3 warmShimmer = vec3(0.52, 0.34, 0.46);
-
-        float centerGlow = exp(-dist * dist * 3.4);
-        float blinkHalo = exp(-pow((dist - uWaveAge * 0.34) / 0.12, 2.0))
-                        * smoothstep(1.9, 0.0, uWaveAge)
-                        * smoothstep(0.0, 0.04, uWaveAge);
-
-        vec3 col = base;
-        col += mix(cobalt, indigo, 0.55) * bandA * 0.28 * centerGlow;
-        col += mix(indigo, violet, 0.65) * bandB * 0.22 * centerGlow;
-        col += warmShimmer * pow(max(0.0, w1 * w2), 2.0) * 0.10 * centerGlow;
-        col += mix(violet, vec3(0.99, 0.90, 0.54), 0.55) * blinkHalo * 0.24;
-
-        float vignette = smoothstep(0.95, 0.22, dist);
-        col = mix(base, col, 0.35 + 0.65 * vignette * smoothstep(0.0, 0.7, uAssemble));
-
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-    depthWrite: false,
-    depthTest: true,
-  });
-}
-
-function createSoftHaloTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    g.addColorStop(0, 'rgba(255,255,255,0.95)');
-    g.addColorStop(0.2, 'rgba(200,180,255,0.55)');
-    g.addColorStop(0.48, 'rgba(80,120,255,0.16)');
-    g.addColorStop(1, 'rgba(3,7,18,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, size, size);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Luminous 112,000-Particle Ethereal Female AI Hologram:
- *  - Smooth, sleek, completely faceless female bust & head (zero eyes/nose/mouth)
- *  - Iridescent sapphire-blue (#38bdf8) & cosmic-indigo (#4f46e5) translucent Fresnel core
- *  - 68 cascading 3D CatmullRomCurve3 flowing luminous hair strands + 28k hair particle streams
- *  - Glowing cobalt/violet/champagne-gold anatomical energy filaments & sweeping nebula backdrop
- *  - 4.0s cubic-bezier(0.22, 1, 0.36, 1) particle assembly, ±16°/±10° hand-tracking head turn,
- *    2-hand double-pinch zoom, and blink-triggered violet-gold energy ripple wave
+ * Pure Pitch-Black (`#000000`) 124,000-Particle Faceless Female AI Hologram:
+ *  - ZERO solid/translucent meshes, ZERO drawn outline lines/tubes, ZERO white specular glare
+ *  - Inside-to-outside radial density gradient (25% dim #3730a3 interior volume, 75% outer shell)
+ *  - Smooth, evenly lit deep sapphire-indigo (#1e1b4b / #312e81) faceless visage with soft
+ *    electric blue (#38bdf8), ultraviolet (#a855f7), and warm champagne-gold (#fde68a) shell shimmer
+ *  - 76 cascading hair curves rendered strictly as streaming micro-particles
+ *  - 4.0s base-to-human formation, ±16°/±10° hand-tracking head turn, 2-hand double-pinch zoom,
+ *    and blink-triggered violet-gold ripple wave
  */
 export function HumanHologram3D({
   state,
@@ -1356,9 +952,9 @@ export function HumanHologram3D({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.06;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(BG_COSMIC_NAVY, 1);
+    renderer.setClearColor(BG_PURE_BLACK, 1);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1367,7 +963,8 @@ export function HumanHologram3D({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(BG_COSMIC_NAVY);
+    scene.background = new THREE.Color(BG_PURE_BLACK);
+    scene.fog = new THREE.FogExp2(BG_PURE_BLACK, 0.045);
 
     const initialW = Math.max(container.clientWidth, 1);
     const initialH = Math.max(container.clientHeight, 1);
@@ -1455,7 +1052,7 @@ export function HumanHologram3D({
     domEl.addEventListener('pointercancel', onPointerUpOrCancel);
     domEl.addEventListener('wheel', onWheel, { passive: false });
 
-    // Post-processing bloom only on hardware GPUs (skip on software WebGL)
+    // Subtle selective bloom only on hardware GPUs (keeps #000000 stage pitch black with zero haze)
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     if (!isSoftwareGl) {
@@ -1464,9 +1061,9 @@ export function HumanHologram3D({
         composer.addPass(new RenderPass(scene, camera));
         bloomPass = new UnrealBloomPass(
           new THREE.Vector2(initialW, initialH),
-          0.52,
-          0.42,
-          0.26
+          0.38,
+          0.36,
+          0.32
         );
         composer.addPass(bloomPass);
       } catch {
@@ -1481,34 +1078,8 @@ export function HumanHologram3D({
       return res;
     };
 
-    const softHaloTex = track(createSoftHaloTexture());
-
-    // Sweeping ambient nebula backdrop plane (`#030712` + aurora waves)
-    const nebulaMat = track(createNebulaBackdropMaterial());
-    const nebulaGeo = track(new THREE.PlaneGeometry(18, 11));
-    const nebulaPlane = new THREE.Mesh(nebulaGeo, nebulaMat);
-    nebulaPlane.position.set(0, 0.25, -4.6);
-    nebulaPlane.renderOrder = -10;
-    scene.add(nebulaPlane);
-
-    // Subtle soft atmospheric aura halo sprites behind head & shoulders
-    const auraBackMat = track(
-      new THREE.SpriteMaterial({
-        map: softHaloTex,
-        color: COL_INDIGO,
-        transparent: true,
-        opacity: 0.0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const auraBack = new THREE.Sprite(auraBackMat);
-    auraBack.position.set(0, 0.45, -1.2);
-    auraBack.scale.set(3.9, 4.2, 1);
-    scene.add(auraBack);
-
     // =========================================================================
-    // ETHEREAL 112,000-PARTICLE FEMALE AI HOLOGRAM
+    // PURE 124,000-PARTICLE FEMALE AI HOLOGRAM (ZERO MESHES, ZERO LINES, ZERO GLARE)
     // =========================================================================
     const bustGroup = new THREE.Group();
     bustGroup.position.set(0, -0.06, 0);
@@ -1521,227 +1092,95 @@ export function HumanHologram3D({
     headGroup.position.set(0, HEAD_PIVOT_Y, 0);
     bustGroup.add(headGroup);
 
-    // 1. Translucent Iridescent Sapphire/Indigo Faceless Core Meshes
-    const torsoCoreMat = track(createCoreGlassMaterial(false, FACE_WAVE_ORIGIN_TORSO));
-    const torsoCoreGeo = track(buildSmoothLoftGeometry(40, 56, -1.66, 0.28, sampleFemaleTorso, 0.972));
-    const torsoCoreMesh = new THREE.Mesh(torsoCoreGeo, torsoCoreMat);
-    torsoCoreMesh.renderOrder = 1;
-    torsoGroup.add(torsoCoreMesh);
-
-    const headCoreMat = track(createCoreGlassMaterial(true, FACE_WAVE_ORIGIN_HEAD));
-    const headCoreGeo = track(buildSmoothLoftGeometry(44, 60, 0.005, 1.18, sampleFemaleHead, 0.978));
-    const headCoreMesh = new THREE.Mesh(headCoreGeo, headCoreMat);
-    headCoreMesh.renderOrder = 2;
-    headGroup.add(headCoreMesh);
-
-    // 2. Ultra-fine Pinpoint Surface Micro-Particles (36k head + 42k torso = 78k)
+    // 1. Torso, Neck, Clavicles & Shoulders (48,000 particles: 25% dim interior + 75% outer shell)
     const torsoPointMat = track(
-      createPinpointParticleMaterial({
+      createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_TORSO,
         baseSize: 0.011,
-        opacity: 0.68,
+        opacity: 0.66,
       })
     );
     const torsoPointsGeo = track(
-      buildSurfaceParticlesGeometry(TORSO_PARTICLE_COUNT, -1.68, 0.29, sampleFemaleTorso, false)
+      buildVolumeAndShellParticlesGeometry(TORSO_PARTICLE_COUNT, -1.68, 0.29, sampleFemaleTorso, false)
     );
     const torsoPoints = new THREE.Points(torsoPointsGeo, torsoPointMat);
     torsoPoints.frustumCulled = false;
-    torsoPoints.renderOrder = 3;
     torsoGroup.add(torsoPoints);
 
+    // 2. Smooth Faceless Female Head (40,000 particles: 25% dim interior + 75% outer shell)
     const headPointMat = track(
-      createPinpointParticleMaterial({
+      createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_HEAD,
         baseSize: 0.011,
-        opacity: 0.74,
+        opacity: 0.72,
       })
     );
     const headPointsGeo = track(
-      buildSurfaceParticlesGeometry(HEAD_PARTICLE_COUNT, 0.004, 1.18, sampleFemaleHead, true)
+      buildVolumeAndShellParticlesGeometry(HEAD_PARTICLE_COUNT, 0.004, 1.18, sampleFemaleHead, true)
     );
     const headPoints = new THREE.Points(headPointsGeo, headPointMat);
     headPoints.frustumCulled = false;
-    headPoints.renderOrder = 4;
     headGroup.add(headPoints);
 
-    // 3. Long Flowing Luminous Hair Strands (68 CatmullRomCurve3 ribbons + 28k particles)
-    const headHair = buildFlowingHairLayer({
-      strandCount: HAIR_HEAD_STRAND_COUNT,
-      particleCount: Math.floor(HAIR_PARTICLE_COUNT * 0.6),
-      pointsPerStrand: 36,
-      inHeadSpace: true,
-      layerSeed: 1.7,
-    });
-    track(headHair.lineGeo);
-    track(headHair.particleGeo);
-
-    const headHairLineMat = track(
-      createFilamentLineMaterial({
-        waveOrigin: FACE_WAVE_ORIGIN_HEAD,
-        opacity: 0.44,
-        hairSwayStrength: 0.055,
-        isHair: true,
+    // 3. Long Flowing Luminous Hair Streams (32,000 particles guided by 76 curves — zero lines)
+    const headHairCount = Math.floor(HAIR_PARTICLE_COUNT * 0.6);
+    const headHairGeo = track(
+      buildFlowingHairParticlesGeometry({
+        strandCount: HAIR_HEAD_STRAND_COUNT,
+        particleCount: headHairCount,
+        inHeadSpace: true,
+        layerSeed: 1.7,
       })
     );
-    const headHairPointMat = track(
-      createPinpointParticleMaterial({
+    const headHairMat = track(
+      createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_HEAD,
         baseSize: 0.011,
         opacity: 0.64,
         hairSwayStrength: 0.055,
-      })
-    );
-    const headHairLines = new THREE.LineSegments(headHair.lineGeo, headHairLineMat);
-    headHairLines.frustumCulled = false;
-    headHairLines.renderOrder = 5;
-    headGroup.add(headHairLines);
-
-    const headHairPoints = new THREE.Points(headHair.particleGeo, headHairPointMat);
-    headHairPoints.frustumCulled = false;
-    headHairPoints.renderOrder = 5;
-    headGroup.add(headHairPoints);
-
-    const backHair = buildFlowingHairLayer({
-      strandCount: HAIR_FLOW_STRAND_COUNT,
-      particleCount: HAIR_PARTICLE_COUNT - Math.floor(HAIR_PARTICLE_COUNT * 0.6),
-      pointsPerStrand: 40,
-      inHeadSpace: false,
-      layerSeed: 8.3,
-    });
-    track(backHair.lineGeo);
-    track(backHair.particleGeo);
-
-    const backHairLineMat = track(
-      createFilamentLineMaterial({
-        waveOrigin: FACE_WAVE_ORIGIN_TORSO,
-        opacity: 0.36,
-        hairSwayStrength: 0.088,
         isHair: true,
       })
     );
-    const backHairPointMat = track(
-      createPinpointParticleMaterial({
+    const headHairPoints = new THREE.Points(headHairGeo, headHairMat);
+    headHairPoints.frustumCulled = false;
+    headGroup.add(headHairPoints);
+
+    const backHairGeo = track(
+      buildFlowingHairParticlesGeometry({
+        strandCount: HAIR_FLOW_STRAND_COUNT,
+        particleCount: HAIR_PARTICLE_COUNT - headHairCount,
+        inHeadSpace: false,
+        layerSeed: 8.3,
+      })
+    );
+    const backHairMat = track(
+      createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_TORSO,
         baseSize: 0.011,
         opacity: 0.56,
         hairSwayStrength: 0.088,
+        isHair: true,
       })
     );
-    const backHairLines = new THREE.LineSegments(backHair.lineGeo, backHairLineMat);
-    backHairLines.frustumCulled = false;
-    backHairLines.renderOrder = 2;
-    torsoGroup.add(backHairLines);
-
-    const backHairPoints = new THREE.Points(backHair.particleGeo, backHairPointMat);
+    const backHairPoints = new THREE.Points(backHairGeo, backHairMat);
     backHairPoints.frustumCulled = false;
-    backHairPoints.renderOrder = 2;
     torsoGroup.add(backHairPoints);
 
-    // 4. Glowing Anatomical Energy Filaments (jawline, neck tendons, clavicles, shoulders, torso)
-    const headFilamentGeo = track(buildEnergyFilamentsGeometry(true));
-    const headFilamentMat = track(
-      createFilamentLineMaterial({
-        waveOrigin: FACE_WAVE_ORIGIN_HEAD,
-        opacity: 0.72,
-      })
-    );
-    const headFilaments = new THREE.LineSegments(headFilamentGeo, headFilamentMat);
-    headFilaments.renderOrder = 6;
-    headGroup.add(headFilaments);
-
-    const torsoFilamentGeo = track(buildEnergyFilamentsGeometry(false));
-    const torsoFilamentMat = track(
-      createFilamentLineMaterial({
-        waveOrigin: FACE_WAVE_ORIGIN_TORSO,
-        opacity: 0.66,
-      })
-    );
-    const torsoFilaments = new THREE.LineSegments(torsoFilamentGeo, torsoFilamentMat);
-    torsoFilaments.renderOrder = 5;
-    torsoGroup.add(torsoFilaments);
-
-    // 5. Ambient Orbiting Stardust Mist (6,000 fine particles)
+    // 4. Sparse Cosmic Stardust Wisps (4,000 fine specks in pure #000000 void)
     const mistGeo = track(buildAmbientMistGeometry(AMBIENT_MIST_COUNT));
     const mistMat = track(
-      createPinpointParticleMaterial({
+      createFresnelParticleMaterial({
         waveOrigin: FACE_WAVE_ORIGIN_TORSO,
         baseSize: 0.011,
-        opacity: 0.42,
+        opacity: 0.36,
         isMist: true,
       })
     );
     const mistPoints = new THREE.Points(mistGeo, mistMat);
     mistPoints.frustumCulled = false;
-    mistPoints.renderOrder = 1;
     scene.add(mistPoints);
 
-    // Subtle soft violet-white inner specular glow behind the smooth faceless visage
-    const visageGlowMat = track(
-      new THREE.SpriteMaterial({
-        map: softHaloTex,
-        color: COL_VISAGE_SHEEN,
-        transparent: true,
-        opacity: 0.0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const visageGlow = new THREE.Sprite(visageGlowMat);
-    visageGlow.position.set(0, 0.56, 0.22);
-    visageGlow.scale.set(0.76, 0.92, 1);
-    headGroup.add(visageGlow);
-
-    // Subtle champagne-rose clavicle luminous glint
-    const clavicleGlowMat = track(
-      new THREE.SpriteMaterial({
-        map: softHaloTex,
-        color: COL_CHAMPAGNE,
-        transparent: true,
-        opacity: 0.0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const clavicleGlow = new THREE.Sprite(clavicleGlowMat);
-    clavicleGlow.position.set(0, -0.49, 0.24);
-    clavicleGlow.scale.set(0.42, 0.22, 1);
-    torsoGroup.add(clavicleGlow);
-
-    const allShaderMats = [
-      torsoCoreMat,
-      headCoreMat,
-      torsoPointMat,
-      headPointMat,
-      headHairLineMat,
-      headHairPointMat,
-      backHairLineMat,
-      backHairPointMat,
-      headFilamentMat,
-      torsoFilamentMat,
-      mistMat,
-      nebulaMat,
-    ];
-    const allPixelRatioMats = [
-      torsoPointMat,
-      headPointMat,
-      headHairPointMat,
-      backHairPointMat,
-      mistMat,
-    ];
-    const allTintedMats = [
-      torsoCoreMat,
-      headCoreMat,
-      torsoPointMat,
-      headPointMat,
-      headHairLineMat,
-      headHairPointMat,
-      backHairLineMat,
-      backHairPointMat,
-      headFilamentMat,
-      torsoFilamentMat,
-      mistMat,
-    ];
+    const allShaderMats = [torsoPointMat, headPointMat, headHairMat, backHairMat, mistMat];
 
     let smoothHeadYaw = 0;
     let smoothHeadPitch = 0;
@@ -1817,7 +1256,7 @@ export function HumanHologram3D({
       const usingLiveAudio =
         activeState === 'speaking' && (isUltronAudioPlaying() || liveAudio > 0.02);
 
-      // A. 4.0-SECOND PARTICLE ASSEMBLY (`cubic-bezier(0.22, 1, 0.36, 1)`)
+      // A. 4.0-SECOND BASE-TO-HUMAN PARTICLE FORMATION (`cubic-bezier(0.22, 1, 0.36, 1)`)
       const rawAssemble = clamp(totalSec / ASSEMBLE_DURATION_SEC, 0, 1);
       const assemble = cubicBezierEaseOut(rawAssemble);
 
@@ -1855,23 +1294,13 @@ export function HumanHologram3D({
       const speechPulse =
         activeState === 'speaking'
           ? usingLiveAudio
-            ? liveAudio * 0.65
-            : 0.25 + 0.16 * Math.sin(elapsed * 10.5)
+            ? liveAudio * 0.62
+            : 0.24 + 0.14 * Math.sin(elapsed * 10.5)
           : activeState === 'thinking'
-            ? 0.18 + 0.12 * Math.sin(elapsed * 5.2)
-            : 0.06 + 0.04 * Math.sin(elapsed * 1.9);
+            ? 0.16 + 0.10 * Math.sin(elapsed * 5.2)
+            : 0.05 + 0.03 * Math.sin(elapsed * 1.9);
 
-      for (let i = 0; i < allShaderMats.length; i++) {
-        const mat = allShaderMats[i];
-        mat.uniforms.uTime.value = elapsed;
-        mat.uniforms.uAssemble.value = assemble;
-        mat.uniforms.uWaveAge.value = waveAge;
-        if (mat.uniforms.uSpeechPulse) {
-          mat.uniforms.uSpeechPulse.value = speechPulse;
-        }
-      }
-
-      // D. ETHEREAL PALETTE WITH SUBTLE REACTIVE THEME BLEND
+      // D. JEWEL-TONE PALETTE WITH SUBTLE REACTIVE THEME BLEND
       const liveTheme = themePropRef.current?.current;
       const isOverride = overrideRef.current !== 'auto';
       const isReactive =
@@ -1882,17 +1311,22 @@ export function HumanHologram3D({
         _tmpSecondary.lerp(liveTheme.secondary, Math.min(1, dt * 4.0));
       } else if (liveTheme && isReactive) {
         _targetTint.copy(_defaultTint).lerp(liveTheme.primary, 0.42);
-        _tmpSecondary.lerp(_tmpColor.set(COL_ORCHID), Math.min(1, dt * 3.5));
+        _tmpSecondary.lerp(_tmpColor.set(COL_ULTRAVIOLET), Math.min(1, dt * 3.5));
       } else {
         _targetTint.copy(_defaultTint);
-        _tmpSecondary.lerp(_tmpColor.set(COL_ORCHID), Math.min(1, dt * 3.5));
+        _tmpSecondary.lerp(_tmpColor.set(COL_ULTRAVIOLET), Math.min(1, dt * 3.5));
       }
 
       _tmpPrimary.lerp(_targetTint, Math.min(1, dt * 4.2));
-      for (let i = 0; i < allTintedMats.length; i++) {
-        const u = allTintedMats[i].uniforms;
-        if (u.uTint) u.uTint.value.copy(_tmpPrimary);
-        if (u.uSecondaryTint) u.uSecondaryTint.value.copy(_tmpSecondary);
+
+      for (let i = 0; i < allShaderMats.length; i++) {
+        const u = allShaderMats[i].uniforms;
+        u.uTime.value = elapsed;
+        u.uAssemble.value = assemble;
+        u.uWaveAge.value = waveAge;
+        u.uSpeechPulse.value = speechPulse;
+        u.uTint.value.copy(_tmpPrimary);
+        u.uSecondaryTint.value.copy(_tmpSecondary);
       }
 
       const cssNow = isOverride ? liveTheme?.cssHex ?? '#38bdf8' : '#38bdf8';
@@ -1900,18 +1334,6 @@ export function HumanHologram3D({
         lastCssReported = cssNow;
         setStatusCssHex(cssNow);
       }
-
-      // Soft atmospheric sprites
-      const glowReveal = smoothstep(0.35, 1.0, rawAssemble);
-      auraBackMat.opacity = glowReveal * (0.28 + wavePulseBoost * 0.14 + speechPulse * 0.12);
-      visageGlowMat.opacity = glowReveal * clamp(0.18 + speechPulse * 0.16 + wavePulseBoost * 0.28, 0.08, 0.56);
-      visageGlow.scale.set(
-        0.76 + wavePulseBoost * 0.24,
-        0.92 + wavePulseBoost * 0.22,
-        1
-      );
-      clavicleGlowMat.opacity = glowReveal * clamp(0.24 + speechPulse * 0.18 + wavePulseBoost * 0.22, 0.10, 0.55);
-      auraBackMat.color.copy(_tmpPrimary).lerp(_tmpGold, wavePulseBoost * 0.25);
 
       // E. HAND-TRACKING GENTLE HEAD TURN (±16° YAW, ±10° PITCH) & 2-HAND DOUBLE-PINCH ZOOM
       const hand = handPropRef.current?.current;
@@ -1951,12 +1373,12 @@ export function HumanHologram3D({
 
       bustGroup.rotation.y = dragYaw + smoothHeadYaw * 0.18;
       bustGroup.rotation.x = dragPitch;
-      bustGroup.position.y = -0.06 + Math.sin(elapsed * 0.95) * 0.024;
+      bustGroup.position.y = -0.06 + Math.sin(elapsed * 0.95) * 0.022;
 
       if (bloomPass) {
         const targetBloom =
-          (activeState === 'speaking' ? 0.60 : activeState === 'thinking' ? 0.55 : 0.48) +
-          wavePulseBoost * 0.18;
+          (activeState === 'speaking' ? 0.44 : activeState === 'thinking' ? 0.40 : 0.36) +
+          wavePulseBoost * 0.14;
         bloomPass.strength = THREE.MathUtils.damp(bloomPass.strength, targetBloom, 4.2, dt);
       }
 
@@ -1982,8 +1404,8 @@ export function HumanHologram3D({
       composer?.setSize(w, h);
       bloomPass?.setSize(w, h);
       const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-      for (let i = 0; i < allPixelRatioMats.length; i++) {
-        allPixelRatioMats[i].uniforms.uPixelRatio.value = pr;
+      for (let i = 0; i < allShaderMats.length; i++) {
+        allShaderMats[i].uniforms.uPixelRatio.value = pr;
       }
     });
     resizeObserver.observe(container);
@@ -2016,18 +1438,18 @@ export function HumanHologram3D({
 
   return (
     <div
-      className={`absolute inset-0 bg-[#030712] overflow-hidden z-0 transition-opacity duration-700 ease-in-out ${
+      className={`absolute inset-0 bg-[#000000] overflow-hidden z-0 transition-opacity duration-700 ease-in-out ${
         ambient ? 'pointer-events-none' : 'pointer-events-auto'
       } ${className}`}
       style={{ opacity: ambient ? 0.16 : 1 }}
       aria-label={
         ambient
           ? undefined
-          : 'Interactive luminous ethereal female AI hologram sculpted from 112,000 fine particles, flowing hair ribbons, energy filaments, and blink-triggered ripple waves'
+          : 'Pure pitch-black 124,000-particle female AI hologram sculpted exclusively by inside-to-outside Fresnel particle density with zero solid meshes or outline tubes'
       }
       aria-hidden={ambient}
     >
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      <div ref={mountRef} className="absolute inset-0 w-full h-full bg-[#000000]" />
 
       {/* Subtle static assembly status caption (0.0s -> 4.0s) */}
       {!ambient && assembling && (
