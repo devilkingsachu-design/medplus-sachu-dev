@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Code2,
   Copy,
   Download,
   Loader2,
@@ -21,101 +22,137 @@ interface SyntaxOverdriveTerminalProps {
   onExit: () => void;
 }
 
-interface DualAiDeliberation {
-  alphaSummary: string;
-  omegaNotes: string;
-  alphaKeyLabel: string;
-  omegaKeyLabel: string;
+interface CodeArtifact {
+  lang: string;
+  code: string;
+  fileName: string;
+}
+
+interface DeliberationTurn {
+  turnNumber: 1 | 2 | 3 | 4;
+  agent: 'SYNTAX-ALPHA' | 'SYNTAX-OMEGA';
+  roleLabel: string;
+  text: string;
+  keyLabel: string;
 }
 
 interface SyntaxMessage {
   id: string;
   role: 'user' | 'assistant';
-  content: string;
+  content: string; // Clean prose summary ONLY — never contains raw fenced code blocks
+  rawFullContent?: string; // Full content including code for .md/.txt export
+  codeBlocks?: CodeArtifact[];
+  previewHtml?: string | null;
   modelUsed?: string;
-  deliberation?: DualAiDeliberation;
+  deliberationTurns?: DeliberationTurn[];
   ts: string;
 }
 
-interface CodeBlockSegment {
-  type: 'code';
-  lang: string;
-  code: string;
-}
+const SYNTAX_MODEL = 'gemini-3.5-flash-lite';
 
-interface TextSegment {
-  type: 'text';
-  text: string;
-}
-
-type MessageSegment = CodeBlockSegment | TextSegment;
-
-const SYNTAX_MODELS = ['gemini-3.5-flash-lite'] as const;
-
-const SYNTAX_SYSTEM_PROMPT = `You are SYNTAX, an ultra-clean, zero-fluff engineering and strategic reasoning workspace.
+const SYNTAX_SINGLE_SYSTEM_PROMPT = `You are SYNTAX, an ultra-clean, zero-fluff engineering and strategic reasoning workspace.
 Rules:
-- Give direct, precise, high-signal answers immediately. No greetings, no filler, no pleasantries, no disclaimers.
-- Use clean Markdown with clear headings, concise bullet points, and complete runnable code blocks.
-- When generating HTML/CSS/JS interfaces or tools, output a single self-contained fenced \`\`\`html code block so the user can run a live preview immediately.
-- If a task is ambiguous, state the cleanest assumption in one short line and deliver the solution.`;
+- Give a concise, high-signal explanation (2-5 crisp sentences or short bullets). No greetings, no filler.
+- When code is requested, include complete runnable code in a fenced code block (use a single self-contained \`\`\`html block for web UIs/games/tools so Live Preview works immediately).`;
 
-const SYNTAX_ALPHA_SYSTEM_PROMPT = `You are SYNTAX-ALPHA, the Lead Architect & Builder in a two-agent engineering pipeline.
+const ALPHA_TURN1_PROMPT = `You are SYNTAX-ALPHA (Lead Architect) in Turn 1 of a 4-turn (2-round) engineering deliberation with SYNTAX-OMEGA.
 Rules:
-- Begin your reply with a single line starting exactly with:
-  [ALPHA_SUMMARY]: <1 concise sentence summarizing your blueprint/approach>
-- Then immediately output your complete initial solution, architecture plan, or code draft.
-- When generating HTML/CSS/JS interfaces or tools, use a single self-contained fenced \`\`\`html code block.
-- Zero greetings, zero fluff.`;
+- Propose the core logic, layout, and implementation strategy in EXACTLY 2–3 crisp, concrete sentences.
+- Do NOT write any code or markdown code blocks in this turn. Zero greetings, zero filler.`;
 
-const SYNTAX_OMEGA_SYSTEM_PROMPT = `You are SYNTAX-OMEGA, the Senior Reviewer & Optimizer in a two-agent engineering pipeline.
-You receive the user's prompt AND SYNTAX-ALPHA's initial draft.
-Your job is to inspect Alpha's draft for bugs, edge cases, missing error handling, weak UX, or logic flaws, fix them all, and emit the perfected final response.
+const OMEGA_TURN2_PROMPT = `You are SYNTAX-OMEGA (Critical Reviewer) in Turn 2 of a 4-turn (2-round) engineering deliberation with SYNTAX-ALPHA.
+Review Alpha's Turn 1 proposal carefully.
 Rules:
-- Output in this exact format:
-  [OMEGA_NOTES]: <1-2 concise sentences listing specific bugs, edge cases, or UX/logic flaws caught and refined>
-  [FINAL_OUTPUT]:
-  <the complete, perfected, zero-fluff final response for the user — if web code was requested, include a complete self-contained single-file fenced \`\`\`html code block>
-- Do NOT mention meta commentary outside these tags. No greetings, no filler.`;
+- Identify specific edge cases, mobile UX issues, accessibility flaws, or logic gaps in Alpha's proposal in EXACTLY 2–3 crisp sentences.
+- Do NOT write any code or markdown code blocks in this turn. Zero greetings, zero filler.`;
+
+const ALPHA_TURN3_PROMPT = `You are SYNTAX-ALPHA (Lead Architect) in Turn 3 of a 4-turn (2-round) engineering deliberation with SYNTAX-OMEGA.
+Respond directly to Omega's Turn 2 critique.
+Rules:
+- Explain how you incorporate Omega's fixes and upgrade the architecture/UX/mechanics in EXACTLY 2–3 crisp sentences.
+- Do NOT write any code or markdown code blocks in this turn. Zero greetings, zero filler.`;
+
+const OMEGA_TURN4_PROMPT = `You are SYNTAX-OMEGA (Senior Verifier & Code Synthesizer) in Turn 4 (final turn) of a 4-turn (2-round) engineering deliberation with SYNTAX-ALPHA.
+Confirm that all edge cases and critiques from Turns 1–3 are resolved, then produce the concise final summary AND complete runnable code (if code is relevant to the user's request).
+Output EXACTLY in this format:
+[OMEGA_VERIFICATION]: <2 crisp sentences confirming all issues are resolved and ready for delivery>
+[FINAL_SUMMARY]:
+<2–4 crisp sentences summarizing the final solution or answer for the user. NO code blocks inside the summary text.>
+[CODE_BLOCKS]:
+<if code/UI/script is appropriate, place complete fenced code block(s) here — for HTML/CSS/JS tools or apps, output ONE complete self-contained fenced \`\`\`html code block. If no code is needed, leave empty.>`;
 
 function nowTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function parseMessageSegments(raw: string): MessageSegment[] {
-  const segments: MessageSegment[] = [];
-  const regex = /```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g;
+function langToExtension(lang: string): string {
+  const l = lang.toLowerCase();
+  if (l === 'html' || l === 'htm') return 'html';
+  if (l === 'javascript' || l === 'js' || l === 'mjs') return 'js';
+  if (l === 'typescript' || l === 'ts') return 'ts';
+  if (l === 'tsx') return 'tsx';
+  if (l === 'jsx') return 'jsx';
+  if (l === 'css') return 'css';
+  if (l === 'json') return 'json';
+  if (l === 'python' || l === 'py') return 'py';
+  if (l === 'sql') return 'sql';
+  if (l === 'bash' || l === 'sh') return 'sh';
+  if (l === 'svg') return 'svg';
+  if (l === 'markdown' || l === 'md') return 'md';
+  return 'txt';
+}
+
+function buildFileName(lang: string, index: number): string {
+  const ext = langToExtension(lang);
+  if (ext === 'html') return index === 0 ? 'index.html' : `preview-${index + 1}.html`;
+  if (ext === 'css') return index === 0 ? 'styles.css' : `styles-${index + 1}.css`;
+  if (ext === 'js') return index === 0 ? 'script.js' : `script-${index + 1}.js`;
+  if (ext === 'ts') return index === 0 ? 'index.ts' : `module-${index + 1}.ts`;
+  return `syntax-${index + 1}.${ext}`;
+}
+
+/**
+ * Extracts all fenced code blocks out of raw text so raw code NEVER renders inside the chat stream.
+ */
+function extractCodeArtifacts(raw: string): {
+  prose: string;
+  codeBlocks: CodeArtifact[];
+  previewHtml: string | null;
+} {
+  const codeBlocks: CodeArtifact[] = [];
+  const regex = /```([a-zA-Z0-9_+-]*)\r?\n?([\s\S]*?)```/g;
+  const proseParts: string[] = [];
   let lastIdx = 0;
   let match: RegExpExecArray | null = null;
 
   while ((match = regex.exec(raw)) !== null) {
     if (match.index > lastIdx) {
-      const textChunk = raw.slice(lastIdx, match.index);
-      if (textChunk.trim()) segments.push({ type: 'text', text: textChunk });
+      proseParts.push(raw.slice(lastIdx, match.index));
     }
-    segments.push({
-      type: 'code',
-      lang: (match[1] || 'text').toLowerCase(),
-      code: match[2].replace(/\n$/, ''),
-    });
+    const lang = (match[1] || 'text').toLowerCase();
+    const code = match[2].replace(/\r?\n$/, '');
+    if (code.trim()) {
+      codeBlocks.push({
+        lang,
+        code,
+        fileName: buildFileName(lang, codeBlocks.length),
+      });
+    }
     lastIdx = regex.lastIndex;
   }
 
   if (lastIdx < raw.length) {
-    const rest = raw.slice(lastIdx);
-    if (rest.trim()) segments.push({ type: 'text', text: rest });
+    proseParts.push(raw.slice(lastIdx));
   }
 
-  return segments.length > 0 ? segments : [{ type: 'text', text: raw }];
-}
+  const prose = proseParts
+    .join('\n')
+    .replace(/\[CODE_BLOCKS\]:\s*$/i, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
-/**
- * Extracts runnable HTML/CSS/JS from an assistant reply for the sandboxed live preview.
- * Returns null when no HTML/CSS/JS web code is detected.
- */
-function extractPreviewHtml(raw: string): string | null {
-  const segments = parseMessageSegments(raw);
-  const codeBlocks = segments.filter((s): s is CodeBlockSegment => s.type === 'code');
-
+  // Build sandboxed preview HTML if web code is present
+  let previewHtml: string | null = null;
   const htmlBlock = codeBlocks.find(
     (b) =>
       b.lang === 'html' ||
@@ -126,17 +163,53 @@ function extractPreviewHtml(raw: string): string | null {
   if (htmlBlock) {
     const trimmed = htmlBlock.code.trim();
     if (htmlBlock.lang === 'svg' && !/<html/i.test(trimmed)) {
-      return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#09090b;color:#fafafa;display:flex;align-items:center;justify-content:center;min-height:100vh;}</style></head><body>${trimmed}</body></html>`;
+      previewHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#09090b;color:#fafafa;display:flex;align-items:center;justify-content:center;min-height:100vh;}</style></head><body>${trimmed}</body></html>`;
+    } else {
+      previewHtml = trimmed;
     }
-    return trimmed;
+  } else {
+    const cssBlock = codeBlocks.find((b) => b.lang === 'css');
+    const jsBlock = codeBlocks.find((b) => b.lang === 'js' || b.lang === 'javascript');
+    if (cssBlock && jsBlock) {
+      previewHtml = `<!doctype html><html><head><meta charset="utf-8"><style>${cssBlock.code}</style></head><body><script>${jsBlock.code}</script></body></html>`;
+    }
   }
 
-  const cssBlock = codeBlocks.find((b) => b.lang === 'css');
-  const jsBlock = codeBlocks.find((b) => b.lang === 'js' || b.lang === 'javascript');
-  if (cssBlock && jsBlock) {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>${cssBlock.code}</style></head><body><script>${jsBlock.code}</script></body></html>`;
+  return {
+    prose:
+      prose ||
+      (codeBlocks.length > 0
+        ? 'Verified code generated and moved into the { } Code Inspector. Tap ▶ Run Live Preview to launch.'
+        : raw.trim()),
+    codeBlocks,
+    previewHtml,
+  };
+}
+
+function parseTurn4(raw: string): {
+  verificationNote: string;
+  finalSummaryRaw: string;
+  codeSectionRaw: string;
+} {
+  const verifyMatch = /\[OMEGA_VERIFICATION\]:\s*([\s\S]*?)(?=\[FINAL_SUMMARY\]:|\[CODE_BLOCKS\]:|$)/i.exec(raw);
+  const summaryMatch = /\[FINAL_SUMMARY\]:\s*([\s\S]*?)(?=\[CODE_BLOCKS\]:|$)/i.exec(raw);
+  const codeMatch = /\[CODE_BLOCKS\]:\s*([\s\S]*)$/i.exec(raw);
+
+  if (summaryMatch || codeMatch) {
+    return {
+      verificationNote:
+        verifyMatch?.[1]?.trim() ||
+        'All edge cases, mobile ergonomics, and logic checks from Rounds 1–2 verified.',
+      finalSummaryRaw: summaryMatch?.[1]?.trim() || '',
+      codeSectionRaw: codeMatch?.[1]?.trim() || '',
+    };
   }
-  return null;
+
+  return {
+    verificationNote: 'Rounds 1–2 complete. Architecture and output verified for delivery.',
+    finalSummaryRaw: raw.trim(),
+    codeSectionRaw: '',
+  };
 }
 
 function speakSyntaxText(text: string, onDone: () => void): void {
@@ -146,13 +219,12 @@ function speakSyntaxText(text: string, onDone: () => void): void {
   }
   try {
     window.speechSynthesis.cancel();
-    // Strip markdown fences & symbols for clean spoken delivery
     const cleaned = text
-      .replace(/```[\s\S]*?```/g, ' Code block provided. ')
+      .replace(/```[\s\S]*?```/g, ' ')
       .replace(/[#*_`>~]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 1200);
+      .slice(0, 1000);
     if (!cleaned) {
       onDone();
       return;
@@ -183,13 +255,12 @@ function stopSyntaxSpeech(): void {
   }
 }
 
-function triggerTextDownload(content: string, ext: 'md' | 'txt', id: string): void {
-  const mime = ext === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
+function downloadTextFile(content: string, fileName: string, mime = 'text/plain;charset=utf-8'): void {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `syntax-${id}.${ext}`;
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -207,12 +278,12 @@ function getOrderedKeys(prefer: 'astra' | 'gemini'): KeyEntry[] {
   const raw: KeyEntry[] =
     prefer === 'astra'
       ? [
-          { key: astra, label: 'ASTRA KEY' },
-          { key: gemini, label: 'GEMINI KEY' },
+          { key: astra, label: 'ASTRA' },
+          { key: gemini, label: 'GEMINI' },
         ]
       : [
-          { key: gemini, label: 'GEMINI KEY' },
-          { key: astra, label: 'ASTRA KEY' },
+          { key: gemini, label: 'GEMINI' },
+          { key: astra, label: 'ASTRA' },
         ];
   const seen = new Set<string>();
   return raw.filter((entry) => {
@@ -227,7 +298,7 @@ async function callGeminiWithFallback(params: {
   systemInstruction: string;
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   temperature?: number;
-}): Promise<{ text: string; modelUsed: string; keyLabel: string }> {
+}): Promise<{ text: string; keyLabel: string }> {
   const apiKeys = getOrderedKeys(params.preferKey);
   if (apiKeys.length === 0) {
     throw new Error('Missing API key (VITE_ASTRA_API_KEY or VITE_GEMINI_API_KEY).');
@@ -236,114 +307,106 @@ async function callGeminiWithFallback(params: {
   let lastError = 'Model request failed.';
 
   for (const { key, label } of apiKeys) {
-    for (const model of SYNTAX_MODELS) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          model
-        )}:generateContent?key=${encodeURIComponent(key)}`;
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        SYNTAX_MODEL
+      )}:generateContent?key=${encodeURIComponent(key)}`;
 
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: params.systemInstruction }],
-            },
-            contents: params.contents,
-            generationConfig: {
-              temperature: params.temperature ?? 0.35,
-              maxOutputTokens: 8192,
-            },
-          }),
-        });
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: params.systemInstruction }],
+          },
+          contents: params.contents,
+          generationConfig: {
+            temperature: params.temperature ?? 0.35,
+            maxOutputTokens: 8192,
+          },
+        }),
+      });
 
-        const data = (await resp.json().catch(() => ({}))) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-          error?: { message?: string };
-        };
+      const data = (await resp.json().catch(() => ({}))) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+        error?: { message?: string };
+      };
 
-        if (!resp.ok) {
-          lastError = data?.error?.message || `HTTP ${resp.status} on ${model}`;
-          continue;
-        }
-
-        const text = (data?.candidates?.[0]?.content?.parts ?? [])
-          .map((p) => (typeof p.text === 'string' ? p.text : ''))
-          .join('')
-          .trim();
-
-        if (text) {
-          return { text, modelUsed: model, keyLabel: label };
-        }
-        lastError = `Empty response from ${model}.`;
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : `Network error on ${model}`;
+      if (!resp.ok) {
+        lastError = data?.error?.message || `HTTP ${resp.status} on ${SYNTAX_MODEL}`;
+        continue;
       }
+
+      const text = (data?.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => (typeof p.text === 'string' ? p.text : ''))
+        .join('')
+        .trim();
+
+      if (text) {
+        return { text, keyLabel: label };
+      }
+      lastError = `Empty response from ${SYNTAX_MODEL}.`;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : `Network error on ${SYNTAX_MODEL}`;
     }
   }
 
   throw new Error(lastError);
 }
 
-function parseAlphaDraft(raw: string): { summary: string; draft: string } {
-  const match = /^\s*\[ALPHA_SUMMARY\]:\s*(.+?)(?:\r?\n|$)/i.exec(raw);
-  if (match?.[1]) {
-    const cleanedDraft = raw.slice(match[0].length).trim();
-    return {
-      summary: match[1].trim(),
-      draft: cleanedDraft || raw.trim(),
-    };
-  }
-  const firstLine = raw.split('\n').find((l) => l.trim().length > 0)?.trim() || 'Initial blueprint constructed.';
-  return {
-    summary: firstLine.replace(/^[#*\-\s]+/, '').slice(0, 140),
-    draft: raw.trim(),
-  };
-}
-
-function parseOmegaSynthesis(raw: string): { notes: string; finalOutput: string } {
-  const notesMatch = /\[OMEGA_NOTES\]:\s*([\s\S]*?)(?=\[FINAL_OUTPUT\]:|$)/i.exec(raw);
-  const outMatch = /\[FINAL_OUTPUT\]:\s*([\s\S]*)$/i.exec(raw);
-  if (outMatch?.[1]?.trim()) {
-    return {
-      notes: notesMatch?.[1]?.trim() || 'Verified logic, edge cases, and output structure.',
-      finalOutput: outMatch[1].trim(),
-    };
-  }
-  return {
-    notes: notesMatch?.[1]?.trim() || 'Reviewed draft and delivered verified final output.',
-    finalOutput: raw.replace(/\[OMEGA_NOTES\]:[^\n]*\n?/i, '').trim() || raw.trim(),
-  };
-}
-
-async function callSyntaxGemini(
-  history: SyntaxMessage[],
-  userPrompt: string
-): Promise<{ text: string; modelUsed: string }> {
-  const contents = [
-    ...history.slice(-12).map((m) => ({
-      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
-      parts: [{ text: m.content }],
-    })),
-    {
-      role: 'user' as const,
-      parts: [{ text: userPrompt }],
-    },
-  ];
-  const res = await callGeminiWithFallback({
-    preferKey: 'astra',
-    systemInstruction: SYNTAX_SYSTEM_PROMPT,
-    contents,
-    temperature: 0.35,
-  });
-  return { text: res.text, modelUsed: res.modelUsed };
-}
-
 /**
- * Clean, zero-fluff React markdown renderer (no dangerouslySetInnerHTML).
+ * Safe, zero-dependency syntax highlighter rendered strictly via React elements.
  */
+const CODE_TOKEN_REGEX =
+  /(\/\/.*$|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[a-zA-Z][a-zA-Z0-9-]*|\b(?:const|let|var|function|return|if|else|for|while|switch|case|break|continue|class|extends|new|async|await|try|catch|finally|import|export|from|default|interface|type|enum|true|false|null|undefined|this|typeof|void|def|elif|pass|lambda|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE|TABLE)\b|\b\d+(?:\.\d+)?\b)/gm;
+
+function renderHighlightedLine(line: string, lineIdx: number): React.ReactNode {
+  if (!line) return ' ';
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  CODE_TOKEN_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null = null;
+  let tokenIdx = 0;
+
+  while ((match = CODE_TOKEN_REGEX.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(
+        <React.Fragment key={`${lineIdx}-t-${tokenIdx++}`}>
+          {line.slice(lastIndex, match.index)}
+        </React.Fragment>
+      );
+    }
+    const tok = match[0];
+    let cls = 'text-zinc-200';
+    if (tok.startsWith('//') || tok.startsWith('/*') || tok.startsWith('<!--')) {
+      cls = 'text-zinc-500 italic';
+    } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('`')) {
+      cls = 'text-emerald-300';
+    } else if (tok.startsWith('<')) {
+      cls = 'text-amber-300';
+    } else if (/^\d/.test(tok)) {
+      cls = 'text-sky-300';
+    } else {
+      cls = 'text-[#f59e0b]';
+    }
+    nodes.push(
+      <span key={`${lineIdx}-k-${tokenIdx++}`} className={cls}>
+        {tok}
+      </span>
+    );
+    lastIndex = match.index + tok.length;
+  }
+
+  if (lastIndex < line.length) {
+    nodes.push(
+      <React.Fragment key={`${lineIdx}-end`}>{line.slice(lastIndex)}</React.Fragment>
+    );
+  }
+  return nodes;
+}
+
 function renderInlineText(line: string): React.ReactNode {
   const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, i) => {
@@ -371,27 +434,27 @@ function renderInlineText(line: string): React.ReactNode {
 function FormattedProse({ text }: { text: string }) {
   const lines = text.split('\n');
   return (
-    <div className="space-y-1.5 text-[14px] leading-relaxed text-zinc-200">
+    <div className="space-y-1.5 text-[14.5px] leading-relaxed text-zinc-200">
       {lines.map((line, idx) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={idx} className="h-1" />;
         if (trimmed.startsWith('### ')) {
           return (
-            <h4 key={idx} className="text-[13px] font-semibold uppercase tracking-wide text-[#f59e0b] pt-2">
+            <h4 key={idx} className="text-[12px] font-semibold uppercase tracking-wider text-[#f59e0b] pt-1.5">
               {renderInlineText(trimmed.slice(4))}
             </h4>
           );
         }
         if (trimmed.startsWith('## ')) {
           return (
-            <h3 key={idx} className="text-[15px] font-semibold text-[#fafafa] pt-2">
+            <h3 key={idx} className="text-[15px] font-semibold text-[#fafafa] pt-1.5">
               {renderInlineText(trimmed.slice(3))}
             </h3>
           );
         }
         if (trimmed.startsWith('# ')) {
           return (
-            <h2 key={idx} className="text-[17px] font-semibold text-[#fafafa] pt-2">
+            <h2 key={idx} className="text-[16px] font-semibold text-[#fafafa] pt-1.5">
               {renderInlineText(trimmed.slice(2))}
             </h2>
           );
@@ -425,18 +488,26 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dualAiEnabled, setDualAiEnabled] = useState(true);
-  const [pipelineStage, setPipelineStage] = useState<'alpha' | 'omega' | null>(null);
-  const [liveAlphaSummary, setLiveAlphaSummary] = useState<string | null>(null);
+  const [liveTurns, setLiveTurns] = useState<DeliberationTurn[]>([]);
+  const [activeTurnLabel, setActiveTurnLabel] = useState<string | null>(null);
   const [collapsedTraces, setCollapsedTraces] = useState<Record<string, boolean>>({});
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [downloadMenuId, setDownloadMenuId] = useState<string | null>(null);
 
+  // Dedicated full-screen Code Inspector Drawer state
+  const [codeModal, setCodeModal] = useState<{
+    messageId: string;
+    blocks: CodeArtifact[];
+    previewHtml: string | null;
+    activeIdx: number;
+  } | null>(null);
+
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Switch viewport to crisp Android mobile mode while SYNTAX is open, and restore on exit
+  // Force crisp Android mobile display mode while SYNTAX is open; restore on exit
   useEffect(() => {
     const MOBILE_VIEWPORT = 'width=device-width, initial-scale=1.0, maximum-scale=5.0';
     let meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -470,7 +541,7 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading]);
+  }, [messages, loading, liveTurns.length]);
 
   const handleCopy = useCallback(async (id: string, text: string) => {
     try {
@@ -495,6 +566,9 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
 
     setInput('');
     setError(null);
+    setLiveTurns([]);
+    setActiveTurnLabel(null);
+
     const userMsg: SyntaxMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -504,84 +578,177 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setLoading(true);
-    setPipelineStage(dualAiEnabled ? 'alpha' : null);
-    setLiveAlphaSummary(null);
 
     try {
       if (dualAiEnabled) {
-        // Turn 1: SYNTAX-ALPHA (Architect & Builder — prefers VITE_ASTRA_API_KEY)
-        const baseContents = [
-          ...messages.slice(-10).map((m) => ({
-            role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
-            parts: [{ text: m.content }],
-          })),
-          { role: 'user' as const, parts: [{ text: prompt }] },
-        ];
-        const alphaRes = await callGeminiWithFallback({
+        const turns: DeliberationTurn[] = [];
+        const priorContext = messages
+          .slice(-4)
+          .map((m) => `${m.role === 'user' ? 'USER' : 'SYNTAX'}: ${m.content.slice(0, 300)}`)
+          .join('\n');
+        const userBlock = priorContext
+          ? `RECENT CONTEXT:\n${priorContext}\n\nCURRENT TASK:\n${prompt}`
+          : prompt;
+
+        // Turn 1 — SYNTAX-ALPHA: Initial Proposal
+        setActiveTurnLabel('Turn 1/4 · SYNTAX-ALPHA drafting initial proposal...');
+        const t1Res = await callGeminiWithFallback({
           preferKey: 'astra',
-          systemInstruction: SYNTAX_ALPHA_SYSTEM_PROMPT,
-          contents: baseContents,
+          systemInstruction: ALPHA_TURN1_PROMPT,
+          contents: [{ role: 'user', parts: [{ text: userBlock }] }],
           temperature: 0.4,
         });
-        const parsedAlpha = parseAlphaDraft(alphaRes.text);
-        setLiveAlphaSummary(parsedAlpha.summary);
-        setPipelineStage('omega');
+        const t1: DeliberationTurn = {
+          turnNumber: 1,
+          agent: 'SYNTAX-ALPHA',
+          roleLabel: 'Initial Proposal',
+          text: extractCodeArtifacts(t1Res.text).prose,
+          keyLabel: t1Res.keyLabel,
+        };
+        turns.push(t1);
+        setLiveTurns([...turns]);
 
-        // Turn 2: SYNTAX-OMEGA (Reviewer & Optimizer — prefers VITE_GEMINI_API_KEY)
-        const omegaRes = await callGeminiWithFallback({
+        // Turn 2 — SYNTAX-OMEGA: Critical Review #1
+        setActiveTurnLabel('Turn 2/4 · SYNTAX-OMEGA auditing proposal...');
+        const t2Res = await callGeminiWithFallback({
           preferKey: 'gemini',
-          systemInstruction: SYNTAX_OMEGA_SYSTEM_PROMPT,
+          systemInstruction: OMEGA_TURN2_PROMPT,
           contents: [
             {
               role: 'user',
               parts: [
                 {
-                  text: `USER PROMPT:\n${prompt}\n\n---\nSYNTAX-ALPHA DRAFT:\n${parsedAlpha.draft}\n\nInspect, fix bugs/edge cases/UX flaws, and output [OMEGA_NOTES] and [FINAL_OUTPUT].`,
+                  text: `USER TASK:\n${prompt}\n\nALPHA PROPOSAL (TURN 1):\n${t1.text}\n\nList edge cases, mobile UX issues, or logic gaps.`,
+                },
+              ],
+            },
+          ],
+          temperature: 0.35,
+        });
+        const t2: DeliberationTurn = {
+          turnNumber: 2,
+          agent: 'SYNTAX-OMEGA',
+          roleLabel: 'Critical Review #1',
+          text: extractCodeArtifacts(t2Res.text).prose,
+          keyLabel: t2Res.keyLabel,
+        };
+        turns.push(t2);
+        setLiveTurns([...turns]);
+
+        // Turn 3 — SYNTAX-ALPHA: Refined Architecture
+        setActiveTurnLabel('Turn 3/4 · SYNTAX-ALPHA refining architecture...');
+        const t3Res = await callGeminiWithFallback({
+          preferKey: 'astra',
+          systemInstruction: ALPHA_TURN3_PROMPT,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `USER TASK:\n${prompt}\n\nALPHA PROPOSAL (TURN 1):\n${t1.text}\n\nOMEGA CRITIQUE (TURN 2):\n${t2.text}\n\nDescribe the upgraded architecture fixing every issue.`,
+                },
+              ],
+            },
+          ],
+          temperature: 0.35,
+        });
+        const t3: DeliberationTurn = {
+          turnNumber: 3,
+          agent: 'SYNTAX-ALPHA',
+          roleLabel: 'Refined Architecture',
+          text: extractCodeArtifacts(t3Res.text).prose,
+          keyLabel: t3Res.keyLabel,
+        };
+        turns.push(t3);
+        setLiveTurns([...turns]);
+
+        // Turn 4 — SYNTAX-OMEGA: Final Verification & Code Synthesis
+        setActiveTurnLabel('Turn 4/4 · SYNTAX-OMEGA verifying & synthesizing code...');
+        const t4Res = await callGeminiWithFallback({
+          preferKey: 'gemini',
+          systemInstruction: OMEGA_TURN4_PROMPT,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `USER TASK:\n${prompt}\n\nTURN 1 (ALPHA):\n${t1.text}\n\nTURN 2 (OMEGA):\n${t2.text}\n\nTURN 3 (ALPHA):\n${t3.text}\n\nDeliver [OMEGA_VERIFICATION], [FINAL_SUMMARY], and [CODE_BLOCKS].`,
                 },
               ],
             },
           ],
           temperature: 0.25,
         });
-        const parsedOmega = parseOmegaSynthesis(omegaRes.text);
+
+        const parsed4 = parseTurn4(t4Res.text);
+        const t4: DeliberationTurn = {
+          turnNumber: 4,
+          agent: 'SYNTAX-OMEGA',
+          roleLabel: 'Final Verification',
+          text: extractCodeArtifacts(parsed4.verificationNote).prose,
+          keyLabel: t4Res.keyLabel,
+        };
+        turns.push(t4);
+
+        // Extract code blocks from both code section & summary so raw code NEVER appears in chat
+        const combinedRaw = [parsed4.finalSummaryRaw, parsed4.codeSectionRaw]
+          .filter(Boolean)
+          .join('\n\n');
+        const extracted = extractCodeArtifacts(combinedRaw);
 
         const assistantMsg: SyntaxMessage = {
           id: `a-${Date.now()}`,
           role: 'assistant',
-          content: parsedOmega.finalOutput,
-          modelUsed: `ALPHA↔OMEGA · ${omegaRes.modelUsed}`,
-          deliberation: {
-            alphaSummary: parsedAlpha.summary,
-            omegaNotes: parsedOmega.notes,
-            alphaKeyLabel: alphaRes.keyLabel,
-            omegaKeyLabel: omegaRes.keyLabel,
-          },
+          content: extracted.prose,
+          rawFullContent: combinedRaw,
+          codeBlocks: extracted.codeBlocks,
+          previewHtml: extracted.previewHtml,
+          modelUsed: `ALPHA↔OMEGA · 2 Rounds · ${SYNTAX_MODEL}`,
+          deliberationTurns: turns,
           ts: nowTime(),
         };
         setMessages([...nextHistory, assistantMsg]);
         if (voiceEnabled) {
-          speakSyntaxText(parsedOmega.finalOutput, () => undefined);
+          speakSyntaxText(extracted.prose, () => undefined);
         }
       } else {
-        const reply = await callSyntaxGemini(messages, prompt);
+        // Fast Single-AI Mode (still strips all code blocks into the { } Code modal)
+        setActiveTurnLabel('SYNTAX is reasoning...');
+        const contents = [
+          ...messages.slice(-10).map((m) => ({
+            role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+            parts: [{ text: m.rawFullContent ?? m.content }],
+          })),
+          { role: 'user' as const, parts: [{ text: prompt }] },
+        ];
+        const res = await callGeminiWithFallback({
+          preferKey: 'astra',
+          systemInstruction: SYNTAX_SINGLE_SYSTEM_PROMPT,
+          contents,
+          temperature: 0.35,
+        });
+        const extracted = extractCodeArtifacts(res.text);
         const assistantMsg: SyntaxMessage = {
           id: `a-${Date.now()}`,
           role: 'assistant',
-          content: reply.text,
-          modelUsed: reply.modelUsed,
+          content: extracted.prose,
+          rawFullContent: res.text,
+          codeBlocks: extracted.codeBlocks,
+          previewHtml: extracted.previewHtml,
+          modelUsed: SYNTAX_MODEL,
           ts: nowTime(),
         };
         setMessages([...nextHistory, assistantMsg]);
         if (voiceEnabled) {
-          speakSyntaxText(reply.text, () => undefined);
+          speakSyntaxText(extracted.prose, () => undefined);
         }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach SYNTAX engine.');
     } finally {
       setLoading(false);
-      setPipelineStage(null);
-      setLiveAlphaSummary(null);
+      setLiveTurns([]);
+      setActiveTurnLabel(null);
     }
   };
 
@@ -594,14 +761,14 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
   return (
     <div className="fixed inset-0 z-50 bg-[#09090b] text-[#fafafa] flex flex-col font-sans">
       {/* Minimalist Top Bar */}
-      <header className="h-14 px-4 sm:px-6 border-b border-[#27272a] flex items-center justify-between shrink-0 bg-[#09090b]">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 px-3 sm:px-6 border-b border-[#27272a] flex items-center justify-between gap-2 shrink-0 bg-[#09090b]">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-2 h-2 rounded-full bg-[#f59e0b] shrink-0" aria-hidden="true" />
-          <h1 className="text-sm font-semibold tracking-[0.22em] text-[#fafafa] uppercase truncate">
+          <h1 className="text-sm font-semibold tracking-[0.2em] text-[#fafafa] uppercase truncate">
             SYNTAX
           </h1>
-          <span className="hidden sm:inline text-[11px] font-mono text-zinc-500 border-l border-[#27272a] pl-3">
-            Direct Reasoning · Code · Preview
+          <span className="hidden md:inline text-[11px] font-mono text-zinc-500 border-l border-[#27272a] pl-3">
+            Clean Chat · 2-Round Review · Code Inspector
           </span>
         </div>
 
@@ -614,15 +781,12 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                 ? 'border-[#f59e0b]/80 text-[#f59e0b] bg-[#f59e0b]/10'
                 : 'border-[#27272a] text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600'
             }`}
-            title={
-              dualAiEnabled
-                ? 'Dual-AI Sync ON: Alpha builds, Omega verifies & optimizes'
-                : 'Fast Single-AI Mode'
-            }
+            title="Toggle 2-round Alpha ↔ Omega deliberation"
           >
             <Zap className="w-3.5 h-3.5 shrink-0" />
             <span>{dualAiEnabled ? 'Dual-AI Sync: ON' : 'Single-AI'}</span>
           </button>
+
           {messages.length > 0 && (
             <button
               type="button"
@@ -632,42 +796,45 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                 setError(null);
                 setCollapsedTraces({});
               }}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#27272a] text-xs text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center min-h-[38px] w-9 sm:w-auto sm:px-2.5 rounded-lg border border-[#27272a] text-xs text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600 transition-colors cursor-pointer"
               title="Clear thread"
+              aria-label="Clear thread"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Clear</span>
+              <span className="hidden sm:inline ml-1.5">Clear</span>
             </button>
           )}
-              <button
-                type="button"
-                onClick={handleToggleVoice}
-                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                  voiceEnabled
-                    ? 'border-[#f59e0b] text-[#f59e0b] bg-[#f59e0b]/10'
-                    : 'border-[#27272a] text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600'
-                }`}
-                title={voiceEnabled ? 'Voice on (rate 1.02, pitch 0.94)' : 'Voice off'}
-                aria-label={voiceEnabled ? 'Mute voice output' : 'Enable voice output'}
-              >
-                {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                <span className="hidden sm:inline">Voice</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  stopSyntaxSpeech();
-                  onExit();
-                }}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[#27272a] text-xs font-medium text-[#fafafa] hover:border-[#f59e0b] hover:text-[#f59e0b] transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-                Exit
-              </button>
-            </div>
-          </header>
 
-      {/* Main Message Stream */}
+          <button
+            type="button"
+            onClick={handleToggleVoice}
+            className={`inline-flex items-center justify-center min-h-[38px] w-9 sm:w-auto sm:px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+              voiceEnabled
+                ? 'border-[#f59e0b] text-[#f59e0b] bg-[#f59e0b]/10'
+                : 'border-[#27272a] text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600'
+            }`}
+            title={voiceEnabled ? 'Voice on (rate 1.02, pitch 0.94)' : 'Voice off'}
+            aria-label={voiceEnabled ? 'Mute voice output' : 'Enable voice output'}
+          >
+            {voiceEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            <span className="hidden sm:inline ml-1.5">Voice</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              stopSyntaxSpeech();
+              onExit();
+            }}
+            className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg border border-[#27272a] text-xs font-medium text-[#fafafa] hover:border-[#f59e0b] hover:text-[#f59e0b] transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Exit</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Message Stream — Zero raw code walls */}
       <main className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6">
         <div className="max-w-3xl mx-auto py-5 sm:py-8 space-y-6">
           {messages.length === 0 && (
@@ -677,17 +844,17 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                   SYNTAX Workspace
                 </p>
                 <h2 className="text-2xl sm:text-3xl font-medium tracking-tight text-[#fafafa]">
-                  Direct answers. Clean code. Zero clutter.
+                  Clean reasoning. Verified code.
                 </h2>
                 <p className="text-sm text-zinc-400 max-w-lg leading-relaxed">
-                  Ask for architecture plans, scripts, structured notes, or single-file HTML/CSS/JS tools with instant sandboxed live preview.
+                  Watch SYNTAX-ALPHA and SYNTAX-OMEGA run a 2-round engineering review in chat, then open finalized code inside the dedicated <span className="font-mono text-zinc-200">{'{ } Code'}</span> inspector or launch a sandboxed preview.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 pt-2">
                 {[
-                  'Build a minimal dark pomodoro timer in one HTML file',
-                  'Write a clean TypeScript debounce utility with types',
-                  'Draft a crisp 1-page technical spec template in Markdown',
+                  'Build a minimal dark chess board UI in one HTML file',
+                  'Build a sleek dark pomodoro timer with sound alerts',
+                  'Design a crisp TypeScript LRU cache module',
                 ].map((prompt) => (
                   <button
                     key={prompt}
@@ -696,7 +863,7 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                       setInput(prompt);
                       textareaRef.current?.focus();
                     }}
-                    className="text-left text-xs text-zinc-300 px-3 py-2 rounded-lg border border-[#27272a] bg-[#0f0f12] hover:border-[#f59e0b]/70 hover:text-[#fafafa] transition-colors cursor-pointer"
+                    className="text-left text-xs text-zinc-300 px-3 py-2.5 rounded-lg border border-[#27272a] bg-[#0f0f12] hover:border-[#f59e0b]/70 hover:text-[#fafafa] transition-colors cursor-pointer"
                   >
                     {prompt}
                   </button>
@@ -721,28 +888,26 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
               );
             }
 
-            const segments = parseMessageSegments(msg.content);
-            const runnableHtml = extractPreviewHtml(msg.content);
+            const codeBlocks = msg.codeBlocks ?? [];
+            const hasCode = codeBlocks.length > 0;
 
             return (
               <article key={msg.id} className="border-b border-[#27272a] pb-6 space-y-4">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500 uppercase tracking-wider">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[#f59e0b] font-semibold">SYNTAX</span>
-                    {msg.modelUsed && (
-                      <>
-                        <span>·</span>
-                        <span>{msg.modelUsed}</span>
-                      </>
-                    )}
-                    <span>·</span>
-                    <span>{msg.ts}</span>
-                  </div>
+                <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono text-zinc-500 uppercase tracking-wider">
+                  <span className="text-[#f59e0b] font-semibold">SYNTAX</span>
+                  {msg.modelUsed && (
+                    <>
+                      <span>·</span>
+                      <span>{msg.modelUsed}</span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span>{msg.ts}</span>
                 </div>
 
-                {/* Collapsible AI-to-AI Deliberation Box */}
-                {msg.deliberation && (
-                  <div className="rounded-lg border border-[#27272a] bg-[#0e0e11] overflow-hidden">
+                {/* Visible 2-Round (4-Turn) AI-to-AI Deliberation */}
+                {msg.deliberationTurns && msg.deliberationTurns.length > 0 && (
+                  <div className="rounded-xl border border-[#27272a] bg-[#0e0e11] overflow-hidden">
                     <button
                       type="button"
                       onClick={() =>
@@ -751,88 +916,106 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                           [msg.id]: !prev[msg.id],
                         }))
                       }
-                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[11px] font-mono hover:bg-[#141418] transition-colors cursor-pointer"
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left text-[11px] font-mono hover:bg-[#141418] transition-colors cursor-pointer"
                     >
                       <span className="flex items-center gap-1.5 text-[#f59e0b] font-semibold tracking-wide truncate">
                         <Zap className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">
-                          SYNTAX-ALPHA ↔ SYNTAX-OMEGA // INTERNAL DELIBERATION
+                          ALPHA ↔ OMEGA // 2-ROUND DELIBERATION ({msg.deliberationTurns.length} TURNS)
                         </span>
                       </span>
                       {collapsedTraces[msg.id] ? (
-                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
                       ) : (
-                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
                       )}
                     </button>
 
                     {!collapsedTraces[msg.id] && (
-                      <div className="px-3 pb-3 pt-2 border-t border-[#27272a] space-y-2 text-[12px] font-mono leading-relaxed">
-                        <div>
-                          <span className="text-[#fafafa] font-semibold">[ALPHA -&gt; OMEGA]:</span>{' '}
-                          <span className="text-zinc-300">{msg.deliberation.alphaSummary}</span>
-                          <span className="ml-2 text-[10px] text-zinc-500">
-                            ({msg.deliberation.alphaKeyLabel})
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[#f59e0b] font-semibold">[OMEGA -&gt; ALPHA]:</span>{' '}
-                          <span className="text-zinc-300">{msg.deliberation.omegaNotes}</span>
-                          <span className="ml-2 text-[10px] text-zinc-500">
-                            ({msg.deliberation.omegaKeyLabel})
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-emerald-400 font-semibold pt-0.5">
-                          [CONSENSUS LOCKED]: Verified final output delivered below.
+                      <div className="px-3.5 pb-3.5 pt-2.5 border-t border-[#27272a] space-y-2.5">
+                        {msg.deliberationTurns.map((turn) => {
+                          const isAlpha = turn.agent === 'SYNTAX-ALPHA';
+                          return (
+                            <div
+                              key={turn.turnNumber}
+                              className={`pl-3 border-l-2 space-y-0.5 ${
+                                isAlpha ? 'border-zinc-500' : 'border-[#f59e0b]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 flex-wrap text-[10.5px] font-mono uppercase tracking-wider">
+                                <span
+                                  className={
+                                    isAlpha
+                                      ? 'text-[#fafafa] font-semibold'
+                                      : 'text-[#f59e0b] font-semibold'
+                                  }
+                                >
+                                  Turn {turn.turnNumber} · {turn.agent}
+                                </span>
+                                <span className="text-zinc-500">— {turn.roleLabel}</span>
+                                <span className="text-zinc-600">({turn.keyLabel})</span>
+                              </div>
+                              <p className="text-[12.5px] leading-relaxed text-zinc-300">
+                                {turn.text}
+                              </p>
+                            </div>
+                          );
+                        })}
+                        <div className="text-[11px] font-mono text-emerald-400 font-semibold pt-1">
+                          [CONSENSUS LOCKED]: Final verified summary below{hasCode ? ' · Code staged in { } Code modal.' : '.'}
                         </div>
                       </div>
                     )}
                   </div>
                 )}
 
-                <div className="space-y-3">
-                  {segments.map((seg, i) => {
-                    if (seg.type === 'text') {
-                      return <FormattedProse key={i} text={seg.text} />;
-                    }
-                    const blockId = `${msg.id}-code-${i}`;
-                    return (
-                      <div
-                        key={blockId}
-                        className="rounded-lg border border-[#27272a] bg-[#0e0e11] overflow-hidden"
-                      >
-                        <div className="px-3 py-1.5 border-b border-[#27272a] bg-[#141418] flex items-center justify-between text-[11px] font-mono text-zinc-400">
-                          <span className="uppercase">{seg.lang}</span>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopy(blockId, seg.code)}
-                            className="inline-flex items-center gap-1 hover:text-[#fafafa] transition-colors cursor-pointer"
-                          >
-                            {copiedId === blockId ? (
-                              <>
-                                <Check className="w-3 h-3 text-[#f59e0b]" /> Copied
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" /> Copy code
-                              </>
-                            )}
-                          </button>
-                        </div>
-                        <pre className="p-3.5 overflow-x-auto text-[12.5px] leading-relaxed font-mono text-zinc-200">
-                          <code>{seg.code}</code>
-                        </pre>
-                      </div>
-                    );
-                  })}
+                {/* Concise Final Summary Only (zero raw code walls) */}
+                <div className="space-y-2">
+                  <div className="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">
+                    Final Result
+                  </div>
+                  <FormattedProse text={msg.content} />
                 </div>
 
-                {/* Practical Mobile-Friendly Workspace Actions on Every Reply */}
+                {/* Action Bar: { } Code | ▶ Run Live Preview | Copy | Download */}
                 <div className="flex flex-wrap items-center gap-2 pt-1 relative">
+                  {hasCode && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCodeModal({
+                          messageId: msg.id,
+                          blocks: codeBlocks,
+                          previewHtml: msg.previewHtml ?? null,
+                          activeIdx: 0,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg border border-zinc-600 bg-[#16161b] text-xs font-mono font-semibold text-[#fafafa] hover:border-[#f59e0b] hover:text-[#f59e0b] transition-colors cursor-pointer"
+                    >
+                      <Code2 className="w-4 h-4" />
+                      <span>{'{ }'} Code</span>
+                      {codeBlocks.length > 1 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                          {codeBlocks.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {msg.previewHtml && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewHtml(msg.previewHtml!)}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[#f59e0b]/70 bg-[#f59e0b]/10 text-xs font-semibold text-[#f59e0b] hover:bg-[#f59e0b]/20 transition-colors cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" /> ▶ Run Live Preview
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => void handleCopy(msg.id, msg.content)}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-[#27272a] text-xs font-medium text-zinc-300 hover:text-[#fafafa] hover:border-zinc-500 transition-colors cursor-pointer"
+                    onClick={() => void handleCopy(msg.id, msg.rawFullContent ?? msg.content)}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-[#27272a] text-xs font-medium text-zinc-300 hover:text-[#fafafa] hover:border-zinc-500 transition-colors cursor-pointer"
                   >
                     {copiedId === msg.id ? (
                       <>
@@ -851,7 +1034,7 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                       onClick={() =>
                         setDownloadMenuId((curr) => (curr === msg.id ? null : msg.id))
                       }
-                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg border border-[#27272a] text-xs font-medium text-zinc-300 hover:text-[#fafafa] hover:border-zinc-500 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-[#27272a] text-xs font-medium text-zinc-300 hover:text-[#fafafa] hover:border-zinc-500 transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" /> Download
                     </button>
@@ -860,7 +1043,11 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                         <button
                           type="button"
                           onClick={() => {
-                            triggerTextDownload(msg.content, 'md', msg.id);
+                            downloadTextFile(
+                              msg.rawFullContent ?? msg.content,
+                              `syntax-${msg.id}.md`,
+                              'text/markdown;charset=utf-8'
+                            );
                             setDownloadMenuId(null);
                           }}
                           className="min-h-[36px] px-3.5 py-1.5 text-xs font-mono text-zinc-200 hover:bg-[#1e1e24] hover:text-[#f59e0b] cursor-pointer"
@@ -870,7 +1057,11 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                         <button
                           type="button"
                           onClick={() => {
-                            triggerTextDownload(msg.content, 'txt', msg.id);
+                            downloadTextFile(
+                              msg.rawFullContent ?? msg.content,
+                              `syntax-${msg.id}.txt`,
+                              'text/plain;charset=utf-8'
+                            );
                             setDownloadMenuId(null);
                           }}
                           className="min-h-[36px] px-3.5 py-1.5 text-xs font-mono text-zinc-200 border-l border-[#27272a] hover:bg-[#1e1e24] hover:text-[#f59e0b] cursor-pointer"
@@ -880,38 +1071,41 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                       </div>
                     )}
                   </div>
-
-                  {runnableHtml && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewHtml(runnableHtml)}
-                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg border border-[#f59e0b]/70 bg-[#f59e0b]/10 text-xs font-semibold text-[#f59e0b] hover:bg-[#f59e0b]/20 transition-colors cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5" /> ▶ Run Live Preview
-                    </button>
-                  )}
                 </div>
               </article>
             );
           })}
 
+          {/* Live Streaming 2-Round Deliberation In Progress */}
           {loading && (
-            <div className="rounded-lg border border-[#27272a] bg-[#0e0e11] px-3.5 py-3 space-y-1.5 text-xs font-mono">
-              <div className="flex items-center gap-2 text-[#f59e0b]">
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                <span>
-                  {pipelineStage === 'alpha'
-                    ? 'Turn 1/2: SYNTAX-ALPHA drafting blueprint...'
-                    : pipelineStage === 'omega'
-                      ? 'Turn 2/2: SYNTAX-OMEGA reviewing & optimizing...'
-                      : 'SYNTAX is reasoning...'}
-                </span>
-              </div>
-              {liveAlphaSummary && pipelineStage === 'omega' && (
-                <div className="text-[11px] text-zinc-400 pl-5">
-                  <span className="text-zinc-200">[ALPHA -&gt; OMEGA]:</span> {liveAlphaSummary}
+            <div className="rounded-xl border border-[#27272a] bg-[#0e0e11] p-3.5 space-y-3">
+              {liveTurns.length > 0 && (
+                <div className="space-y-2.5">
+                  {liveTurns.map((turn) => {
+                    const isAlpha = turn.agent === 'SYNTAX-ALPHA';
+                    return (
+                      <div
+                        key={turn.turnNumber}
+                        className={`pl-3 border-l-2 space-y-0.5 ${
+                          isAlpha ? 'border-zinc-500' : 'border-[#f59e0b]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 text-[10.5px] font-mono uppercase tracking-wider">
+                          <span className={isAlpha ? 'text-[#fafafa] font-semibold' : 'text-[#f59e0b] font-semibold'}>
+                            Turn {turn.turnNumber} · {turn.agent}
+                          </span>
+                          <span className="text-zinc-500">— {turn.roleLabel}</span>
+                        </div>
+                        <p className="text-[12.5px] leading-relaxed text-zinc-300">{turn.text}</p>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
+              <div className="flex items-center gap-2 text-xs font-mono text-[#f59e0b]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>{activeTurnLabel || 'SYNTAX is reasoning...'}</span>
+              </div>
             </div>
           )}
 
@@ -956,17 +1150,138 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
         </form>
       </footer>
 
+      {/* Dedicated Full-Screen Code Inspector Drawer / Modal */}
+      {codeModal && (
+        <div
+          className="fixed inset-0 z-[72] bg-black/90 flex items-center justify-center p-2 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Code Inspector"
+          onClick={() => setCodeModal(null)}
+        >
+          <div
+            className="w-full max-w-4xl h-[90vh] bg-[#0b0b0f] border border-[#27272a] rounded-xl flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Inspector Header */}
+            <div className="px-3.5 sm:px-4 py-2.5 border-b border-[#27272a] bg-[#111116] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Code2 className="w-4 h-4 text-[#f59e0b] shrink-0" />
+                <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#fafafa] truncate">
+                  Code Inspector
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                {codeModal.previewHtml && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewHtml(codeModal.previewHtml!)}
+                    className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-md border border-[#f59e0b]/70 bg-[#f59e0b]/10 text-[11px] font-semibold text-[#f59e0b] hover:bg-[#f59e0b]/20 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" /> Preview
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const active = codeModal.blocks[codeModal.activeIdx];
+                    if (active) void handleCopy(`modal-${codeModal.messageId}-${codeModal.activeIdx}`, active.code);
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-md border border-[#27272a] text-[11px] font-mono text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                >
+                  {copiedId === `modal-${codeModal.messageId}-${codeModal.activeIdx}` ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#f59e0b]" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" /> Copy Code
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const active = codeModal.blocks[codeModal.activeIdx];
+                    if (active) downloadTextFile(active.code, active.fileName, 'text/plain;charset=utf-8');
+                  }}
+                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 py-1 rounded-md border border-[#27272a] text-[11px] font-mono text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCodeModal(null)}
+                  className="inline-flex items-center justify-center min-h-[34px] w-8 rounded-md text-zinc-400 hover:text-[#fafafa] cursor-pointer"
+                  aria-label="Close Code Inspector"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Multi-file Tab Bar */}
+            {codeModal.blocks.length > 1 && (
+              <div className="px-3 py-1.5 border-b border-[#27272a] bg-[#0e0e12] flex items-center gap-1.5 overflow-x-auto shrink-0">
+                {codeModal.blocks.map((blk, idx) => (
+                  <button
+                    key={`${blk.fileName}-${idx}`}
+                    type="button"
+                    onClick={() => setCodeModal({ ...codeModal, activeIdx: idx })}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer transition-colors ${
+                      idx === codeModal.activeIdx
+                        ? 'bg-[#f59e0b]/15 text-[#f59e0b] border border-[#f59e0b]/60'
+                        : 'text-zinc-400 border border-transparent hover:text-[#fafafa]'
+                    }`}
+                  >
+                    {blk.fileName}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Syntax-Highlighted Source View */}
+            {codeModal.blocks[codeModal.activeIdx] && (
+              <div className="flex-1 min-h-0 overflow-auto p-3 sm:p-4 font-mono text-[12px] sm:text-[12.5px] leading-relaxed">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 pb-2 mb-2 border-b border-[#27272a]/70 flex items-center justify-between">
+                  <span>{codeModal.blocks[codeModal.activeIdx].fileName}</span>
+                  <span>
+                    {codeModal.blocks[codeModal.activeIdx].lang} ·{' '}
+                    {codeModal.blocks[codeModal.activeIdx].code.split('\n').length} lines
+                  </span>
+                </div>
+                <table className="w-full border-collapse">
+                  <tbody>
+                    {codeModal.blocks[codeModal.activeIdx].code.split('\n').map((line, i) => (
+                      <tr key={i} className="align-top">
+                        <td className="select-none pr-3 text-right text-zinc-600 tabular-nums w-8">
+                          {i + 1}
+                        </td>
+                        <td className="whitespace-pre text-zinc-200">
+                          {renderHighlightedLine(line, i)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Sandboxed HTML/CSS/JS Live Preview Modal (no allow-same-origin) */}
       {previewHtml && (
         <div
-          className="fixed inset-0 z-[75] bg-black/85 flex items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-[78] bg-black/85 flex items-center justify-center p-2 sm:p-5"
           role="dialog"
           aria-modal="true"
           aria-label="Sandboxed Live Preview"
           onClick={() => setPreviewHtml(null)}
         >
           <div
-            className="w-full max-w-5xl h-[85vh] bg-[#09090b] border border-[#27272a] rounded-xl flex flex-col overflow-hidden shadow-2xl"
+            className="w-full max-w-5xl h-[88vh] bg-[#09090b] border border-[#27272a] rounded-xl flex flex-col overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-11 px-4 border-b border-[#27272a] flex items-center justify-between shrink-0">
