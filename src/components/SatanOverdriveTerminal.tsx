@@ -78,6 +78,14 @@ function formatSourceLabel(source: FlightDataSource | null): string {
   return 'STANDBY';
 }
 
+const BOOT_TELEMETRY_STEPS = [
+  { ms: 2000, tag: '[SYS]', text: 'OVERRIDING SECURITY PROTOCOLS...' },
+  { ms: 5000, tag: '[GPS]', text: 'LOCKING COORDINATES: CHENNAI / MADIPAKKAM...' },
+  { ms: 8500, tag: '[RADAR]', text: 'SCANNING OVERHEAD ADS-B AIRCRAFT TRANSPONDERS...' },
+  { ms: 12000, tag: '[INTEL]', text: 'OBTAINING CALLSIGNS, ALTITUDE & FLIGHT VECTORS...' },
+  { ms: 15000, tag: '[SATAN]', text: 'ALL SYSTEMS ARMED. DISPLAYING LIVE TARGETS.' },
+] as const;
+
 export function SatanOverdriveTerminal({
   muted,
   onToggleMute,
@@ -85,8 +93,11 @@ export function SatanOverdriveTerminal({
   skipIntro = false,
 }: SatanOverdriveTerminalProps) {
   const [phase, setPhase] = useState<OverdrivePhase>(skipIntro ? 'terminal' : 'intro');
+  const [introVideoEnded, setIntroVideoEnded] = useState(false);
+  const [bootLineCount, setBootLineCount] = useState(skipIntro ? BOOT_TELEMETRY_STEPS.length : 0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const introVideoRef = useRef<HTMLVideoElement | null>(null);
+  const autoScannedRef = useRef(false);
   const [activeTab, setActiveTab] = useState<TerminalTab>('flights');
 
   // Geolocation state (defaults to Chennai / Madipakkam if denied/unavailable)
@@ -143,7 +154,7 @@ export function SatanOverdriveTerminal({
     setEarthModal(target);
   }, []);
 
-  const finishIntro = useCallback(() => {
+  const finishIntro = useCallback((endedNaturally = false) => {
     const vid = introVideoRef.current;
     if (vid) {
       try {
@@ -152,13 +163,36 @@ export function SatanOverdriveTerminal({
         // ignore
       }
     }
+    if (endedNaturally) {
+      setIntroVideoEnded(true);
+    }
+    setBootLineCount(BOOT_TELEMETRY_STEPS.length);
     setAutoplayBlocked(false);
     setPhase('terminal');
   }, []);
 
-  // Play full-screen /videos/satan-intro.mp4 with full audio on entry
+  // Preload /images/satan-bg.jpg immediately at 0.0s for 0ms background gap
+  useEffect(() => {
+    const img = new Image();
+    img.src = '/images/satan-bg.jpg';
+  }, []);
+
+  // Progressive live boot telemetry lines synchronized to the 17s intro video
   useEffect(() => {
     if (skipIntro || phase !== 'intro') return;
+    const timers = BOOT_TELEMETRY_STEPS.map((step, idx) =>
+      window.setTimeout(() => {
+        setBootLineCount((curr) => Math.max(curr, idx + 1));
+      }, step.ms)
+    );
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [phase, skipIntro]);
+
+  // Play full-screen /videos/satan-intro.mp4 with full audio on entry
+  useEffect(() => {
+    if (skipIntro) return;
     const vid = introVideoRef.current;
     if (!vid) return;
 
@@ -180,7 +214,7 @@ export function SatanOverdriveTerminal({
         // ignore
       }
     };
-  }, [phase, skipIntro]);
+  }, [skipIntro]);
 
   const handleManualVideoPlay = () => {
     const vid = introVideoRef.current;
@@ -368,6 +402,13 @@ export function SatanOverdriveTerminal({
     }
   }, [pushLog, resolveScannerCoords]);
 
+  // Immediately kick off live flight scan at 0.0s so targets are preloaded before the 17s video ends
+  useEffect(() => {
+    if (autoScannedRef.current) return;
+    autoScannedRef.current = true;
+    void handleScanFlights();
+  }, [handleScanFlights]);
+
   const handleFlightBreakdown = useCallback(
     async (flight: LiveFlight) => {
       if (flightBreakdown[flight.icao24]) return;
@@ -437,7 +478,7 @@ export function SatanOverdriveTerminal({
     pushLog(`> ${raw}`, 'accent');
     const lower = raw.toLowerCase();
 
-    if (lower === 'exit' || lower === 'quit' || lower.includes('exit satan')) {
+    if (lower === 'exit' || lower === 'quit' || lower === 'ask ai' || lower.includes('exit satan')) {
       onExit();
       return;
     }
@@ -459,15 +500,31 @@ export function SatanOverdriveTerminal({
       void handleTrackTrain(raw);
       return;
     }
-    pushLog('COMMANDS: scan flights | track <train #/name> | exit', 'info');
+    pushLog('COMMANDS: scan flights | track <train #/name> | ask AI | exit', 'info');
   };
 
   // =========================================================================
-  // INTRO PHASE: FULL-SCREEN 17s CUSTOM VIDEO (/videos/satan-intro.mp4)
+  // PERSISTENT ZERO-GAP MOUNT: /images/satan-bg.jpg + <video> + INTRO + TERMINAL
   // =========================================================================
-  if (phase === 'intro') {
-    return (
-      <div className="fixed inset-0 z-50 bg-[#000000] flex items-center justify-center overflow-hidden font-mono select-none">
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#000000] font-mono flex flex-col overflow-hidden"
+      style={{ color: dataHex, textShadow: dataShadow }}
+    >
+      {/* Layer 0: Preloaded static silhouette underneath (eliminates any black gap on skip/end) */}
+      <img
+        src="/images/satan-bg.jpg"
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover satan-bg-breathe z-0"
+        style={{
+          objectPosition: '50% 42%',
+          opacity: 0.62,
+        }}
+      />
+
+      {/* Layer 1: Persistent intro video — plays full-screen during intro, then stays paused at 0.62 opacity */}
+      {!skipIntro && (
         <video
           ref={introVideoRef}
           src="/videos/satan-intro.mp4"
@@ -476,24 +533,73 @@ export function SatanOverdriveTerminal({
           muted={false}
           controls={false}
           preload="auto"
-          onEnded={finishIntro}
-          onError={finishIntro}
-          className="w-full h-full object-contain bg-[#000000]"
+          onEnded={() => finishIntro(true)}
+          onError={() => finishIntro(false)}
+          className={`pointer-events-none select-none absolute inset-0 w-full h-full z-[1] transition-opacity duration-300 ${
+            phase === 'intro' ? 'object-contain bg-[#000000]' : 'object-cover'
+          }`}
+          style={{
+            objectPosition: '50% 42%',
+            opacity: phase === 'intro' ? 1 : introVideoEnded ? 0.62 : 0,
+          }}
         />
+      )}
+
+      {/* Layer 2: Subtle edge vignette + light CRT scanline texture */}
+      <div
+        className="pointer-events-none absolute inset-0 z-[2] transition-opacity duration-300"
+        style={{
+          opacity: phase === 'terminal' ? 1 : 0,
+          background: 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0.06), rgba(0,0,0,0.56) 88%)',
+        }}
+        aria-hidden="true"
+      />
+      <div
+        className="satan-crt-scanlines pointer-events-none absolute inset-0 z-[3] transition-opacity duration-300"
+        style={{ opacity: phase === 'terminal' ? 0.30 : 0 }}
+        aria-hidden="true"
+      />
+
+      {/* Layer 3 (Intro Overlay): Progressive live telemetry + subtle Skip >> button */}
+      <div
+        className={`absolute inset-0 z-20 transition-opacity duration-300 ${
+          phase === 'intro' ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+        aria-hidden={phase !== 'intro'}
+      >
+        {/* Progressive boot telemetry lines appearing in sync with the 17s video */}
+        <div className="pointer-events-none absolute top-12 left-4 right-16 sm:left-8 max-w-md space-y-1.5 text-[10px] sm:text-xs leading-snug select-none">
+          {BOOT_TELEMETRY_STEPS.slice(0, bootLineCount).map((step) => (
+            <div key={step.ms} className="tracking-[0.06em]">
+              <span className="font-bold mr-1.5" style={{ color: titleHex, textShadow: titleShadow }}>
+                {step.tag}
+              </span>
+              <span style={{ color: dataHex, textShadow: dataShadow }}>{step.text}</span>
+            </div>
+          ))}
+          {flights.length > 0 && bootLineCount >= 3 && (
+            <div
+              className="pt-1 text-[10px] font-bold tracking-[0.14em] uppercase"
+              style={{ color: titleHex, textShadow: titleShadow }}
+            >
+              ▸ {flights.length} AIRCRAFT PRELOADED · {formatSourceLabel(flightSource)}
+            </div>
+          )}
+        </div>
 
         {/* Subtle Skip >> button in top-right corner */}
         <button
           type="button"
-          onClick={finishIntro}
-          className="absolute top-4 right-4 z-20 px-3 py-1.5 text-[11px] font-bold tracking-[0.18em] uppercase text-red-400/85 hover:text-red-200 transition-colors cursor-pointer"
+          onClick={() => finishIntro(false)}
+          className="absolute top-4 right-4 z-30 px-3 py-1.5 text-[11px] font-bold tracking-[0.18em] uppercase text-red-400/90 hover:text-red-200 transition-colors cursor-pointer"
           style={{ textShadow: '0 1px 10px #000000' }}
         >
           Skip &gt;&gt;
         </button>
 
         {/* Minimal fallback ONLY if the browser blocks unmuted autoplay */}
-        {autoplayBlocked && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/55">
+        {autoplayBlocked && phase === 'intro' && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/55">
             <button
               type="button"
               onClick={handleManualVideoPlay}
@@ -505,44 +611,13 @@ export function SatanOverdriveTerminal({
           </div>
         )}
       </div>
-    );
-  }
 
-  // =========================================================================
-  // TERMINAL PHASE: BORDERLESS CRIMSON-RED TITLE + MATRIX-GREEN DATA HUD
-  // =========================================================================
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-[#000000] font-mono flex flex-col overflow-hidden"
-      style={{ color: dataHex, textShadow: dataShadow }}
-    >
-      {/* Clean full-screen dark silhouette background behind transparent terminal text */}
-      <img
-        src="/images/satan-bg.jpg"
-        alt=""
-        aria-hidden="true"
-        className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover satan-bg-breathe"
-        style={{
-          objectPosition: '50% 42%',
-          opacity: 0.55,
-        }}
-      />
-
-      {/* Subtle edge vignette + light CRT scanline texture */}
+      {/* Layer 4 (Terminal UI): Borderless Red-Title + Matrix-Green Data, already populated at 0ms */}
       <div
-        className="pointer-events-none absolute inset-0 z-[1]"
-        style={{
-          background: 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0.06), rgba(0,0,0,0.56) 88%)',
-        }}
-        aria-hidden="true"
-      />
-      <div
-        className="satan-crt-scanlines pointer-events-none absolute inset-0 z-[2] opacity-30"
-        aria-hidden="true"
-      />
-
-      {/* Layer 3: Borderless, Transparent Glowing Terminal UI */}
-      {phase === 'terminal' && (
+        className={`relative z-10 flex-1 min-h-0 flex flex-col transition-opacity duration-300 ${
+          phase === 'terminal' ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
         <>
           {/* Minimal Transparent Top HUD */}
           <header
@@ -663,6 +738,65 @@ export function SatanOverdriveTerminal({
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* CENTER-MIDDLE COMMAND / SEARCH BAR (thumb-friendly, above scrolling results) */}
+            <div
+              className="py-3 border-b space-y-2 shrink-0"
+              style={{ borderColor: subtleDivider }}
+            >
+              <form
+                onSubmit={handleCliSubmit}
+                className="flex items-center gap-2 bg-black/25 px-2.5 py-2 border-b transition-colors focus-within:bg-black/40"
+                style={{ borderColor: titleHex }}
+              >
+                <span className="text-xs font-bold shrink-0" style={{ color: titleHex, textShadow: titleShadow }}>
+                  root@satan:~$
+                </span>
+                <input
+                  type="text"
+                  value={cliInput}
+                  onChange={(e) => setCliInput(e.target.value)}
+                  placeholder="scan flights | track 12675 | ask AI"
+                  className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm placeholder:text-white/45 focus:outline-none"
+                  style={{ color: dataHex, textShadow: dataShadow }}
+                  aria-label="Satan Overdrive terminal command input"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] border-b hover:opacity-75 cursor-pointer shrink-0"
+                  style={{ color: titleHex, borderColor: titleHex, textShadow: titleShadow }}
+                >
+                  RUN
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em]">
+                <button
+                  type="button"
+                  onClick={() => void handleScanFlights()}
+                  className="px-2.5 py-1 border-b border-[#00ff41]/55 text-[#00ff41] hover:bg-[#00ff41]/10 transition-colors cursor-pointer"
+                  style={{ textShadow: dataShadow }}
+                >
+                  scan flights
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleTrackTrain('12675 Kovai Express Chennai Central to Coimbatore')}
+                  className="px-2.5 py-1 border-b border-[#00ff41]/55 text-[#00ff41] hover:bg-[#00ff41]/10 transition-colors cursor-pointer"
+                  style={{ textShadow: dataShadow }}
+                >
+                  track 12675
+                </button>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  className="px-2.5 py-1 border-b border-[#ff1e1e]/70 text-[#ff1e1e] hover:bg-[#ff1e1e]/10 transition-colors cursor-pointer"
+                  style={{ textShadow: titleShadow }}
+                >
+                  ask AI
+                </button>
+              </div>
             </div>
 
             {/* Scrollable Borderless Telemetry Output */}
@@ -984,33 +1118,6 @@ export function SatanOverdriveTerminal({
             </div>
           </main>
 
-          {/* Bottom Borderless CLI Command Prompt */}
-          <form
-            onSubmit={handleCliSubmit}
-            className="relative z-10 flex items-center gap-2 px-4 sm:px-6 py-2.5 border-t max-w-4xl w-full mx-auto"
-            style={{ borderColor: subtleDivider }}
-          >
-            <span className="text-xs font-bold shrink-0" style={{ color: titleHex, textShadow: titleShadow }}>
-              root@satan:~$
-            </span>
-            <input
-              type="text"
-              value={cliInput}
-              onChange={(e) => setCliInput(e.target.value)}
-              placeholder="scan flights | track 12675 | exit"
-              className="flex-1 bg-transparent text-xs placeholder:text-white/45 focus:outline-none"
-              style={{ color: dataHex, textShadow: dataShadow }}
-              aria-label="Satan Overdrive terminal command input"
-            />
-            <button
-              type="submit"
-              className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] border-b hover:opacity-75 cursor-pointer"
-              style={{ color: titleHex, borderColor: titleHex, textShadow: titleShadow }}
-            >
-              Run
-            </button>
-          </form>
-
           {/* COMPACT ON-DEMAND 3D EARTH MODAL POPUP (no backdrop-blur over WebGL) */}
           {earthModal && (
             <div
@@ -1091,7 +1198,7 @@ export function SatanOverdriveTerminal({
             </div>
           )}
         </>
-      )}
+      </div>
     </div>
   );
 }
