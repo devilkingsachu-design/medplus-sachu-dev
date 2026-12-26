@@ -223,50 +223,19 @@
   );
 }
 
-@keyframes satan-lightning {
-  0%, 10%, 14%, 38%, 42%, 68%, 74%, 100% {
-    opacity: 0;
-  }
-  11% {
-    opacity: 0.72;
-  }
-  12.5% {
-    opacity: 0.14;
-  }
-  13.2% {
-    opacity: 0.56;
-  }
-  39% {
-    opacity: 0.45;
-  }
-  40.5% {
-    opacity: 0.85;
-  }
-  70% {
-    opacity: 0.38;
-  }
-  71.5% {
-    opacity: 0.62;
-  }
-}
-
-.satan-lightning-flash {
-  animation: satan-lightning 5s linear 1 forwards;
-}
-
 @keyframes satan-bg-breathe {
   0%, 100% {
     transform: scale(1.0);
-    filter: contrast(1.15) brightness(0.85) saturate(1.25);
+    filter: contrast(1.08) brightness(0.86) saturate(1.18);
   }
   50% {
-    transform: scale(1.035);
-    filter: contrast(1.22) brightness(0.94) saturate(1.36);
+    transform: scale(1.03);
+    filter: contrast(1.14) brightness(0.94) saturate(1.26);
   }
 }
 
 .satan-bg-breathe {
-  animation: satan-bg-breathe 8.5s ease-in-out infinite;
+  animation: satan-bg-breathe 9s ease-in-out infinite;
   will-change: transform, filter;
 }
 
@@ -279,7 +248,6 @@
   .ultron-eye-wakeup,
   .medplus-telemetry-pulse,
   .medplus-telemetry-dot,
-  .satan-lightning-flash,
   .satan-bg-breathe {
     animation: none !important;
   }

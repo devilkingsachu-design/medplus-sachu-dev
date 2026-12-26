@@ -12,7 +12,6 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { SatanStormSmokeCanvas, type SatanRevealPhase } from './SatanStormSmokeCanvas';
 import {
   buildGoogleEarth3dUrl,
   CHENNAI_QUICK_TRAINS,
@@ -25,10 +24,6 @@ import {
   type TrainRouteIntel,
   type TrainStation,
 } from '../utils/satanRadarTypes';
-import {
-  playSatanBootSequenceAudio,
-  stopSatanOverdriveAudio,
-} from '../utils/satanOverdriveAudio';
 import { SatanEarthGlobe3D } from './SatanEarthGlobe3D';
 
 interface SatanOverdriveTerminalProps {
@@ -38,6 +33,7 @@ interface SatanOverdriveTerminalProps {
   skipIntro?: boolean;
 }
 
+type OverdrivePhase = 'intro' | 'terminal';
 type TerminalTab = 'flights' | 'trains';
 
 interface LogEntry {
@@ -88,7 +84,9 @@ export function SatanOverdriveTerminal({
   onExit,
   skipIntro = false,
 }: SatanOverdriveTerminalProps) {
-  const [phase, setPhase] = useState<SatanRevealPhase>(skipIntro ? 'terminal' : 'blackout');
+  const [phase, setPhase] = useState<OverdrivePhase>(skipIntro ? 'terminal' : 'intro');
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const introVideoRef = useRef<HTMLVideoElement | null>(null);
   const [activeTab, setActiveTab] = useState<TerminalTab>('flights');
 
   // Geolocation state (defaults to Chennai / Madipakkam if denied/unavailable)
@@ -145,37 +143,58 @@ export function SatanOverdriveTerminal({
     setEarthModal(target);
   }, []);
 
-  // Exact timeline:
-  // Stage 1 (0.0s -> 2.0s): Pure #000000 blackout + 45Hz sub-bass rumble
-  // Stage 2 (2.0s -> 7.0s): 5.0s thunderstorm + organic high-contrast eye/highlight emergence
-  // Stage 3 (7.0s -> 9.5s): 2.5s swirling crimson smoke + normalize full silhouette
-  // Stage 4 (9.5s+): Borderless transparent Hacker Terminal over clearly visible /images/satan-bg.jpg
-  useEffect(() => {
-    if (skipIntro) return;
-    playSatanBootSequenceAudio(muted);
+  const finishIntro = useCallback(() => {
+    const vid = introVideoRef.current;
+    if (vid) {
+      try {
+        vid.pause();
+      } catch {
+        // ignore
+      }
+    }
+    setAutoplayBlocked(false);
+    setPhase('terminal');
+  }, []);
 
-    const tEyesStorm = window.setTimeout(() => {
-      setPhase('eyes-storm');
-    }, 2000);
-    const tSmokeReveal = window.setTimeout(() => {
-      setPhase('smoke-reveal');
-    }, 7000);
-    const tReady = window.setTimeout(() => {
-      setPhase('terminal');
-    }, 9500);
+  // Play full-screen /videos/satan-intro.mp4 with full audio on entry
+  useEffect(() => {
+    if (skipIntro || phase !== 'intro') return;
+    const vid = introVideoRef.current;
+    if (!vid) return;
+
+    vid.muted = false;
+    vid.volume = 1;
+    vid.currentTime = 0;
+
+    const playAttempt = vid.play();
+    if (playAttempt && typeof playAttempt.catch === 'function') {
+      playAttempt.catch(() => {
+        setAutoplayBlocked(true);
+      });
+    }
 
     return () => {
-      window.clearTimeout(tEyesStorm);
-      window.clearTimeout(tSmokeReveal);
-      window.clearTimeout(tReady);
-      stopSatanOverdriveAudio();
+      try {
+        vid.pause();
+      } catch {
+        // ignore
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [skipIntro]);
+  }, [phase, skipIntro]);
 
-  const skipBootSequence = () => {
-    stopSatanOverdriveAudio();
-    setPhase('terminal');
+  const handleManualVideoPlay = () => {
+    const vid = introVideoRef.current;
+    if (!vid) return;
+    vid.muted = false;
+    vid.volume = 1;
+    vid
+      .play()
+      .then(() => {
+        setAutoplayBlocked(false);
+      })
+      .catch(() => {
+        finishIntro();
+      });
   };
 
   // Resolve GPS position with fallback to Chennai / Madipakkam (12.9623, 80.1986)
@@ -419,7 +438,6 @@ export function SatanOverdriveTerminal({
     const lower = raw.toLowerCase();
 
     if (lower === 'exit' || lower === 'quit' || lower.includes('exit satan')) {
-      stopSatanOverdriveAudio();
       onExit();
       return;
     }
@@ -445,102 +463,85 @@ export function SatanOverdriveTerminal({
   };
 
   // =========================================================================
-  // ORGANIC RED-CHANNEL / LUMINANCE REVEAL (NO OVAL CLIP-PATH MASK)
+  // INTRO PHASE: FULL-SCREEN 17s CUSTOM VIDEO (/videos/satan-intro.mp4)
   // =========================================================================
-  const bgRevealStyle: React.CSSProperties =
-    phase === 'blackout'
-      ? {
-          objectPosition: '50% 42%',
-          opacity: 0,
-          filter: 'contrast(2.8) brightness(0.65) saturate(1.8)',
-          transition: 'none',
-        }
-      : phase === 'eyes-storm'
-        ? {
-            objectPosition: '50% 42%',
-            opacity: 1,
-            filter: 'contrast(2.8) brightness(0.65) saturate(1.8)',
-            transition: 'opacity 1100ms ease-out',
-          }
-        : phase === 'smoke-reveal'
-          ? {
-              objectPosition: '50% 42%',
-              opacity: 0.65,
-              filter: 'contrast(1.15) brightness(0.85) saturate(1.25)',
-              transition: 'filter 2500ms ease-out, opacity 2500ms ease-out',
-            }
-          : {
-              objectPosition: '50% 42%',
-              opacity: 0.65,
-              filter: 'contrast(1.15) brightness(0.85) saturate(1.25)',
-              transition: 'opacity 800ms ease-out',
-            };
+  if (phase === 'intro') {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#000000] flex items-center justify-center overflow-hidden font-mono select-none">
+        <video
+          ref={introVideoRef}
+          src="/videos/satan-intro.mp4"
+          autoPlay
+          playsInline
+          muted={false}
+          controls={false}
+          preload="auto"
+          onEnded={finishIntro}
+          onError={finishIntro}
+          className="w-full h-full object-contain bg-[#000000]"
+        />
 
+        {/* Subtle Skip >> button in top-right corner */}
+        <button
+          type="button"
+          onClick={finishIntro}
+          className="absolute top-4 right-4 z-20 px-3 py-1.5 text-[11px] font-bold tracking-[0.18em] uppercase text-red-400/85 hover:text-red-200 transition-colors cursor-pointer"
+          style={{ textShadow: '0 1px 10px #000000' }}
+        >
+          Skip &gt;&gt;
+        </button>
+
+        {/* Minimal fallback ONLY if the browser blocks unmuted autoplay */}
+        {autoplayBlocked && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/55">
+            <button
+              type="button"
+              onClick={handleManualVideoPlay}
+              className="px-6 py-2.5 text-xs font-bold uppercase tracking-[0.22em] border border-[#ff1e1e] bg-black/85 text-[#ff1e1e] hover:bg-[#ff1e1e]/15 transition-colors cursor-pointer"
+              style={{ textShadow: titleShadow }}
+            >
+              Tap to Play Intro With Sound
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // TERMINAL PHASE: BORDERLESS CRIMSON-RED TITLE + MATRIX-GREEN DATA HUD
+  // =========================================================================
   return (
     <div
       className="fixed inset-0 z-50 bg-[#000000] font-mono flex flex-col overflow-hidden"
       style={{ color: dataHex, textShadow: dataShadow }}
     >
-      {/* Layer 1: Full-screen custom background with organic luminance/red-channel emergence */}
+      {/* Clean full-screen dark silhouette background behind transparent terminal text */}
       <img
         src="/images/satan-bg.jpg"
         alt=""
         aria-hidden="true"
-        className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover ${
-          phase === 'terminal' ? 'satan-bg-breathe' : ''
-        }`}
-        style={bgRevealStyle}
+        className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover satan-bg-breathe"
+        style={{
+          objectPosition: '50% 42%',
+          opacity: 0.55,
+        }}
       />
 
-      {/* Layer 2: HTML5 2D Canvas thunderstorm lightning & swirling crimson smoke */}
-      <SatanStormSmokeCanvas phase={phase} className="z-[1]" />
-
-      {/* Layer 3: Ultra-light edge vignette only (keeps center silhouette clearly visible) + soft CRT lines */}
+      {/* Subtle edge vignette + light CRT scanline texture */}
       <div
-        className="pointer-events-none absolute inset-0 z-[2]"
+        className="pointer-events-none absolute inset-0 z-[1]"
         style={{
-          background:
-            phase === 'terminal'
-              ? 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0.06), rgba(0,0,0,0.52) 88%)'
-              : 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0), rgba(0,0,0,0.42) 85%)',
-          transition: 'background 900ms ease-out',
+          background: 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0.06), rgba(0,0,0,0.56) 88%)',
         }}
         aria-hidden="true"
       />
       <div
-        className="satan-crt-scanlines pointer-events-none absolute inset-0 z-[3]"
-        style={{ opacity: phase === 'terminal' ? 0.34 : 0.24 }}
+        className="satan-crt-scanlines pointer-events-none absolute inset-0 z-[2] opacity-30"
         aria-hidden="true"
       />
 
-      {/* Layer 4 (Stages 1–3): Unobstructed full-bleed reveal with minimal bottom skip control */}
-      {phase !== 'terminal' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-8 z-10 flex flex-col items-center gap-3 px-4 select-none">
-          <div
-            className="text-[11px] font-bold tracking-[0.34em] uppercase"
-            style={{
-              color: phase === 'blackout' ? 'rgba(180,25,25,0.65)' : 'rgba(255,68,48,0.95)',
-              textShadow: '0 1px 10px #000000',
-            }}
-          >
-            {phase === 'blackout'
-              ? 'BLACKOUT'
-              : phase === 'eyes-storm'
-                ? 'THUNDERSTORM'
-                : 'AWAKENING'}
-          </div>
-          <button
-            type="button"
-            onClick={skipBootSequence}
-            className="pointer-events-auto px-4 py-1.5 text-[11px] tracking-[0.22em] uppercase text-red-400 hover:text-red-200 border-b border-red-500/60 transition-colors cursor-pointer"
-            style={{ textShadow: '0 1px 8px #000000' }}
-          >
-            Skip Intro →
-          </button>
-        </div>
-      )}
-
-      {/* Layer 5 (Stage 4): Borderless, Transparent Glowing Terminal UI */}
+      {/* Layer 3: Borderless, Transparent Glowing Terminal UI */}
       {phase === 'terminal' && (
         <>
           {/* Minimal Transparent Top HUD */}
@@ -581,7 +582,6 @@ export function SatanOverdriveTerminal({
               <button
                 type="button"
                 onClick={() => {
-                  stopSatanOverdriveAudio();
                   onExit();
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.18em] border-b hover:opacity-75 transition-opacity cursor-pointer"

@@ -282,12 +282,6 @@ export function GptAstraView({
       setSpeakingId(null);
       setInput('');
       setSatanActive(true);
-      if (!mutedRef.current) {
-        speakJarvisReply(spokenCmd.speech, {
-          onStart: () => setSpeakingId('jarvis-cmd'),
-          onEnd: () => setSpeakingId((curr) => (curr === 'jarvis-cmd' ? null : curr)),
-        });
-      }
       return;
     }
     setInput(transcript);
@@ -587,12 +581,6 @@ export function GptAstraView({
           stopJarvisSpeech();
           setSpeakingId(null);
           setSatanActive(true);
-          if (!mutedRef.current) {
-            speakJarvisReply(cmd.speech, {
-              onStart: () => setSpeakingId('jarvis-cmd'),
-              onEnd: () => setSpeakingId((curr) => (curr === 'jarvis-cmd' ? null : curr)),
-            });
-          }
           return;
         }
         if (cmd.kind === 'exit_satan') {

@@ -198,12 +198,6 @@ export function MedicalAiView({
       setSpeakingMessageId(null);
       setInput('');
       setSatanActive(true);
-      if (!mutedRef.current) {
-        speakJarvisReply(spokenCmd.speech, {
-          onStart: () => setSpeakingMessageId('jarvis-cmd'),
-          onEnd: () => setSpeakingMessageId(null),
-        });
-      }
       return;
     }
     setInput(transcript);
@@ -417,12 +411,6 @@ export function MedicalAiView({
         stopJarvisSpeech();
         setSpeakingMessageId(null);
         setSatanActive(true);
-        if (!mutedRef.current) {
-          speakJarvisReply(cmd.speech, {
-            onStart: () => setSpeakingMessageId('jarvis-cmd'),
-            onEnd: () => setSpeakingMessageId(null),
-          });
-        }
         return;
       }
       if (cmd.kind === 'exit_satan') {
