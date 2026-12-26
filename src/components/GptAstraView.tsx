@@ -555,6 +555,14 @@ export function GptAstraView({
   const handleSubmit = async (overridePrompt?: string, overrideMode?: AstraMode) => {
     const effectiveMode = overrideMode ?? mode;
     const trimmed = (overridePrompt ?? input).trim();
+    if (trimmed.toLowerCase() === '/satan') {
+      setInput('');
+      stopMedicalSpeech();
+      stopJarvisSpeech();
+      setSpeakingId(null);
+      setSatanActive(true);
+      return;
+    }
     if ((!trimmed && attachments.length === 0) || loading || preparingMedia) return;
 
     // Intercept Jarvis Live external launchers, navigation, hologram & mute commands BEFORE Gemini

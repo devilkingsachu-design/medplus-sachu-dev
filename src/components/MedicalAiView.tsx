@@ -384,6 +384,15 @@ export function MedicalAiView({
 
   const submitQuery = async (rawPrompt: string) => {
     const trimmed = rawPrompt.trim();
+    if (trimmed.toLowerCase() === '/satan') {
+      setInput('');
+      setSettingsOpen(false);
+      stopMedicalSpeech();
+      stopJarvisSpeech();
+      setSpeakingMessageId(null);
+      setSatanActive(true);
+      return;
+    }
     if (!trimmed || loading) return;
 
     // Intercept Jarvis Live external launchers, navigation, hologram & mute commands BEFORE Gemini
