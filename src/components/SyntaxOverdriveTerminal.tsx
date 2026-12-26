@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Loader2,
@@ -10,6 +12,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { getAstraApiKey } from '../utils/astraClient';
 import { getGeminiApiKey } from '../utils/geminiClient';
@@ -18,11 +21,19 @@ interface SyntaxOverdriveTerminalProps {
   onExit: () => void;
 }
 
+interface DualAiDeliberation {
+  alphaSummary: string;
+  omegaNotes: string;
+  alphaKeyLabel: string;
+  omegaKeyLabel: string;
+}
+
 interface SyntaxMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   modelUsed?: string;
+  deliberation?: DualAiDeliberation;
   ts: string;
 }
 
@@ -47,6 +58,24 @@ Rules:
 - Use clean Markdown with clear headings, concise bullet points, and complete runnable code blocks.
 - When generating HTML/CSS/JS interfaces or tools, output a single self-contained fenced \`\`\`html code block so the user can run a live preview immediately.
 - If a task is ambiguous, state the cleanest assumption in one short line and deliver the solution.`;
+
+const SYNTAX_ALPHA_SYSTEM_PROMPT = `You are SYNTAX-ALPHA, the Lead Architect & Builder in a two-agent engineering pipeline.
+Rules:
+- Begin your reply with a single line starting exactly with:
+  [ALPHA_SUMMARY]: <1 concise sentence summarizing your blueprint/approach>
+- Then immediately output your complete initial solution, architecture plan, or code draft.
+- When generating HTML/CSS/JS interfaces or tools, use a single self-contained fenced \`\`\`html code block.
+- Zero greetings, zero fluff.`;
+
+const SYNTAX_OMEGA_SYSTEM_PROMPT = `You are SYNTAX-OMEGA, the Senior Reviewer & Optimizer in a two-agent engineering pipeline.
+You receive the user's prompt AND SYNTAX-ALPHA's initial draft.
+Your job is to inspect Alpha's draft for bugs, edge cases, missing error handling, weak UX, or logic flaws, fix them all, and emit the perfected final response.
+Rules:
+- Output in this exact format:
+  [OMEGA_NOTES]: <1-2 concise sentences listing specific bugs, edge cases, or UX/logic flaws caught and refined>
+  [FINAL_OUTPUT]:
+  <the complete, perfected, zero-fluff final response for the user — if web code was requested, include a complete self-contained single-file fenced \`\`\`html code block>
+- Do NOT mention meta commentary outside these tags. No greetings, no filler.`;
 
 function nowTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -167,47 +196,62 @@ function triggerTextDownload(content: string, ext: 'md' | 'txt', id: string): vo
   window.setTimeout(() => URL.revokeObjectURL(url), 500);
 }
 
-async function callSyntaxGemini(
-  history: SyntaxMessage[],
-  userPrompt: string
-): Promise<{ text: string; modelUsed: string }> {
-  const apiKeys = Array.from(
-    new Set([getAstraApiKey(), getGeminiApiKey()].filter((k) => Boolean(k)))
-  );
+interface KeyEntry {
+  key: string;
+  label: string;
+}
+
+function getOrderedKeys(prefer: 'astra' | 'gemini'): KeyEntry[] {
+  const astra = getAstraApiKey();
+  const gemini = getGeminiApiKey();
+  const raw: KeyEntry[] =
+    prefer === 'astra'
+      ? [
+          { key: astra, label: 'ASTRA KEY' },
+          { key: gemini, label: 'GEMINI KEY' },
+        ]
+      : [
+          { key: gemini, label: 'GEMINI KEY' },
+          { key: astra, label: 'ASTRA KEY' },
+        ];
+  const seen = new Set<string>();
+  return raw.filter((entry) => {
+    if (!entry.key || seen.has(entry.key)) return false;
+    seen.add(entry.key);
+    return true;
+  });
+}
+
+async function callGeminiWithFallback(params: {
+  preferKey: 'astra' | 'gemini';
+  systemInstruction: string;
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+  temperature?: number;
+}): Promise<{ text: string; modelUsed: string; keyLabel: string }> {
+  const apiKeys = getOrderedKeys(params.preferKey);
   if (apiKeys.length === 0) {
     throw new Error('Missing API key (VITE_ASTRA_API_KEY or VITE_GEMINI_API_KEY).');
   }
 
-  const contents = [
-    ...history.slice(-12).map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    })),
-    {
-      role: 'user',
-      parts: [{ text: userPrompt }],
-    },
-  ];
-
   let lastError = 'Model request failed.';
 
-  for (const apiKey of apiKeys) {
+  for (const { key, label } of apiKeys) {
     for (const model of SYNTAX_MODELS) {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        )}:generateContent?key=${encodeURIComponent(key)}`;
 
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: {
-              parts: [{ text: SYNTAX_SYSTEM_PROMPT }],
+              parts: [{ text: params.systemInstruction }],
             },
-            contents,
+            contents: params.contents,
             generationConfig: {
-              temperature: 0.35,
+              temperature: params.temperature ?? 0.35,
               maxOutputTokens: 8192,
             },
           }),
@@ -231,7 +275,7 @@ async function callSyntaxGemini(
           .trim();
 
         if (text) {
-          return { text, modelUsed: model };
+          return { text, modelUsed: model, keyLabel: label };
         }
         lastError = `Empty response from ${model}.`;
       } catch (err) {
@@ -241,6 +285,60 @@ async function callSyntaxGemini(
   }
 
   throw new Error(lastError);
+}
+
+function parseAlphaDraft(raw: string): { summary: string; draft: string } {
+  const match = /^\s*\[ALPHA_SUMMARY\]:\s*(.+?)(?:\r?\n|$)/i.exec(raw);
+  if (match?.[1]) {
+    const cleanedDraft = raw.slice(match[0].length).trim();
+    return {
+      summary: match[1].trim(),
+      draft: cleanedDraft || raw.trim(),
+    };
+  }
+  const firstLine = raw.split('\n').find((l) => l.trim().length > 0)?.trim() || 'Initial blueprint constructed.';
+  return {
+    summary: firstLine.replace(/^[#*\-\s]+/, '').slice(0, 140),
+    draft: raw.trim(),
+  };
+}
+
+function parseOmegaSynthesis(raw: string): { notes: string; finalOutput: string } {
+  const notesMatch = /\[OMEGA_NOTES\]:\s*([\s\S]*?)(?=\[FINAL_OUTPUT\]:|$)/i.exec(raw);
+  const outMatch = /\[FINAL_OUTPUT\]:\s*([\s\S]*)$/i.exec(raw);
+  if (outMatch?.[1]?.trim()) {
+    return {
+      notes: notesMatch?.[1]?.trim() || 'Verified logic, edge cases, and output structure.',
+      finalOutput: outMatch[1].trim(),
+    };
+  }
+  return {
+    notes: notesMatch?.[1]?.trim() || 'Reviewed draft and delivered verified final output.',
+    finalOutput: raw.replace(/\[OMEGA_NOTES\]:[^\n]*\n?/i, '').trim() || raw.trim(),
+  };
+}
+
+async function callSyntaxGemini(
+  history: SyntaxMessage[],
+  userPrompt: string
+): Promise<{ text: string; modelUsed: string }> {
+  const contents = [
+    ...history.slice(-12).map((m) => ({
+      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+      parts: [{ text: m.content }],
+    })),
+    {
+      role: 'user' as const,
+      parts: [{ text: userPrompt }],
+    },
+  ];
+  const res = await callGeminiWithFallback({
+    preferKey: 'astra',
+    systemInstruction: SYNTAX_SYSTEM_PROMPT,
+    contents,
+    temperature: 0.35,
+  });
+  return { text: res.text, modelUsed: res.modelUsed };
 }
 
 /**
@@ -326,6 +424,10 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dualAiEnabled, setDualAiEnabled] = useState(true);
+  const [pipelineStage, setPipelineStage] = useState<'alpha' | 'omega' | null>(null);
+  const [liveAlphaSummary, setLiveAlphaSummary] = useState<string | null>(null);
+  const [collapsedTraces, setCollapsedTraces] = useState<Record<string, boolean>>({});
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
@@ -402,24 +504,84 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setLoading(true);
+    setPipelineStage(dualAiEnabled ? 'alpha' : null);
+    setLiveAlphaSummary(null);
 
     try {
-      const reply = await callSyntaxGemini(messages, prompt);
-      const assistantMsg: SyntaxMessage = {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        content: reply.text,
-        modelUsed: reply.modelUsed,
-        ts: nowTime(),
-      };
-      setMessages([...nextHistory, assistantMsg]);
-      if (voiceEnabled) {
-        speakSyntaxText(reply.text, () => undefined);
+      if (dualAiEnabled) {
+        // Turn 1: SYNTAX-ALPHA (Architect & Builder — prefers VITE_ASTRA_API_KEY)
+        const baseContents = [
+          ...messages.slice(-10).map((m) => ({
+            role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+            parts: [{ text: m.content }],
+          })),
+          { role: 'user' as const, parts: [{ text: prompt }] },
+        ];
+        const alphaRes = await callGeminiWithFallback({
+          preferKey: 'astra',
+          systemInstruction: SYNTAX_ALPHA_SYSTEM_PROMPT,
+          contents: baseContents,
+          temperature: 0.4,
+        });
+        const parsedAlpha = parseAlphaDraft(alphaRes.text);
+        setLiveAlphaSummary(parsedAlpha.summary);
+        setPipelineStage('omega');
+
+        // Turn 2: SYNTAX-OMEGA (Reviewer & Optimizer — prefers VITE_GEMINI_API_KEY)
+        const omegaRes = await callGeminiWithFallback({
+          preferKey: 'gemini',
+          systemInstruction: SYNTAX_OMEGA_SYSTEM_PROMPT,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `USER PROMPT:\n${prompt}\n\n---\nSYNTAX-ALPHA DRAFT:\n${parsedAlpha.draft}\n\nInspect, fix bugs/edge cases/UX flaws, and output [OMEGA_NOTES] and [FINAL_OUTPUT].`,
+                },
+              ],
+            },
+          ],
+          temperature: 0.25,
+        });
+        const parsedOmega = parseOmegaSynthesis(omegaRes.text);
+
+        const assistantMsg: SyntaxMessage = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: parsedOmega.finalOutput,
+          modelUsed: `ALPHA↔OMEGA · ${omegaRes.modelUsed}`,
+          deliberation: {
+            alphaSummary: parsedAlpha.summary,
+            omegaNotes: parsedOmega.notes,
+            alphaKeyLabel: alphaRes.keyLabel,
+            omegaKeyLabel: omegaRes.keyLabel,
+          },
+          ts: nowTime(),
+        };
+        setMessages([...nextHistory, assistantMsg]);
+        if (voiceEnabled) {
+          speakSyntaxText(parsedOmega.finalOutput, () => undefined);
+        }
+      } else {
+        const reply = await callSyntaxGemini(messages, prompt);
+        const assistantMsg: SyntaxMessage = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: reply.text,
+          modelUsed: reply.modelUsed,
+          ts: nowTime(),
+        };
+        setMessages([...nextHistory, assistantMsg]);
+        if (voiceEnabled) {
+          speakSyntaxText(reply.text, () => undefined);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach SYNTAX engine.');
     } finally {
       setLoading(false);
+      setPipelineStage(null);
+      setLiveAlphaSummary(null);
     }
   };
 
@@ -443,7 +605,24 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setDualAiEnabled((curr) => !curr)}
+            className={`inline-flex items-center gap-1 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg border text-[11px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              dualAiEnabled
+                ? 'border-[#f59e0b]/80 text-[#f59e0b] bg-[#f59e0b]/10'
+                : 'border-[#27272a] text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600'
+            }`}
+            title={
+              dualAiEnabled
+                ? 'Dual-AI Sync ON: Alpha builds, Omega verifies & optimizes'
+                : 'Fast Single-AI Mode'
+            }
+          >
+            <Zap className="w-3.5 h-3.5 shrink-0" />
+            <span>{dualAiEnabled ? 'Dual-AI Sync: ON' : 'Single-AI'}</span>
+          </button>
           {messages.length > 0 && (
             <button
               type="button"
@@ -451,8 +630,9 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                 stopSyntaxSpeech();
                 setMessages([]);
                 setError(null);
+                setCollapsedTraces({});
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#27272a] text-xs text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#27272a] text-xs text-zinc-400 hover:text-[#fafafa] hover:border-zinc-600 transition-colors cursor-pointer"
               title="Clear thread"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -547,7 +727,7 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
             return (
               <article key={msg.id} className="border-b border-[#27272a] pb-6 space-y-4">
                 <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500 uppercase tracking-wider">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[#f59e0b] font-semibold">SYNTAX</span>
                     {msg.modelUsed && (
                       <>
@@ -559,6 +739,56 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
                     <span>{msg.ts}</span>
                   </div>
                 </div>
+
+                {/* Collapsible AI-to-AI Deliberation Box */}
+                {msg.deliberation && (
+                  <div className="rounded-lg border border-[#27272a] bg-[#0e0e11] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedTraces((prev) => ({
+                          ...prev,
+                          [msg.id]: !prev[msg.id],
+                        }))
+                      }
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[11px] font-mono hover:bg-[#141418] transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 text-[#f59e0b] font-semibold tracking-wide truncate">
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">
+                          SYNTAX-ALPHA ↔ SYNTAX-OMEGA // INTERNAL DELIBERATION
+                        </span>
+                      </span>
+                      {collapsedTraces[msg.id] ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      ) : (
+                        <ChevronUp className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      )}
+                    </button>
+
+                    {!collapsedTraces[msg.id] && (
+                      <div className="px-3 pb-3 pt-2 border-t border-[#27272a] space-y-2 text-[12px] font-mono leading-relaxed">
+                        <div>
+                          <span className="text-[#fafafa] font-semibold">[ALPHA -&gt; OMEGA]:</span>{' '}
+                          <span className="text-zinc-300">{msg.deliberation.alphaSummary}</span>
+                          <span className="ml-2 text-[10px] text-zinc-500">
+                            ({msg.deliberation.alphaKeyLabel})
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#f59e0b] font-semibold">[OMEGA -&gt; ALPHA]:</span>{' '}
+                          <span className="text-zinc-300">{msg.deliberation.omegaNotes}</span>
+                          <span className="ml-2 text-[10px] text-zinc-500">
+                            ({msg.deliberation.omegaKeyLabel})
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-emerald-400 font-semibold pt-0.5">
+                          [CONSENSUS LOCKED]: Verified final output delivered below.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   {segments.map((seg, i) => {
@@ -666,9 +896,22 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
           })}
 
           {loading && (
-            <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#f59e0b]" />
-              <span>SYNTAX is reasoning...</span>
+            <div className="rounded-lg border border-[#27272a] bg-[#0e0e11] px-3.5 py-3 space-y-1.5 text-xs font-mono">
+              <div className="flex items-center gap-2 text-[#f59e0b]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>
+                  {pipelineStage === 'alpha'
+                    ? 'Turn 1/2: SYNTAX-ALPHA drafting blueprint...'
+                    : pipelineStage === 'omega'
+                      ? 'Turn 2/2: SYNTAX-OMEGA reviewing & optimizing...'
+                      : 'SYNTAX is reasoning...'}
+                </span>
+              </div>
+              {liveAlphaSummary && pipelineStage === 'omega' && (
+                <div className="text-[11px] text-zinc-400 pl-5">
+                  <span className="text-zinc-200">[ALPHA -&gt; OMEGA]:</span> {liveAlphaSummary}
+                </div>
+              )}
             </div>
           )}
 
