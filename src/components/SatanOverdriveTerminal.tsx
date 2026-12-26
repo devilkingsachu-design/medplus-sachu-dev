@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Anchor,
+  Cable,
   ExternalLink,
   Flame,
   Globe2,
@@ -8,11 +10,13 @@ import {
   Plane,
   Radio,
   Satellite,
+  ScanSearch,
   Sparkles,
   Terminal,
   TrainFront,
   Volume2,
   VolumeX,
+  Waves,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +41,16 @@ import {
   scanSatellitesLive,
 } from '../utils/satanProModules';
 
+import { SatanRfAudioPanel } from './SatanRfAudioPanel';
+import { SatanExifInspector } from './SatanExifInspector';
+import {
+  CHENNAI_SUBMARINE_CABLES,
+  type DomainReconResult,
+  type EarthquakeEvent,
+  fetchGlobalEarthquakes,
+  reconDomainServer,
+} from '../utils/satanExtraIntel';
+
 interface SatanOverdriveTerminalProps {
   muted: boolean;
   onToggleMute: () => void;
@@ -45,7 +59,17 @@ interface SatanOverdriveTerminalProps {
 }
 
 type OverdrivePhase = 'intro' | 'terminal';
-type TerminalTab = 'flights' | 'trains' | 'ships' | 'satellites' | 'cipher';
+type TerminalTab =
+  | 'flights'
+  | 'trains'
+  | 'ships'
+  | 'satellites'
+  | 'cipher'
+  | 'seismic'
+  | 'recon'
+  | 'cables'
+  | 'rf'
+  | 'exif';
 
 interface LogEntry {
   id: string;
@@ -55,7 +79,7 @@ interface LogEntry {
 }
 
 interface EarthModalTarget {
-  kind: 'flight' | 'station' | 'ship' | 'satellite';
+  kind: 'flight' | 'station' | 'ship' | 'satellite' | 'quake' | 'server' | 'cable' | 'exif';
   title: string;
   subtitle: string;
   lat: number;
@@ -139,6 +163,17 @@ export function SatanOverdriveTerminal({
   // Module 2: Overhead Satellites & ISS state
   const [satellites, setSatellites] = useState<SatellitePass[]>([]);
   const [satLoading, setSatLoading] = useState(false);
+
+  // Module 7: Live Global Earthquake Radar (USGS)
+  const [quakes, setQuakes] = useState<EarthquakeEvent[]>([]);
+  const [quakesLoading, setQuakesLoading] = useState(false);
+  const [quakesIsLive, setQuakesIsLive] = useState<boolean | null>(null);
+
+  // Module 8: Website & Server Recon (Google DNS + IP Geo)
+  const [reconQuery, setReconQuery] = useState('youtube.com');
+  const [reconResult, setReconResult] = useState<DomainReconResult | null>(null);
+  const [reconLoading, setReconLoading] = useState(false);
+  const [reconError, setReconError] = useState<string | null>(null);
 
   // Compact on-demand 3D Earth Modal (hidden by default so full background shines through)
   const [earthModal, setEarthModal] = useState<EarthModalTarget | null>(null);
@@ -516,6 +551,55 @@ export function SatanOverdriveTerminal({
     }
   }, [centerCoords.lat, centerCoords.lon, pushLog]);
 
+  const handleScanQuakes = useCallback(async () => {
+    setActiveTab('seismic');
+    setQuakesLoading(true);
+    pushLog('QUERYING USGS M2.5+ GLOBAL SEISMIC FEED...', 'info');
+    try {
+      const res = await fetchGlobalEarthquakes(10);
+      setQuakes(res.events);
+      setQuakesIsLive(res.isLiveApi);
+      pushLog(
+        `SEISMIC LOCK: ${res.events.length} TREMORS (${res.isLiveApi ? 'LIVE USGS API' : 'LOCAL FALLBACK'}).`,
+        'accent'
+      );
+    } finally {
+      setQuakesLoading(false);
+    }
+  }, [pushLog]);
+
+  const handleReconDomain = useCallback(
+    async (overrideDomain?: string) => {
+      const target = (overrideDomain ?? reconQuery).trim();
+      if (!target) return;
+      setReconQuery(target);
+      setActiveTab('recon');
+      setReconLoading(true);
+      setReconError(null);
+      pushLog(`DNS + GEOIP RECON: ${target.toUpperCase()}...`, 'accent');
+      try {
+        const res = await reconDomainServer(target);
+        setReconResult(res);
+        pushLog(
+          `RESOLVED ${res.domain} → ${res.ip} (${res.city}, ${res.country}).`,
+          res.isLiveApi ? 'accent' : 'warn'
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to resolve domain.';
+        setReconError(msg);
+        pushLog(`RECON FAILED: ${msg}`, 'warn');
+      } finally {
+        setReconLoading(false);
+      }
+    },
+    [pushLog, reconQuery]
+  );
+
+  const handleScanCables = useCallback(() => {
+    setActiveTab('cables');
+    pushLog(`MAPPED ${CHENNAI_SUBMARINE_CABLES.length} CHENNAI SUBSEA FIBER BACKBONES.`, 'accent');
+  }, [pushLog]);
+
   const handleCliSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const raw = cliInput.trim();
@@ -526,6 +610,33 @@ export function SatanOverdriveTerminal({
 
     if (lower === 'exit' || lower === 'quit' || lower === 'ask ai' || lower.includes('exit satan')) {
       onExit();
+      return;
+    }
+    if (lower.includes('quake') || lower.includes('seismic') || lower.includes('tremor')) {
+      void handleScanQuakes();
+      return;
+    }
+    if (lower.startsWith('recon ') || lower.startsWith('dns ') || lower.startsWith('whois ')) {
+      const domain = raw.split(/\s+/).slice(1).join(' ').trim();
+      void handleReconDomain(domain);
+      return;
+    }
+    if (lower === 'recon') {
+      setActiveTab('recon');
+      return;
+    }
+    if (lower.includes('cable') || lower.includes('fiber') || lower.includes('subsea')) {
+      handleScanCables();
+      return;
+    }
+    if (lower.includes('morse') || lower === 'rf' || lower.includes('rf audio') || lower.includes('atc')) {
+      setActiveTab('rf');
+      pushLog('750Hz CW MORSE & VHF RF SYNTH READY.', 'accent');
+      return;
+    }
+    if (lower.includes('exif') || lower.includes('metadata') || lower.includes('photo')) {
+      setActiveTab('exif');
+      pushLog('LOCAL 0xFFE1 EXIF/GPS PARSER READY.', 'accent');
       return;
     }
     if (lower.includes('ship') || lower.includes('vessel') || lower.includes('ais') || lower.includes('maritime')) {
@@ -559,7 +670,10 @@ export function SatanOverdriveTerminal({
       void handleTrackTrain(raw);
       return;
     }
-    pushLog('COMMANDS: scan flights | scan ships | scan satellites | track <train> | cipher | ask AI | exit', 'info');
+    pushLog(
+      'COMMANDS: scan flights | scan ships | scan satellites | scan quakes | recon <domain> | scan cables | rf | exif | cipher | track <train> | exit',
+      'info'
+    );
   };
 
   // =========================================================================
@@ -752,7 +866,7 @@ export function SatanOverdriveTerminal({
                   type="text"
                   value={cliInput}
                   onChange={(e) => setCliInput(e.target.value)}
-                  placeholder="scan flights | scan ships | scan satellites | track 12675 | cipher"
+                  placeholder="scan flights | scan quakes | recon youtube.com | scan cables | rf | exif"
                   className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm placeholder:text-white/45 focus:outline-none"
                   style={{ color: dataHex, textShadow: dataShadow }}
                   aria-label="Satan Overdrive terminal command input"
@@ -766,13 +880,13 @@ export function SatanOverdriveTerminal({
                 </button>
               </form>
 
-              {/* Compact Borderless Module Switcher Pills: FLIGHTS | TRAINS | SHIPS | SATELLITES | CIPHER */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-bold uppercase tracking-[0.12em]">
+              {/* Horizontally Scrollable Borderless Module Switcher Pills */}
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-x-3.5 text-[11px] font-bold uppercase tracking-[0.11em] overflow-x-auto flex-nowrap whitespace-nowrap pb-1 min-w-0 flex-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <button
                     type="button"
                     onClick={() => setActiveTab('flights')}
-                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
                     style={{
                       color: activeTab === 'flights' ? titleHex : dataHex,
                       textShadow: activeTab === 'flights' ? titleShadow : dataShadow,
@@ -785,7 +899,7 @@ export function SatanOverdriveTerminal({
                   <button
                     type="button"
                     onClick={() => setActiveTab('trains')}
-                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
                     style={{
                       color: activeTab === 'trains' ? titleHex : dataHex,
                       textShadow: activeTab === 'trains' ? titleShadow : dataShadow,
@@ -798,7 +912,7 @@ export function SatanOverdriveTerminal({
                   <button
                     type="button"
                     onClick={() => handleScanShips()}
-                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
                     style={{
                       color: activeTab === 'ships' ? titleHex : dataHex,
                       textShadow: activeTab === 'ships' ? titleShadow : dataShadow,
@@ -811,7 +925,7 @@ export function SatanOverdriveTerminal({
                   <button
                     type="button"
                     onClick={() => void handleScanSatellites()}
-                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
                     style={{
                       color: activeTab === 'satellites' ? titleHex : dataHex,
                       textShadow: activeTab === 'satellites' ? titleShadow : dataShadow,
@@ -824,7 +938,7 @@ export function SatanOverdriveTerminal({
                   <button
                     type="button"
                     onClick={() => setActiveTab('cipher')}
-                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
                     style={{
                       color: activeTab === 'cipher' ? titleHex : dataHex,
                       textShadow: activeTab === 'cipher' ? titleShadow : dataShadow,
@@ -834,9 +948,77 @@ export function SatanOverdriveTerminal({
                   >
                     <Flame className="w-3.5 h-3.5" /> CIPHER
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (quakes.length === 0) void handleScanQuakes();
+                      else setActiveTab('seismic');
+                    }}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
+                    style={{
+                      color: activeTab === 'seismic' ? titleHex : dataHex,
+                      textShadow: activeTab === 'seismic' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'seismic' ? titleHex : 'transparent',
+                      opacity: activeTab === 'seismic' ? 1 : 0.75,
+                    }}
+                  >
+                    <Activity className="w-3.5 h-3.5" /> SEISMIC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('recon')}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
+                    style={{
+                      color: activeTab === 'recon' ? titleHex : dataHex,
+                      textShadow: activeTab === 'recon' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'recon' ? titleHex : 'transparent',
+                      opacity: activeTab === 'recon' ? 1 : 0.75,
+                    }}
+                  >
+                    <Globe2 className="w-3.5 h-3.5" /> RECON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScanCables()}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
+                    style={{
+                      color: activeTab === 'cables' ? titleHex : dataHex,
+                      textShadow: activeTab === 'cables' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'cables' ? titleHex : 'transparent',
+                      opacity: activeTab === 'cables' ? 1 : 0.75,
+                    }}
+                  >
+                    <Cable className="w-3.5 h-3.5" /> CABLES
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('rf')}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
+                    style={{
+                      color: activeTab === 'rf' ? titleHex : dataHex,
+                      textShadow: activeTab === 'rf' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'rf' ? titleHex : 'transparent',
+                      opacity: activeTab === 'rf' ? 1 : 0.75,
+                    }}
+                  >
+                    <Waves className="w-3.5 h-3.5" /> RF AUDIO
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('exif')}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer shrink-0"
+                    style={{
+                      color: activeTab === 'exif' ? titleHex : dataHex,
+                      textShadow: activeTab === 'exif' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'exif' ? titleHex : 'transparent',
+                      opacity: activeTab === 'exif' ? 1 : 0.75,
+                    }}
+                  >
+                    <ScanSearch className="w-3.5 h-3.5" /> EXIF
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em]">
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] shrink-0">
                   {activeTab === 'flights' && (
                     <button
                       type="button"
@@ -1336,9 +1518,315 @@ export function SatanOverdriveTerminal({
                     })}
                   </div>
                 </div>
-              ) : (
+              ) : activeTab === 'cipher' ? (
                 /* MODULE 6: AES-256 ENCRYPTED SELF-DESTRUCTING CIPHER VAULT */
                 <SatanCipherVault onLog={pushLog} />
+              ) : activeTab === 'seismic' ? (
+                /* MODULE 7: LIVE GLOBAL EARTHQUAKE RADAR (USGS M2.5+) */
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b" style={{ borderColor: subtleDivider }}>
+                    <span className="text-xs font-bold uppercase tracking-[0.14em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                      🌋 Global Earthquake Radar M2.5+ ({quakes.length})
+                      {quakesIsLive === false ? ' · FALLBACK' : quakesIsLive ? ' · LIVE USGS' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleScanQuakes()}
+                      disabled={quakesLoading}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.12em] underline underline-offset-4 disabled:opacity-50 cursor-pointer"
+                      style={{ color: titleHex, textShadow: titleShadow }}
+                    >
+                      {quakesLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {quakesLoading ? 'Scanning...' : 'Scan Quakes'}
+                    </button>
+                  </div>
+
+                  {quakes.length === 0 && !quakesLoading && (
+                    <div className="py-8 text-center">
+                      <button
+                        type="button"
+                        onClick={() => void handleScanQuakes()}
+                        className="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.14em] border-b-2 cursor-pointer"
+                        style={{ color: titleHex, textShadow: titleShadow, borderColor: titleHex, backgroundColor: activeTint }}
+                      >
+                        <Activity className="w-4 h-4" /> Fetch Live USGS Tremors
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="divide-y" style={{ borderColor: subtleDivider }}>
+                    {quakes.map((q) => {
+                      const earthUrl = buildGoogleEarth3dUrl(q.latitude, q.longitude, 5000, 0, 220000);
+                      const timeStr = new Date(q.timeMs).toLocaleString('en-GB', {
+                        hour12: false,
+                        month: 'short',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      return (
+                        <article
+                          key={q.id}
+                          className="py-2.5 space-y-1 hover:bg-black/25 px-1"
+                          style={{ borderColor: subtleDivider }}
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="text-sm font-bold tracking-[0.06em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                              {q.place}
+                            </span>
+                            <span className="text-xs font-bold uppercase" style={{ color: titleHex, textShadow: titleShadow }}>
+                              M{q.magnitude.toFixed(1)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                            <span>DEPTH {q.depthKm} km</span>
+                            <span>TIME {timeStr}</span>
+                            <span>EPICENTER {q.latitude.toFixed(4)}, {q.longitude.toFixed(4)}</span>
+                            {q.tsunami && <span className="text-amber-300 font-bold">TSUNAMI ALERT</span>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 pt-0.5 text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openEarthModal({
+                                  kind: 'quake',
+                                  title: `M${q.magnitude.toFixed(1)} · ${q.place}`,
+                                  subtitle: `Depth ${q.depthKm} km · ${timeStr}`,
+                                  lat: q.latitude,
+                                  lon: q.longitude,
+                                  altM: 5000,
+                                  headingDeg: 0,
+                                  distM: 180000,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                            >
+                              <Globe2 className="w-3 h-3" /> 🌍 3D Earth
+                            </button>
+                            <a
+                              href={earthUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                            >
+                              Google Earth 3D <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : activeTab === 'recon' ? (
+                /* MODULE 8: WEBSITE & SERVER LOCATION FINDER (DNS + GEOIP) */
+                <div className="space-y-3">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleReconDomain();
+                    }}
+                    className="flex flex-col sm:flex-row gap-2 pb-2 border-b"
+                    style={{ borderColor: subtleDivider }}
+                  >
+                    <input
+                      type="text"
+                      value={reconQuery}
+                      onChange={(e) => setReconQuery(e.target.value)}
+                      placeholder="Domain (e.g. youtube.com, wikipedia.org)"
+                      className="flex-1 bg-transparent px-1 py-1.5 text-xs placeholder:text-white/45 focus:outline-none"
+                      style={{ color: dataHex, textShadow: dataShadow }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={reconLoading}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.14em] border-b disabled:opacity-50 cursor-pointer shrink-0"
+                      style={{ color: titleHex, textShadow: titleShadow, borderColor: titleHex, backgroundColor: activeTint }}
+                    >
+                      {reconLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe2 className="w-3.5 h-3.5" />}
+                      {reconLoading ? 'Resolving...' : 'Trace Server'}
+                    </button>
+                  </form>
+
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] font-bold uppercase tracking-[0.1em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                    {['youtube.com', 'wikipedia.org', 'github.com', 'cloudflare.com'].map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => void handleReconDomain(sample)}
+                        className="underline underline-offset-4 opacity-90 hover:opacity-100 cursor-pointer"
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+
+                  {reconError && <p className="text-xs text-amber-300">{reconError}</p>}
+
+                  {reconResult && (
+                    <div className="space-y-2 pt-1 text-xs">
+                      <div className="pb-1.5 border-b flex flex-wrap items-baseline justify-between gap-2" style={{ borderColor: subtleDivider }}>
+                        <span className="text-sm font-bold tracking-[0.1em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                          {reconResult.domain}
+                        </span>
+                        <span className="text-[11px] font-bold" style={{ color: dataHex, textShadow: dataShadow }}>
+                          IP {reconResult.ip}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-1.5 text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                        <div>
+                          <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>ORG / ISP: </span>
+                          {reconResult.org}
+                        </div>
+                        <div>
+                          <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>ASN: </span>
+                          {reconResult.asn}
+                        </div>
+                        <div>
+                          <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>CITY / COUNTRY: </span>
+                          {[reconResult.city, reconResult.region, reconResult.country].filter(Boolean).join(', ')}
+                        </div>
+                        <div>
+                          <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>TIMEZONE: </span>
+                          {reconResult.timezone}
+                        </div>
+                        <div className="sm:col-span-2">
+                          <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>COORDS: </span>
+                          {reconResult.latitude.toFixed(4)}, {reconResult.longitude.toFixed(4)}
+                        </div>
+                        {reconResult.dnsRecords.length > 1 && (
+                          <div className="sm:col-span-2">
+                            <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>A RECORDS: </span>
+                            {reconResult.dnsRecords.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+
+                      {reconResult.note && <p className="text-[10px] text-amber-300">{reconResult.note}</p>}
+
+                      {reconResult.isLiveApi && (
+                        <div className="flex flex-wrap items-center gap-4 pt-1 text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEarthModal({
+                                kind: 'server',
+                                title: `${reconResult.domain} (${reconResult.ip})`,
+                                subtitle: `${reconResult.org} · ${reconResult.city}, ${reconResult.country}`,
+                                lat: reconResult.latitude,
+                                lon: reconResult.longitude,
+                                altM: 800,
+                                headingDeg: 0,
+                                distM: 12000,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                          >
+                            <Globe2 className="w-3 h-3" /> 🌍 3D Earth
+                          </button>
+                          <a
+                            href={buildGoogleEarth3dUrl(reconResult.latitude, reconResult.longitude, 800, 0, 12000)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                          >
+                            Google Earth 3D <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : activeTab === 'cables' ? (
+                /* MODULE 9: CHENNAI UNDERSEA INTERNET FIBER-OPTIC CABLE MAP */
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b" style={{ borderColor: subtleDivider }}>
+                    <span className="text-xs font-bold uppercase tracking-[0.14em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                      🔌 Chennai Subsea Fiber-Optic Backbones ({CHENNAI_SUBMARINE_CABLES.length})
+                    </span>
+                    <span className="text-[10px] uppercase opacity-80" style={{ color: dataHex, textShadow: dataShadow }}>
+                      MARINA / SANTHOME CLS
+                    </span>
+                  </div>
+
+                  <div className="divide-y" style={{ borderColor: subtleDivider }}>
+                    {CHENNAI_SUBMARINE_CABLES.map((cable) => {
+                      const earthUrl = buildGoogleEarth3dUrl(cable.landingLat, cable.landingLon, 180, 90, 2400);
+                      return (
+                        <article
+                          key={cable.id}
+                          className="py-2.5 space-y-1 hover:bg-black/25 px-1"
+                          style={{ borderColor: subtleDivider }}
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="text-sm font-bold tracking-[0.1em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                              {cable.name}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase" style={{ color: titleHex, textShadow: titleShadow }}>
+                              RFS {cable.rfsYear} · {cable.capacityTbps}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                            <span>LENGTH {cable.totalLengthKm}</span>
+                            <span>LANDING {cable.landingLat.toFixed(4)}, {cable.landingLon.toFixed(4)}</span>
+                            <span>{cable.landingStation}</span>
+                          </div>
+                          <div className="text-[10px] opacity-90" style={{ color: dataHex, textShadow: dataShadow }}>
+                            ROUTE: {cable.routeSummary} · {cable.operators}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 pt-0.5 text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openEarthModal({
+                                  kind: 'cable',
+                                  title: `${cable.name} · Chennai Landing`,
+                                  subtitle: `${cable.capacityTbps} · ${cable.totalLengthKm} · ${cable.landingStation}`,
+                                  lat: cable.landingLat,
+                                  lon: cable.landingLon,
+                                  altM: 180,
+                                  headingDeg: 90,
+                                  distM: 2400,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                            >
+                              <Globe2 className="w-3 h-3" /> 🌍 3D Earth
+                            </button>
+                            <a
+                              href={earthUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                            >
+                              Google Earth 3D <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : activeTab === 'rf' ? (
+                /* MODULE 10: MORSE CODE & AVIATION/MARINE RF AUDIO SYNTHESIZER */
+                <SatanRfAudioPanel onLog={pushLog} />
+              ) : (
+                /* MODULE 11: CLIENT-SIDE PHOTO EXIF & HIDDEN GPS INSPECTOR */
+                <SatanExifInspector
+                  onLog={pushLog}
+                  onOpenEarth={(target) =>
+                    openEarthModal({
+                      kind: 'exif',
+                      title: target.title,
+                      subtitle: target.subtitle,
+                      lat: target.lat,
+                      lon: target.lon,
+                      altM: target.altM,
+                      headingDeg: 0,
+                      distM: 1000,
+                    })
+                  }
+                />
               )}
             </div>
 
