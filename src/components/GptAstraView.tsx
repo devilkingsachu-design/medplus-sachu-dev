@@ -59,12 +59,6 @@ import { useMedPlusBootAudio } from '../utils/medPlusBootAudio';
 import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
 import { SyntaxOverdriveTerminal } from './SyntaxOverdriveTerminal';
-import { OwnerPinModal } from './OwnerPinModal';
-import {
-  ACCESS_DENIED_MESSAGE,
-  checkOwnerProtocolAccess,
-  type SecretProtocol,
-} from '../utils/ownerAccessLock';
 import { HandTrackingHudPreview } from './HandTrackingHudPreview';
 import {
   HudCornerBrackets,
@@ -281,38 +275,28 @@ export function GptAstraView({
   const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
   const [satanActive, setSatanActive] = useState(false);
   const [syntaxActive, setSyntaxActive] = useState(false);
-  const [pendingPinProtocol, setPendingPinProtocol] = useState<SecretProtocol | null>(null);
   const allowSatanVoiceRef = useRef(false);
-  const attemptOpenProtocol = (protocol: SecretProtocol) => {
+  const openSecretProtocol = (protocol: 'satan' | 'syntax') => {
     setInput('');
     stopMedicalSpeech();
     stopJarvisSpeech();
     setSpeakingId(null);
-    const access = checkOwnerProtocolAccess(studentEmail);
-    if (access === 'allowed') {
-      if (protocol === 'satan') {
-        setSyntaxActive(false);
-        setSatanActive(true);
-      } else {
-        setSatanActive(false);
-        setSyntaxActive(true);
-      }
-      return;
+    if (protocol === 'satan') {
+      setSyntaxActive(false);
+      setSatanActive(true);
+    } else {
+      setSatanActive(false);
+      setSyntaxActive(true);
     }
-    if (access === 'needs_pin') {
-      setPendingPinProtocol(protocol);
-      return;
-    }
-    showJarvisNotice(ACCESS_DENIED_MESSAGE);
   };
   const voiceInput = useVoiceInput((transcript) => {
     const spokenCmd = parseJarvisVoiceCommand(transcript);
     if (spokenCmd?.kind === 'call_satan') {
-      attemptOpenProtocol('satan');
+      openSecretProtocol('satan');
       return;
     }
     if (spokenCmd?.kind === 'call_syntax') {
-      attemptOpenProtocol('syntax');
+      openSecretProtocol('syntax');
       return;
     }
     setInput(transcript);
@@ -326,8 +310,7 @@ export function GptAstraView({
       speakingId !== null ||
       voiceInput.isListening ||
       satanActive ||
-      syntaxActive ||
-      pendingPinProtocol !== null,
+      syntaxActive,
     onUtterance: (transcript) => {
       allowSatanVoiceRef.current = true;
       void handleSubmitRef.current(transcript);
@@ -583,11 +566,11 @@ export function GptAstraView({
     const effectiveMode = overrideMode ?? mode;
     const trimmed = (overridePrompt ?? input).trim();
     if (trimmed.toLowerCase() === '/satan') {
-      attemptOpenProtocol('satan');
+      openSecretProtocol('satan');
       return;
     }
     if (trimmed.toLowerCase() === '/syntax') {
-      attemptOpenProtocol('syntax');
+      openSecretProtocol('syntax');
       return;
     }
     if ((!trimmed && attachments.length === 0) || loading || preparingMedia) return;
@@ -610,7 +593,7 @@ export function GptAstraView({
           if (!fromVoice) {
             return;
           }
-          attemptOpenProtocol('satan');
+          openSecretProtocol('satan');
           return;
         }
         if (cmd.kind === 'call_syntax') {
@@ -619,7 +602,7 @@ export function GptAstraView({
           if (!fromVoice) {
             return;
           }
-          attemptOpenProtocol('syntax');
+          openSecretProtocol('syntax');
           return;
         }
         if (cmd.kind === 'exit_satan') {
@@ -1732,21 +1715,6 @@ export function GptAstraView({
       )}
 
       {syntaxActive && <SyntaxOverdriveTerminal onExit={() => setSyntaxActive(false)} />}
-
-      {pendingPinProtocol && (
-        <OwnerPinModal
-          protocol={pendingPinProtocol}
-          onUnlock={(unlocked) => {
-            setPendingPinProtocol(null);
-            if (unlocked === 'satan') setSatanActive(true);
-            else setSyntaxActive(true);
-          }}
-          onCancel={() => {
-            setPendingPinProtocol(null);
-            showJarvisNotice(ACCESS_DENIED_MESSAGE);
-          }}
-        />
-      )}
     </div>
   );
 }
