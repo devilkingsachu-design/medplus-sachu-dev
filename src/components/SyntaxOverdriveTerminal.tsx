@@ -42,6 +42,19 @@ interface DeliberationTurn {
   keyLabel: string;
 }
 
+interface PreviewSearchItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  category?: string;
+  price?: number;
+  rating?: string;
+  meta?: string;
+  duration?: string;
+  emoji?: string;
+  description?: string;
+}
+
 interface SyntaxMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -59,7 +72,8 @@ const SYNTAX_MODEL = 'gemini-3.5-flash-lite';
 const SYNTAX_SINGLE_SYSTEM_PROMPT = `You are SYNTAX, an ultra-clean, zero-fluff engineering and strategic reasoning workspace.
 Rules:
 - Give a concise, high-signal explanation (2-5 crisp sentences or short bullets). No greetings, no filler.
-- When code is requested, include complete runnable code in a fenced code block (use a single self-contained \`\`\`html block for web UIs/games/tools so Live Preview works immediately).`;
+- When code is requested, include complete runnable code in a fenced code block (use a single self-contained \`\`\`html block for web UIs/games/tools so Live Preview works immediately).
+- For any interactive HTML app with a search bar, support live AI search by posting window.parent.postMessage({ type: 'SYNTAX_PREVIEW_SEARCH', requestId, appName, query }, '*') and listening for { type: 'SYNTAX_PREVIEW_RESULTS', requestId, appName, query, items } to render rich results with a loading shimmer.`;
 
 const ALPHA_TURN1_PROMPT = `You are SYNTAX-ALPHA (Lead Architect) in Turn 1 of a 4-turn (2-round) engineering deliberation with SYNTAX-OMEGA.
 Rules:
@@ -85,7 +99,7 @@ Output EXACTLY in this format:
 [FINAL_SUMMARY]:
 <2–4 crisp sentences summarizing the final solution or answer for the user. NO code blocks inside the summary text.>
 [CODE_BLOCKS]:
-<if code/UI/script is appropriate, place complete fenced code block(s) here — for HTML/CSS/JS tools or apps, output ONE complete self-contained fenced \`\`\`html code block. If no code is needed, leave empty.>`;
+<if code/UI/script is appropriate, place complete fenced code block(s) here — for HTML/CSS/JS tools or apps, output ONE complete self-contained fenced \`\`\`html code block. For apps with search bars, wire live AI search via window.parent.postMessage({ type: 'SYNTAX_PREVIEW_SEARCH', requestId, appName, query }, '*') and handle 'SYNTAX_PREVIEW_RESULTS' messages. If no code is needed, leave empty.>`;
 
 function nowTime(): string {
   return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -443,6 +457,164 @@ async function callGeminiWithFallback(params: {
   throw new Error(lastError);
 }
 
+function buildFallbackPreviewItems(appName: string, query: string): PreviewSearchItem[] {
+  const app = appName.toLowerCase();
+  const q = query.trim();
+  const cap = q.charAt(0).toUpperCase() + q.slice(1);
+
+  if (app.includes('amazon')) {
+    return [
+      { id: 'amz-f1', title: `${cap} Pro Series Edition`, subtitle: 'Top Brand', category: 'Electronics', price: 24999, rating: '4.6', meta: 'FREE delivery Tomorrow', emoji: '📦', description: `Bestselling ${q} with 1-year official warranty and fast Prime shipping.` },
+      { id: 'amz-f2', title: `${cap} Ultra Performance Pack`, subtitle: 'Prime Choice', category: 'Featured', price: 42999, rating: '4.7', meta: 'FREE delivery Thu', emoji: '⚡', description: `High-efficiency ${q} built for daily power users and creators.` },
+      { id: 'amz-f3', title: `${cap} Essential Value Model`, subtitle: 'Value Store', category: 'Deals', price: 8999, rating: '4.3', meta: 'FREE delivery Fri', emoji: '🛒', description: `Reliable everyday ${q} with great battery life and customer reviews.` },
+      { id: 'amz-f4', title: `${cap} Compact Travel Variant`, subtitle: 'Studio Gear', category: 'Trending', price: 14999, rating: '4.5', meta: 'FREE delivery Tomorrow', emoji: '✨', description: `Lightweight ${q} with durable finish and quick setup.` },
+      { id: 'amz-f5', title: `${cap} Max Flagship Bundle`, subtitle: 'Authorized Dealer', category: 'Featured', price: 68990, rating: '4.8', meta: 'FREE delivery Tomorrow', emoji: '🏆', description: `Flagship ${q} bundle with extended protection and accessories.` },
+      { id: 'amz-f6', title: `${cap} Starter Kit & Accessories`, subtitle: 'Official Store', category: 'Accessories', price: 2499, rating: '4.4', meta: 'FREE delivery Fri', emoji: '🎁', description: `Complete starter pack designed for ${q}.` },
+    ];
+  }
+  if (app.includes('youtube')) {
+    return [
+      { id: 'yt-f1', title: `${cap} — Full Breakdown & Highlights`, subtitle: `${cap} Official`, meta: '148K views', duration: '12:42', price: 9400, emoji: '🎬', description: `Deep dive covering everything trending about ${q}.` },
+      { id: 'yt-f2', title: `Best of ${cap} (2026 Edition)`, subtitle: 'Creator Hub', meta: '89K views', duration: '09:18', price: 6100, emoji: '🔥', description: `Top moments, tips, and live reactions around ${q}.` },
+      { id: 'yt-f3', title: `${cap} Live Setup & Walkthrough`, subtitle: 'Daily Pulse', meta: '42K views', duration: '15:05', price: 3200, emoji: '🎙️', description: `Step-by-step walkthrough featuring ${q} in action.` },
+      { id: 'yt-f4', title: `Why Everyone Is Watching ${cap}`, subtitle: 'Trend Radar', meta: '215K views', duration: '07:54', price: 15800, emoji: '⚡', description: `Fast-paced explainer on ${q} and what makes it stand out.` },
+      { id: 'yt-f5', title: `${cap} Q&A + Behind the Scenes`, subtitle: 'Studio Sessions', meta: '31K views', duration: '18:22', price: 2400, emoji: '🎧', description: `Unfiltered studio session talking all things ${q}.` },
+      { id: 'yt-f6', title: `${cap} Pro Tips in 6 Minutes`, subtitle: 'Quick Craft', meta: '64K views', duration: '06:11', price: 4900, emoji: '✨', description: `Practical shortcuts and highlights related to ${q}.` },
+    ];
+  }
+  if (app.includes('swiggy') || app.includes('zomato')) {
+    return [
+      { id: 'fd-f1', title: `Signature ${cap}`, subtitle: 'Royal Spice Kitchen', category: q, price: 289, rating: '4.6', meta: '24 mins', emoji: '🍛', description: `Freshly prepared ${q} cooked with aromatic house spices.` },
+      { id: 'fd-f2', title: `Classic ${cap} Combo`, subtitle: 'Urban Tandoor', category: q, price: 349, rating: '4.5', meta: '28 mins', emoji: '🍽️', description: `Generous ${q} combo served hot with sides and chutney.` },
+      { id: 'fd-f3', title: `Hyderabadi Style ${cap}`, subtitle: 'Nizam House', category: q, price: 319, rating: '4.7', meta: '30 mins', emoji: '🔥', description: `Slow-cooked ${q} layered with fragrant saffron and herbs.` },
+      { id: 'fd-f4', title: `Chef Special ${cap} Bowl`, subtitle: 'Spice Route Express', category: q, price: 259, rating: '4.4', meta: '22 mins', emoji: '🥣', description: `Quick single-serve ${q} bowl packed with bold flavor.` },
+      { id: 'fd-f5', title: `Family Pack ${cap}`, subtitle: 'Grand Feast', category: q, price: 699, rating: '4.6', meta: '35 mins', emoji: '🥘', description: `Serves 3–4 people with extra raita and warm bread.` },
+      { id: 'fd-f6', title: `Crispy ${cap} Platter`, subtitle: 'Street Grill Co.', category: q, price: 229, rating: '4.3', meta: '20 mins', emoji: '😋', description: `Street-style ${q} finished on high flame for smoky crunch.` },
+    ];
+  }
+  if (app.includes('netflix')) {
+    return [
+      { id: 'nf-f1', title: `${cap}: Origins`, subtitle: 'Series', category: 'Drama', rating: '97%', meta: '2026', emoji: '🎬', description: `Gripping new story centered around ${q}.` },
+      { id: 'nf-f2', title: `Beyond ${cap}`, subtitle: 'Film', category: 'Thriller', rating: '94%', meta: '2025', emoji: '🍿', description: `High-stakes thriller inspired by ${q}.` },
+      { id: 'nf-f3', title: `The ${cap} Chronicles`, subtitle: 'Series', category: 'Sci-Fi', rating: '92%', meta: '2024', emoji: '🌌', description: `Acclaimed limited series exploring ${q}.` },
+      { id: 'nf-f4', title: `Inside ${cap}`, subtitle: 'Documentary', category: 'Docs', rating: '95%', meta: '2026', emoji: '🎥', description: `Behind-the-scenes look at the world of ${q}.` },
+    ];
+  }
+  if (app.includes('spotify')) {
+    return [
+      { id: 'sp-f1', title: `${cap} (Midnight Mix)`, subtitle: 'Studio Collective', meta: '3:42', emoji: '🎵' },
+      { id: 'sp-f2', title: `${cap} Echoes`, subtitle: 'Nova Pulse', meta: '4:05', emoji: '🎧' },
+      { id: 'sp-f3', title: `Neon ${cap}`, subtitle: 'Synth Horizon', meta: '3:18', emoji: '🎶' },
+      { id: 'sp-f4', title: `${cap} Acoustic`, subtitle: 'Indie Sessions', meta: '3:54', emoji: '🎸' },
+    ];
+  }
+  if (app.includes('instagram')) {
+    return [
+      { id: 'ig-f1', title: `Late night ${q} mood ✨`, subtitle: 'daily.frames', price: 1420, emoji: '📸' },
+      { id: 'ig-f2', title: `Weekend catch-up featuring ${q}`, subtitle: 'urban.diary', price: 890, emoji: '🔥' },
+      { id: 'ig-f3', title: `Saved this ${q} shot for inspiration`, subtitle: 'minimal.lens', price: 2150, emoji: '✨' },
+      { id: 'ig-f4', title: `First look at ${q} today!`, subtitle: 'studio.reels', price: 640, emoji: '🎬' },
+    ];
+  }
+  return [
+    { id: 'gen-f1', title: `${cap} — Result 1`, subtitle: appName, meta: 'Updated now', emoji: '✨', description: `Relevant live result for "${q}" inside ${appName}.` },
+    { id: 'gen-f2', title: `${cap} — Result 2`, subtitle: appName, meta: 'Popular', emoji: '🔥', description: `Popular match tailored to "${q}".` },
+    { id: 'gen-f3', title: `${cap} — Result 3`, subtitle: appName, meta: 'Featured', emoji: '⚡', description: `Curated entry matching "${q}".` },
+    { id: 'gen-f4', title: `${cap} — Result 4`, subtitle: appName, meta: 'Trending', emoji: '📌', description: `Trending item related to "${q}".` },
+  ];
+}
+
+function getAppFieldGuidance(appName: string): string {
+  const app = appName.toLowerCase();
+  if (app.includes('amazon')) {
+    return `For Amazon: title=exact real product model name, subtitle=brand name, category=category label, price=realistic INR integer (e.g. 54990), rating=string like "4.5", meta=delivery string like "FREE delivery Tomorrow", description=concise real specs (RAM/storage/CPU/battery/display), emoji=single fitting emoji.`;
+  }
+  if (app.includes('youtube')) {
+    return `For YouTube: title=engaging realistic video title, subtitle=channel name, category=topic, price=numeric like count integer (e.g. 12400), meta=views string like "245K views", duration=timestamp like "11:42", description=2-line video summary, emoji=single fitting emoji.`;
+  }
+  if (app.includes('swiggy') || app.includes('zomato')) {
+    return `For ${appName}: title=exact dish name, subtitle=realistic restaurant name, category=cuisine or dish type, price=INR integer (e.g. 299), rating=string like "4.6", meta=delivery ETA like "26 mins", description=short appetizing description, emoji=single food emoji.`;
+  }
+  if (app.includes('netflix')) {
+    return `For Netflix: title=show or movie title, subtitle=Series/Film, category=genre, rating=match percent like "97%", meta=release year like "2025", description=1-sentence plot hook, emoji=single fitting emoji.`;
+  }
+  if (app.includes('spotify')) {
+    return `For Spotify: title=song title, subtitle=artist name, category=genre, meta=duration like "3:38", emoji=single music emoji.`;
+  }
+  if (app.includes('instagram')) {
+    return `For Instagram: title=short authentic caption, subtitle=creator_handle (no @), price=numeric likes integer (e.g. 1840), emoji=single fitting emoji.`;
+  }
+  return `Fill title, subtitle, category, price (optional number), rating (optional string), meta, duration (optional), emoji (single emoji), and description realistically for "${appName}".`;
+}
+
+async function fetchAiPreviewItems(appName: string, query: string): Promise<PreviewSearchItem[]> {
+  const cleanApp = (appName || 'App').trim();
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return buildFallbackPreviewItems(cleanApp, 'trending');
+
+  try {
+    const res = await callGeminiWithFallback({
+      preferKey: 'gemini',
+      temperature: 0.45,
+      systemInstruction: `You are a real-time JSON search results backend powering an interactive ${cleanApp} app preview.
+Return ONLY a raw JSON array of 8 to 10 realistic, detailed objects matching the user's exact query. No markdown fences, no commentary, no extra wrapper object.
+Every object must use these exact keys: id, title, subtitle, category, price, rating, meta, duration, emoji, description.
+${getAppFieldGuidance(cleanApp)}
+Never return an empty array.`,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `App: ${cleanApp}\nSearch query: "${cleanQuery}"\nReturn 8-10 realistic matching JSON items now.`,
+            },
+          ],
+        },
+      ],
+    });
+
+    const cleaned = res.text
+      .replace(/```json\s*/gi, '')
+      .replace(/```/g, '')
+      .trim();
+    const startIdx = cleaned.indexOf('[');
+    const endIdx = cleaned.lastIndexOf(']');
+    if (startIdx === -1 || endIdx <= startIdx) {
+      return buildFallbackPreviewItems(cleanApp, cleanQuery);
+    }
+
+    const parsed: unknown = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return buildFallbackPreviewItems(cleanApp, cleanQuery);
+    }
+
+    const normalized: PreviewSearchItem[] = parsed
+      .slice(0, 10)
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+      .map((raw, idx) => ({
+        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `${cleanApp.toLowerCase()}-${Date.now()}-${idx}`,
+        title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : `${cleanQuery} Item ${idx + 1}`,
+        subtitle: typeof raw.subtitle === 'string' ? raw.subtitle.trim() : cleanApp,
+        category: typeof raw.category === 'string' ? raw.category.trim() : undefined,
+        price: typeof raw.price === 'number' && Number.isFinite(raw.price) ? raw.price : undefined,
+        rating:
+          typeof raw.rating === 'string'
+            ? raw.rating.trim()
+            : typeof raw.rating === 'number'
+              ? String(raw.rating)
+              : undefined,
+        meta: typeof raw.meta === 'string' ? raw.meta.trim() : undefined,
+        duration: typeof raw.duration === 'string' ? raw.duration.trim() : undefined,
+        emoji: typeof raw.emoji === 'string' && raw.emoji.trim() ? raw.emoji.trim() : undefined,
+        description: typeof raw.description === 'string' ? raw.description.trim() : undefined,
+      }));
+
+    return normalized.length > 0 ? normalized : buildFallbackPreviewItems(cleanApp, cleanQuery);
+  } catch {
+    return buildFallbackPreviewItems(cleanApp, cleanQuery);
+  }
+}
+
 /**
  * Safe, zero-dependency syntax highlighter rendered strictly via React elements.
  */
@@ -593,6 +765,7 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   // Force crisp Android mobile display mode while SYNTAX is open; restore on exit
   useEffect(() => {
@@ -629,6 +802,51 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading, liveTurns.length]);
+
+  // Live AI Search & Interaction Bridge for full-screen Live Preview iframes
+  useEffect(() => {
+    if (!previewHtml) return;
+    let active = true;
+
+    const handlePreviewMessage = (event: MessageEvent) => {
+      const iframeWindow = previewIframeRef.current?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) return;
+
+      const data = event.data as {
+        type?: string;
+        requestId?: string;
+        appName?: string;
+        query?: string;
+      } | null;
+
+      if (!data || data.type !== 'SYNTAX_PREVIEW_SEARCH') return;
+
+      const query = typeof data.query === 'string' ? data.query.trim() : '';
+      const appName = typeof data.appName === 'string' && data.appName.trim() ? data.appName.trim() : 'App';
+      const requestId = typeof data.requestId === 'string' ? data.requestId : undefined;
+      if (!query) return;
+
+      void fetchAiPreviewItems(appName, query).then((items) => {
+        if (!active) return;
+        previewIframeRef.current?.contentWindow?.postMessage(
+          {
+            type: 'SYNTAX_PREVIEW_RESULTS',
+            requestId,
+            appName,
+            query,
+            items,
+          },
+          '*'
+        );
+      });
+    };
+
+    window.addEventListener('message', handlePreviewMessage);
+    return () => {
+      active = false;
+      window.removeEventListener('message', handlePreviewMessage);
+    };
+  }, [previewHtml]);
 
   const handleCopy = useCallback(async (id: string, text: string) => {
     try {
@@ -1367,6 +1585,7 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
           aria-label="Live App Preview"
         >
           <iframe
+            ref={previewIframeRef}
             title="SYNTAX Live App Preview"
             sandbox="allow-scripts allow-forms"
             srcDoc={previewHtml}
