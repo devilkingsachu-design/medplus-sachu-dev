@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Anchor,
   ExternalLink,
+  Flame,
   Globe2,
   Loader2,
   Plane,
   Radio,
+  Satellite,
   Sparkles,
   Terminal,
   TrainFront,
@@ -25,6 +28,14 @@ import {
   type TrainStation,
 } from '../utils/satanRadarTypes';
 import { SatanEarthGlobe3D } from './SatanEarthGlobe3D';
+import { SatanNodeTelemetryStrip } from './SatanNodeTelemetryStrip';
+import { SatanCipherVault } from './SatanCipherVault';
+import {
+  type AisVessel,
+  type SatellitePass,
+  scanBayOfBengalVessels,
+  scanSatellitesLive,
+} from '../utils/satanProModules';
 
 interface SatanOverdriveTerminalProps {
   muted: boolean;
@@ -34,7 +45,7 @@ interface SatanOverdriveTerminalProps {
 }
 
 type OverdrivePhase = 'intro' | 'terminal';
-type TerminalTab = 'flights' | 'trains';
+type TerminalTab = 'flights' | 'trains' | 'ships' | 'satellites' | 'cipher';
 
 interface LogEntry {
   id: string;
@@ -44,7 +55,7 @@ interface LogEntry {
 }
 
 interface EarthModalTarget {
-  kind: 'flight' | 'station';
+  kind: 'flight' | 'station' | 'ship' | 'satellite';
   title: string;
   subtitle: string;
   lat: number;
@@ -106,6 +117,7 @@ export function SatanOverdriveTerminal({
     lon: DEFAULT_CHENNAI_COORDS.lon,
     label: DEFAULT_CHENNAI_COORDS.label,
   });
+  const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
 
   // Live Flights state (never displays a fatal network error thanks to multi-source + local fallback)
   const [flights, setFlights] = useState<LiveFlight[]>([]);
@@ -120,6 +132,13 @@ export function SatanOverdriveTerminal({
   const [trainRoute, setTrainRoute] = useState<TrainRouteIntel | null>(null);
   const [trainLoading, setTrainLoading] = useState(false);
   const [trainError, setTrainError] = useState<string | null>(null);
+
+  // Module 1: Maritime AIS Ships state
+  const [vessels, setVessels] = useState<AisVessel[]>([]);
+
+  // Module 2: Overhead Satellites & ISS state
+  const [satellites, setSatellites] = useState<SatellitePass[]>([]);
+  const [satLoading, setSatLoading] = useState(false);
 
   // Compact on-demand 3D Earth Modal (hidden by default so full background shines through)
   const [earthModal, setEarthModal] = useState<EarthModalTarget | null>(null);
@@ -247,6 +266,9 @@ export function SatanOverdriveTerminal({
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           window.clearTimeout(timer);
+          if (Number.isFinite(pos.coords.accuracy)) {
+            setGpsAccuracyM(pos.coords.accuracy);
+          }
           done({
             lat: Number(pos.coords.latitude.toFixed(5)),
             lon: Number(pos.coords.longitude.toFixed(5)),
@@ -470,6 +492,30 @@ export function SatanOverdriveTerminal({
     [pushLog, trainQuery]
   );
 
+  const handleScanShips = useCallback(() => {
+    setActiveTab('ships');
+    const list = scanBayOfBengalVessels(centerCoords.lat, centerCoords.lon);
+    setVessels(list);
+    pushLog(`AIS SWEEP: ${list.length} VESSELS OFF CHENNAI PORT / BAY OF BENGAL.`, 'accent');
+  }, [centerCoords.lat, centerCoords.lon, pushLog]);
+
+  const handleScanSatellites = useCallback(async () => {
+    setActiveTab('satellites');
+    setSatLoading(true);
+    pushLog('QUERYING WHERETHEISS.AT + ISRO / STARLINK EPHEMERIS...', 'info');
+    try {
+      const list = await scanSatellitesLive(centerCoords.lat, centerCoords.lon);
+      setSatellites(list);
+      const iss = list.find((s) => s.noradId === '25544');
+      pushLog(
+        `ORBITAL LOCK: ${list.length} BODIES TRACKED (${iss?.isLiveApi ? 'LIVE ISS API' : 'LOCAL EPHEMERIS'}).`,
+        'accent'
+      );
+    } finally {
+      setSatLoading(false);
+    }
+  }, [centerCoords.lat, centerCoords.lon, pushLog]);
+
   const handleCliSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const raw = cliInput.trim();
@@ -480,6 +526,19 @@ export function SatanOverdriveTerminal({
 
     if (lower === 'exit' || lower === 'quit' || lower === 'ask ai' || lower.includes('exit satan')) {
       onExit();
+      return;
+    }
+    if (lower.includes('ship') || lower.includes('vessel') || lower.includes('ais') || lower.includes('maritime')) {
+      handleScanShips();
+      return;
+    }
+    if (lower.includes('sat') || lower.includes('iss') || lower.includes('starlink') || lower.includes('orbit')) {
+      void handleScanSatellites();
+      return;
+    }
+    if (lower.includes('cipher') || lower.includes('vault') || lower.includes('encrypt')) {
+      setActiveTab('cipher');
+      pushLog('AES-256-GCM CIPHER VAULT MOUNTED.', 'accent');
       return;
     }
     if (lower.includes('scan') || lower.includes('flight') || lower.includes('radar')) {
@@ -500,7 +559,7 @@ export function SatanOverdriveTerminal({
       void handleTrackTrain(raw);
       return;
     }
-    pushLog('COMMANDS: scan flights | track <train #/name> | ask AI | exit', 'info');
+    pushLog('COMMANDS: scan flights | scan ships | scan satellites | track <train> | cipher | ask AI | exit', 'info');
   };
 
   // =========================================================================
@@ -667,82 +726,18 @@ export function SatanOverdriveTerminal({
                 EXIT
               </button>
             </div>
+
+            {/* Module 5: Live Local Node Hardware & RF Signal Telemetry Strip */}
+            <div className="w-full pt-1 border-t border-white/10">
+              <SatanNodeTelemetryStrip gpsAccuracyM={gpsAccuracyM} />
+            </div>
           </header>
 
           {/* Main Borderless Workspace — sits directly over full-bleed /images/satan-bg.jpg */}
           <main className="relative z-10 flex-1 min-h-0 flex flex-col px-4 sm:px-6 pt-3 pb-1 max-w-4xl w-full mx-auto overflow-hidden">
-            {/* Tab & Action Row */}
+            {/* CENTER-MIDDLE COMMAND / SEARCH BAR + COMPACT MODULE SWITCHER PILLS */}
             <div
-              className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b shrink-0"
-              style={{ borderColor: subtleDivider }}
-            >
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('flights')}
-                  className="inline-flex items-center gap-1.5 pb-1 text-xs font-bold uppercase tracking-[0.14em] border-b-2 transition-colors cursor-pointer"
-                  style={{
-                    color: titleHex,
-                    textShadow: titleShadow,
-                    borderColor: activeTab === 'flights' ? titleHex : 'transparent',
-                    opacity: activeTab === 'flights' ? 1 : 0.65,
-                  }}
-                >
-                  <Plane className="w-3.5 h-3.5" />
-                  Flights ({flights.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('trains')}
-                  className="inline-flex items-center gap-1.5 pb-1 text-xs font-bold uppercase tracking-[0.14em] border-b-2 transition-colors cursor-pointer"
-                  style={{
-                    color: titleHex,
-                    textShadow: titleShadow,
-                    borderColor: activeTab === 'trains' ? titleHex : 'transparent',
-                    opacity: activeTab === 'trains' ? 1 : 0.65,
-                  }}
-                >
-                  <TrainFront className="w-3.5 h-3.5" />
-                  Trains
-                </button>
-              </div>
-
-              {activeTab === 'flights' && (
-                <div className="flex items-center gap-3">
-                  {flightSource && (
-                    <span
-                      className="text-[10px] uppercase tracking-[0.12em] hidden sm:inline"
-                      style={{ color: dataHex, textShadow: dataShadow }}
-                    >
-                      {formatSourceLabel(flightSource)}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleScanFlights()}
-                    disabled={flightsLoading}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase tracking-[0.12em] border-b transition-opacity hover:opacity-80 disabled:opacity-50 cursor-pointer"
-                    style={{
-                      color: titleHex,
-                      textShadow: titleShadow,
-                      borderColor: titleHex,
-                      backgroundColor: activeTint,
-                    }}
-                  >
-                    {flightsLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Radio className="w-3.5 h-3.5" />
-                    )}
-                    {flightsLoading ? 'Scanning...' : '✈️ Scan Nearby Flights'}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* CENTER-MIDDLE COMMAND / SEARCH BAR (thumb-friendly, above scrolling results) */}
-            <div
-              className="py-3 border-b space-y-2 shrink-0"
+              className="py-2.5 border-b space-y-2.5 shrink-0"
               style={{ borderColor: subtleDivider }}
             >
               <form
@@ -757,7 +752,7 @@ export function SatanOverdriveTerminal({
                   type="text"
                   value={cliInput}
                   onChange={(e) => setCliInput(e.target.value)}
-                  placeholder="scan flights | track 12675 | ask AI"
+                  placeholder="scan flights | scan ships | scan satellites | track 12675 | cipher"
                   className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm placeholder:text-white/45 focus:outline-none"
                   style={{ color: dataHex, textShadow: dataShadow }}
                   aria-label="Satan Overdrive terminal command input"
@@ -771,31 +766,98 @@ export function SatanOverdriveTerminal({
                 </button>
               </form>
 
-              <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em]">
-                <button
-                  type="button"
-                  onClick={() => void handleScanFlights()}
-                  className="px-2.5 py-1 border-b border-[#00ff41]/55 text-[#00ff41] hover:bg-[#00ff41]/10 transition-colors cursor-pointer"
-                  style={{ textShadow: dataShadow }}
-                >
-                  scan flights
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleTrackTrain('12675 Kovai Express Chennai Central to Coimbatore')}
-                  className="px-2.5 py-1 border-b border-[#00ff41]/55 text-[#00ff41] hover:bg-[#00ff41]/10 transition-colors cursor-pointer"
-                  style={{ textShadow: dataShadow }}
-                >
-                  track 12675
-                </button>
-                <button
-                  type="button"
-                  onClick={onExit}
-                  className="px-2.5 py-1 border-b border-[#ff1e1e]/70 text-[#ff1e1e] hover:bg-[#ff1e1e]/10 transition-colors cursor-pointer"
-                  style={{ textShadow: titleShadow }}
-                >
-                  ask AI
-                </button>
+              {/* Compact Borderless Module Switcher Pills: FLIGHTS | TRAINS | SHIPS | SATELLITES | CIPHER */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-bold uppercase tracking-[0.12em]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('flights')}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    style={{
+                      color: activeTab === 'flights' ? titleHex : dataHex,
+                      textShadow: activeTab === 'flights' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'flights' ? titleHex : 'transparent',
+                      opacity: activeTab === 'flights' ? 1 : 0.75,
+                    }}
+                  >
+                    <Plane className="w-3.5 h-3.5" /> FLIGHTS ({flights.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('trains')}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    style={{
+                      color: activeTab === 'trains' ? titleHex : dataHex,
+                      textShadow: activeTab === 'trains' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'trains' ? titleHex : 'transparent',
+                      opacity: activeTab === 'trains' ? 1 : 0.75,
+                    }}
+                  >
+                    <TrainFront className="w-3.5 h-3.5" /> TRAINS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScanShips()}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    style={{
+                      color: activeTab === 'ships' ? titleHex : dataHex,
+                      textShadow: activeTab === 'ships' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'ships' ? titleHex : 'transparent',
+                      opacity: activeTab === 'ships' ? 1 : 0.75,
+                    }}
+                  >
+                    <Anchor className="w-3.5 h-3.5" /> SHIPS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleScanSatellites()}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    style={{
+                      color: activeTab === 'satellites' ? titleHex : dataHex,
+                      textShadow: activeTab === 'satellites' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'satellites' ? titleHex : 'transparent',
+                      opacity: activeTab === 'satellites' ? 1 : 0.75,
+                    }}
+                  >
+                    <Satellite className="w-3.5 h-3.5" /> SATELLITES
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('cipher')}
+                    className="inline-flex items-center gap-1 pb-0.5 border-b-2 transition-opacity hover:opacity-100 cursor-pointer"
+                    style={{
+                      color: activeTab === 'cipher' ? titleHex : dataHex,
+                      textShadow: activeTab === 'cipher' ? titleShadow : dataShadow,
+                      borderColor: activeTab === 'cipher' ? titleHex : 'transparent',
+                      opacity: activeTab === 'cipher' ? 1 : 0.75,
+                    }}
+                  >
+                    <Flame className="w-3.5 h-3.5" /> CIPHER
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em]">
+                  {activeTab === 'flights' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleScanFlights()}
+                      disabled={flightsLoading}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 border-b hover:opacity-80 disabled:opacity-50 cursor-pointer"
+                      style={{ color: titleHex, borderColor: titleHex, textShadow: titleShadow, backgroundColor: activeTint }}
+                    >
+                      {flightsLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
+                      {flightsLoading ? 'Scanning...' : 'Rescan'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onExit}
+                    className="px-2 py-0.5 border-b border-[#ff1e1e]/70 text-[#ff1e1e] hover:bg-[#ff1e1e]/10 transition-colors cursor-pointer"
+                    style={{ textShadow: titleShadow }}
+                  >
+                    ask AI
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -961,7 +1023,7 @@ export function SatanOverdriveTerminal({
                     <p className="text-xs opacity-85 text-amber-300">{breakdownError}</p>
                   )}
                 </>
-              ) : (
+              ) : activeTab === 'trains' ? (
                 /* BORDERLESS INDIAN RAILWAYS ROUTE INTEL */
                 <div className="space-y-3">
                   <form
@@ -1102,6 +1164,181 @@ export function SatanOverdriveTerminal({
                     </div>
                   )}
                 </div>
+              ) : activeTab === 'ships' ? (
+                /* MODULE 1: MARITIME SHIP & BAY OF BENGAL AIS VESSEL RADAR */
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b" style={{ borderColor: subtleDivider }}>
+                    <span className="text-xs font-bold uppercase tracking-[0.14em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                      ⚓ Bay of Bengal / Chennai Port AIS ({vessels.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleScanShips}
+                      className="text-[10px] font-bold uppercase tracking-[0.12em] underline underline-offset-4 cursor-pointer"
+                      style={{ color: titleHex, textShadow: titleShadow }}
+                    >
+                      Refresh AIS
+                    </button>
+                  </div>
+
+                  <div className="divide-y" style={{ borderColor: subtleDivider }}>
+                    {vessels.map((vessel) => {
+                      const earthUrl = buildGoogleEarth3dUrl(vessel.latitude, vessel.longitude, 150, vessel.headingDeg, 1200);
+                      return (
+                        <article
+                          key={vessel.mmsi}
+                          className="py-2.5 space-y-1 hover:bg-black/25 px-1"
+                          style={{ borderColor: subtleDivider }}
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <div className="flex flex-wrap items-baseline gap-2.5">
+                              <span className="text-sm font-bold tracking-[0.12em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                                {vessel.name}
+                              </span>
+                              <span className="text-[10px] uppercase opacity-90">
+                                MMSI {vessel.mmsi}
+                              </span>
+                              <span className="text-[11px]">{vessel.vesselType}</span>
+                            </div>
+                            <span className="text-[10px] font-bold uppercase" style={{ color: titleHex, textShadow: titleShadow }}>
+                              {vessel.flag}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                            <span>SPD {vessel.speedKnots} kn</span>
+                            <span>HDG {vessel.headingDeg}° {headingToCardinal(vessel.headingDeg)}</span>
+                            <span>POS {vessel.latitude.toFixed(4)}, {vessel.longitude.toFixed(4)}</span>
+                            <span>DIST {vessel.distanceKm} km</span>
+                            <span>{vessel.status}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 pt-0.5 text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openEarthModal({
+                                  kind: 'ship',
+                                  title: `${vessel.name} (${vessel.vesselType})`,
+                                  subtitle: `MMSI ${vessel.mmsi} · ${vessel.speedKnots} kn · HDG ${vessel.headingDeg}°`,
+                                  lat: vessel.latitude,
+                                  lon: vessel.longitude,
+                                  altM: 150,
+                                  headingDeg: vessel.headingDeg,
+                                  distM: 1200,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                            >
+                              <Globe2 className="w-3 h-3" /> 🌍 3D Earth
+                            </button>
+                            <a
+                              href={earthUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                            >
+                              Google Earth 3D <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                            <span className="opacity-80" style={{ color: dataHex, textShadow: dataShadow }}>
+                              DEST {vessel.destination}
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : activeTab === 'satellites' ? (
+                /* MODULE 2: OVERHEAD SATELLITE & ISS ORBITAL TRACKER */
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b" style={{ borderColor: subtleDivider }}>
+                    <span className="text-xs font-bold uppercase tracking-[0.14em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                      🛰️ Live ISS + ISRO / Starlink Passes ({satellites.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleScanSatellites()}
+                      disabled={satLoading}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.12em] underline underline-offset-4 disabled:opacity-50 cursor-pointer"
+                      style={{ color: titleHex, textShadow: titleShadow }}
+                    >
+                      {satLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {satLoading ? 'Updating...' : 'Refresh Orbits'}
+                    </button>
+                  </div>
+
+                  <div className="divide-y" style={{ borderColor: subtleDivider }}>
+                    {satellites.map((sat) => {
+                      const earthUrl = buildGoogleEarth3dUrl(
+                        sat.latitude,
+                        sat.longitude,
+                        Math.min(2000000, Math.round(sat.altitudeKm * 1000)),
+                        0,
+                        Math.min(8000000, Math.round(sat.altitudeKm * 2500))
+                      );
+                      return (
+                        <article
+                          key={sat.noradId}
+                          className="py-2.5 space-y-1 hover:bg-black/25 px-1"
+                          style={{ borderColor: subtleDivider }}
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <div className="flex flex-wrap items-baseline gap-2.5">
+                              <span className="text-sm font-bold tracking-[0.12em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                                {sat.name}
+                              </span>
+                              <span className="text-[10px] uppercase opacity-90">
+                                NORAD {sat.noradId}
+                              </span>
+                              <span className="text-[10px] uppercase opacity-80">
+                                {sat.agency}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-bold uppercase" style={{ color: titleHex, textShadow: titleShadow }}>
+                              {sat.isLiveApi ? 'LIVE API' : 'EPHEMERIS'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                            <span>ALT {sat.altitudeKm.toLocaleString()} km</span>
+                            <span>VEL {sat.velocityKmh.toLocaleString()} km/h</span>
+                            <span>ELEV {sat.elevationDeg}°</span>
+                            <span>SUB {sat.latitude.toFixed(2)}°, {sat.longitude.toFixed(2)}°</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 pt-0.5 text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: titleHex, textShadow: titleShadow }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openEarthModal({
+                                  kind: 'satellite',
+                                  title: `${sat.name} (NORAD ${sat.noradId})`,
+                                  subtitle: `ALT ${sat.altitudeKm} km · VEL ${sat.velocityKmh.toLocaleString()} km/h · ELEV ${sat.elevationDeg}°`,
+                                  lat: sat.latitude,
+                                  lon: sat.longitude,
+                                  altM: Math.round(sat.altitudeKm * 1000),
+                                  headingDeg: 0,
+                                  distM: Math.round(Math.min(6000000, sat.altitudeKm * 2200)),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                            >
+                              <Globe2 className="w-3 h-3" /> 🌍 3D Earth Lock
+                            </button>
+                            <a
+                              href={earthUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                            >
+                              Google Earth 3D <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                /* MODULE 6: AES-256 ENCRYPTED SELF-DESTRUCTING CIPHER VAULT */
+                <SatanCipherVault onLog={pushLog} />
               )}
             </div>
 
