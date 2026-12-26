@@ -254,6 +254,22 @@
   animation: satan-lightning 5s linear 1 forwards;
 }
 
+@keyframes satan-bg-breathe {
+  0%, 100% {
+    transform: scale(1.0);
+    filter: brightness(1.0) contrast(1.08);
+  }
+  50% {
+    transform: scale(1.04);
+    filter: brightness(1.12) contrast(1.16);
+  }
+}
+
+.satan-bg-breathe {
+  animation: satan-bg-breathe 8.5s ease-in-out infinite;
+  will-change: transform, filter;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -263,7 +279,8 @@
   .ultron-eye-wakeup,
   .medplus-telemetry-pulse,
   .medplus-telemetry-dot,
-  .satan-lightning-flash {
+  .satan-lightning-flash,
+  .satan-bg-breathe {
     animation: none !important;
   }
 }

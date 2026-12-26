@@ -7,7 +7,6 @@ import {
   Plane,
   Radio,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   Terminal,
   TrainFront,
@@ -15,6 +14,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { SatanStormSmokeCanvas, type SatanRevealPhase } from './SatanStormSmokeCanvas';
 import {
   buildGoogleEarth3dUrl,
   CHENNAI_QUICK_TRAINS,
@@ -39,7 +39,6 @@ interface SatanOverdriveTerminalProps {
   skipIntro?: boolean;
 }
 
-type BootPhase = 'blackout' | 'storm' | 'terminal';
 type TerminalTab = 'flights' | 'trains';
 
 interface LogEntry {
@@ -59,7 +58,7 @@ export function SatanOverdriveTerminal({
   onExit,
   skipIntro = false,
 }: SatanOverdriveTerminalProps) {
-  const [phase, setPhase] = useState<BootPhase>(skipIntro ? 'terminal' : 'blackout');
+  const [phase, setPhase] = useState<SatanRevealPhase>(skipIntro ? 'terminal' : 'blackout');
   const [theme, setTheme] = useState<SatanTerminalTheme>('green');
   const [activeTab, setActiveTab] = useState<TerminalTab>('flights');
 
@@ -114,20 +113,25 @@ export function SatanOverdriveTerminal({
     setFocusTarget({ lat, lon, nonce: focusNonceRef.current });
   }, []);
 
-  // 2.0s Blackout -> 5.0s Thunderstorm -> Hacker Terminal sequence
+  // Stage 1 (0-2.0s): Blackout -> Stage 2 (2.0-4.5s): Thunderstorm + eyes only ->
+  // Stage 3 (4.5-7.0s): Crimson smoke + full image reveal -> Terminal HUD
   useEffect(() => {
     if (skipIntro) return;
     playSatanBootSequenceAudio(muted);
 
-    const tStorm = window.setTimeout(() => {
-      setPhase('storm');
+    const tEyesStorm = window.setTimeout(() => {
+      setPhase('eyes-storm');
     }, 2000);
+    const tSmokeReveal = window.setTimeout(() => {
+      setPhase('smoke-reveal');
+    }, 4500);
     const tReady = window.setTimeout(() => {
       setPhase('terminal');
     }, 7000);
 
     return () => {
-      window.clearTimeout(tStorm);
+      window.clearTimeout(tEyesStorm);
+      window.clearTimeout(tSmokeReveal);
       window.clearTimeout(tReady);
       stopSatanOverdriveAudio();
     };
@@ -332,86 +336,112 @@ export function SatanOverdriveTerminal({
   };
 
   // =========================================================================
-  // PHASE 1 & 2: 2.0s BLACKOUT -> 5.0s THUNDERSTORM INTRO
+  // UNIFIED MULTI-STAGE REVEAL + HACKER TERMINAL HUD
+  // Persistent mount prevents flicker so clip-path, opacity & smoke flow smoothly
   // =========================================================================
-  if (phase !== 'terminal') {
-    return (
-      <div className="fixed inset-0 z-50 bg-[#000000] flex flex-col items-center justify-center font-mono select-none overflow-hidden">
-        {/* Lightning flash overlay during 5s storm */}
-        {phase === 'storm' && (
-          <div
-            className="satan-lightning-flash pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(circle at 50% 30%, rgba(255,255,255,0.92), rgba(255,30,30,0.45) 42%, rgba(0,0,0,0) 78%)',
-            }}
-          />
-        )}
-        <div className="satan-crt-scanlines pointer-events-none absolute inset-0 opacity-70" />
+  const bgRevealStyle: React.CSSProperties =
+    phase === 'blackout'
+      ? {
+          objectPosition: '50% 41%',
+          opacity: 0,
+          clipPath: 'ellipse(14% 5% at 49% 41%)',
+          filter: 'brightness(1.4) contrast(1.3)',
+          transition: 'none',
+        }
+      : phase === 'eyes-storm'
+        ? {
+            objectPosition: '50% 41%',
+            opacity: 1,
+            clipPath: 'ellipse(14% 5% at 49% 41%)',
+            filter: 'brightness(1.4) contrast(1.3)',
+            transition: 'opacity 380ms ease-out',
+          }
+        : phase === 'smoke-reveal'
+          ? {
+              objectPosition: '50% 41%',
+              opacity: 0.92,
+              clipPath: 'ellipse(150% 150% at 49% 41%)',
+              filter: 'brightness(1.12) contrast(1.18)',
+              transition:
+                'clip-path 2500ms ease-out, opacity 2200ms ease-out, filter 2500ms ease-out',
+            }
+          : {
+              objectPosition: '50% 41%',
+              opacity: 0.45,
+              clipPath: 'ellipse(150% 150% at 49% 41%)',
+              transition: 'opacity 900ms ease-out',
+            };
 
-        <div className="relative z-10 flex flex-col items-center gap-4 px-6 text-center">
-          <ShieldAlert
-            className="w-12 h-12"
-            style={{
-              color: phase === 'storm' ? '#ff1e1e' : '#3b0a0a',
-              filter: phase === 'storm' ? 'drop-shadow(0 0 18px #ff1e1e)' : 'none',
-            }}
-          />
-          <div
-            className="text-lg sm:text-2xl font-bold tracking-[0.34em] uppercase"
-            style={{
-              color: phase === 'storm' ? '#ff1e1e' : '#551212',
-              textShadow: phase === 'storm' ? '0 0 22px rgba(255,30,30,0.9)' : 'none',
-            }}
-          >
-            {phase === 'blackout' ? 'BLACKOUT ENGAGED' : 'SATAN OVERDRIVE'}
-          </div>
-          <p className="text-xs tracking-[0.2em] uppercase text-red-400/75">
-            {phase === 'blackout'
-              ? 'SEVERING STANDARD INTERFACE... [2.0S]'
-              : 'THUNDERSTORM PROTOCOL ACTIVE // MOUNTING HACKER TERMINAL'}
-          </p>
-          <button
-            type="button"
-            onClick={skipBootSequence}
-            className="mt-4 px-4 py-1.5 rounded border border-red-500/60 bg-black text-[11px] tracking-[0.2em] uppercase text-red-400 hover:bg-red-950/50 transition-colors cursor-pointer"
-          >
-            Skip Intro →
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // PHASE 3: PITCH-BLACK HACKER TERMINAL HUD
-  // =========================================================================
   return (
     <div
       className="fixed inset-0 z-50 bg-[#000000] font-mono flex flex-col overflow-hidden"
       style={{ color: accentHex }}
     >
-      {/* Subtle optional user-uploaded /images/satan-bg.jpg at opacity 0.22 (gracefully silent if absent) */}
-      <div
-        className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat"
-        style={{
-          backgroundImage: 'url(/images/satan-bg.jpg)',
-          opacity: 0.22,
-        }}
+      {/* Layer 1: Attached horned crimson-smoke figure — eyes emerge first, zero separate eye overlays */}
+      <img
+        src="/images/satan-bg.jpg"
+        alt=""
         aria-hidden="true"
+        className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover ${
+          phase === 'terminal' ? 'satan-bg-breathe' : ''
+        }`}
+        style={bgRevealStyle}
       />
-      {/* Pure dark vignette + CRT scanlines */}
+
+      {/* Layer 2: HTML5 2D Canvas thunderstorm lightning & swirling crimson smoke */}
+      <SatanStormSmokeCanvas phase={phase} className="z-[1]" />
+
+      {/* Layer 3: Radial dark vignette + CRT scanlines */}
       <div
-        className="pointer-events-none absolute inset-0"
+        className="pointer-events-none absolute inset-0 z-[2]"
         style={{
           background:
-            theme === 'green'
-              ? 'radial-gradient(circle at 50% 40%, rgba(0,25,8,0.45), rgba(0,0,0,0.92) 78%)'
-              : 'radial-gradient(circle at 50% 40%, rgba(35,0,0,0.48), rgba(0,0,0,0.93) 78%)',
+            phase === 'terminal'
+              ? theme === 'green'
+                ? 'radial-gradient(circle at 50% 41%, rgba(0,22,7,0.34), rgba(0,0,0,0.88) 80%)'
+                : 'radial-gradient(circle at 50% 41%, rgba(32,0,0,0.36), rgba(0,0,0,0.90) 80%)'
+              : phase === 'smoke-reveal'
+                ? 'radial-gradient(circle at 50% 41%, rgba(0,0,0,0), rgba(0,0,0,0.52) 82%)'
+                : 'radial-gradient(circle at 50% 41%, rgba(0,0,0,0), rgba(0,0,0,0.72) 78%)',
+          transition: 'background 900ms ease-out',
         }}
         aria-hidden="true"
       />
-      <div className="satan-crt-scanlines pointer-events-none absolute inset-0 opacity-65" aria-hidden="true" />
+      <div
+        className="satan-crt-scanlines pointer-events-none absolute inset-0 z-[3]"
+        style={{ opacity: phase === 'terminal' ? 0.65 : 0.3 }}
+        aria-hidden="true"
+      />
+
+      {/* Layer 4 (Stages 1–3): Unobstructed image reveal with minimal bottom skip control */}
+      {phase !== 'terminal' && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-8 z-10 flex flex-col items-center gap-3 px-4 select-none">
+          <div
+            className="text-[11px] font-bold tracking-[0.34em] uppercase"
+            style={{
+              color: phase === 'blackout' ? 'rgba(180,25,25,0.65)' : 'rgba(255,65,45,0.9)',
+              textShadow: phase === 'blackout' ? 'none' : '0 0 16px rgba(255,30,30,0.85)',
+            }}
+          >
+            {phase === 'blackout'
+              ? 'BLACKOUT'
+              : phase === 'eyes-storm'
+                ? 'THUNDERSTORM'
+                : 'AWAKENING'}
+          </div>
+          <button
+            type="button"
+            onClick={skipBootSequence}
+            className="pointer-events-auto px-4 py-1.5 rounded border border-red-500/60 bg-black/80 text-[11px] tracking-[0.2em] uppercase text-red-400 hover:bg-red-950/60 transition-colors cursor-pointer"
+          >
+            Skip Intro →
+          </button>
+        </div>
+      )}
+
+      {/* Layer 5 (Stage 4): Pitch-Black Hacker Terminal HUD */}
+      {phase === 'terminal' && (
+        <>
 
       {/* TOP HACKER HUD BAR */}
       <header
@@ -970,6 +1000,8 @@ export function SatanOverdriveTerminal({
           Run
         </button>
       </form>
+        </>
+      )}
     </div>
   );
 }

@@ -1,7 +1,8 @@
 /**
- * Procedural Web Audio API sound engine for the "Call Satan" Overdrive sequence:
- * - 0.0s -> 2.0s: deep sub-bass power-down blackout drop into silence
- * - 2.0s -> 7.0s: 5-second procedural thunderstorm (rolling low-pass noise + thunder claps + rainbed)
+ * Procedural Web Audio API sound engine for the 3-stage "Call Satan" Overdrive sequence:
+ * - Stage 1 (0.0s -> 2.0s): Deep 45Hz sub-bass rumble in pure pitch-black darkness
+ * - Stage 2 (2.0s -> 4.5s): Sharp lightning cracks + rolling thunderclap audio as ONLY the eyes appear
+ * - Stage 3 (4.5s -> 7.0s): Deep swirling wind / crimson smoke rumble as the full silhouette emerges
  * Zero external audio files required.
  */
 
@@ -12,12 +13,11 @@ function createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer 
   const length = Math.floor(ctx.sampleRate * durationSec);
   const buf = ctx.createBuffer(1, length, ctx.sampleRate);
   const data = buf.getChannelData(0);
-  // Soft brown-ish pink noise for rich organic thunder & rain
   let last = 0;
   for (let i = 0; i < length; i++) {
     const white = Math.random() * 2 - 1;
     last = (last + 0.04 * white) / 1.04;
-    data[i] = last * 3.1 + white * 0.14;
+    data[i] = last * 3.2 + white * 0.14;
   }
   return buf;
 }
@@ -43,7 +43,9 @@ export function playSatanBootSequenceAudio(muted: boolean): void {
   if (muted) return;
 
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
     const ctx = new AudioCtx();
@@ -54,54 +56,67 @@ export function playSatanBootSequenceAudio(muted: boolean): void {
 
     const now = ctx.currentTime;
     const master = ctx.createGain();
-    master.gain.setValueAtTime(0.42, now);
+    master.gain.setValueAtTime(0.46, now);
     master.connect(ctx.destination);
 
-    // 1) 0.0s -> 2.0s: Blackout sub-bass power-down drop
-    const dropOsc = ctx.createOscillator();
-    const dropGain = ctx.createGain();
-    dropOsc.type = 'sawtooth';
-    dropOsc.frequency.setValueAtTime(112, now);
-    dropOsc.frequency.exponentialRampToValueAtTime(24, now + 1.55);
+    // STAGE 1 (0.0s -> 2.0s+): Low 45Hz sub-bass rumble
+    const subOsc = ctx.createOscillator();
+    const subHarm = ctx.createOscillator();
+    const subFilter = ctx.createBiquadFilter();
+    const subGain = ctx.createGain();
 
-    const dropFilter = ctx.createBiquadFilter();
-    dropFilter.type = 'lowpass';
-    dropFilter.frequency.setValueAtTime(320, now);
-    dropFilter.frequency.exponentialRampToValueAtTime(55, now + 1.6);
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(45, now);
+    subOsc.frequency.linearRampToValueAtTime(42, now + 2.0);
+    subOsc.frequency.linearRampToValueAtTime(48, now + 4.5);
+    subOsc.frequency.exponentialRampToValueAtTime(34, now + 7.2);
 
-    dropGain.gain.setValueAtTime(0.001, now);
-    dropGain.gain.linearRampToValueAtTime(0.55, now + 0.08);
-    dropGain.gain.exponentialRampToValueAtTime(0.001, now + 1.85);
+    subHarm.type = 'sawtooth';
+    subHarm.frequency.setValueAtTime(45, now);
 
-    dropOsc.connect(dropFilter);
-    dropFilter.connect(dropGain);
-    dropGain.connect(master);
-    dropOsc.start(now);
-    dropOsc.stop(now + 1.9);
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(110, now);
+    subFilter.frequency.linearRampToValueAtTime(160, now + 2.2);
+    subFilter.frequency.exponentialRampToValueAtTime(65, now + 7.2);
 
-    // 2) 2.0s -> 7.0s: 5-second procedural thunderstorm (rainbed + 3 rolling thunder claps)
-    const rainNoise = createNoiseBuffer(ctx, 5.2);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.58, now + 0.35);
+    subGain.gain.setValueAtTime(0.48, now + 4.8);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 7.3);
+
+    subOsc.connect(subGain);
+    subHarm.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(master);
+    subOsc.start(now);
+    subHarm.start(now);
+    subOsc.stop(now + 7.4);
+    subHarm.stop(now + 7.4);
+
+    // STAGE 2 & 3 (2.0s -> 7.2s): Thunderstorm rain + rolling smoke wind bed
+    const stormNoise = createNoiseBuffer(ctx, 5.4);
     const rainSource = ctx.createBufferSource();
-    rainSource.buffer = rainNoise;
+    rainSource.buffer = stormNoise;
 
     const rainFilter = ctx.createBiquadFilter();
     rainFilter.type = 'bandpass';
-    rainFilter.frequency.setValueAtTime(880, now + 2.0);
-    rainFilter.Q.setValueAtTime(0.45, now + 2.0);
+    rainFilter.frequency.setValueAtTime(760, now + 2.0);
+    rainFilter.frequency.exponentialRampToValueAtTime(280, now + 6.8);
+    rainFilter.Q.setValueAtTime(0.5, now + 2.0);
 
     const rainGain = ctx.createGain();
     rainGain.gain.setValueAtTime(0.0001, now + 2.0);
-    rainGain.gain.linearRampToValueAtTime(0.16, now + 2.55);
-    rainGain.gain.setValueAtTime(0.14, now + 6.1);
-    rainGain.gain.exponentialRampToValueAtTime(0.0001, now + 7.05);
+    rainGain.gain.linearRampToValueAtTime(0.18, now + 2.45);
+    rainGain.gain.setValueAtTime(0.20, now + 5.2);
+    rainGain.gain.exponentialRampToValueAtTime(0.0001, now + 7.3);
 
     rainSource.connect(rainFilter);
     rainFilter.connect(rainGain);
     rainGain.connect(master);
     rainSource.start(now + 2.0);
-    rainSource.stop(now + 7.15);
+    rainSource.stop(now + 7.4);
 
-    // Helper for crisp lightning crack + deep rolling thunder rumble
+    // Thunderclap generator synced with canvas lightning bolts
     const scheduleThunderClap = (offsetSec: number, intensity: number) => {
       const t = now + offsetSec;
       const crackNoise = createNoiseBuffer(ctx, 2.6);
@@ -110,44 +125,44 @@ export function playSatanBootSequenceAudio(muted: boolean): void {
 
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(1600, t);
-      filter.frequency.exponentialRampToValueAtTime(95, t + 1.85);
+      filter.frequency.setValueAtTime(1850, t);
+      filter.frequency.exponentialRampToValueAtTime(88, t + 1.9);
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(intensity, t + 0.04);
-      gain.gain.exponentialRampToValueAtTime(intensity * 0.42, t + 0.35);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+      gain.gain.linearRampToValueAtTime(intensity, t + 0.035);
+      gain.gain.exponentialRampToValueAtTime(intensity * 0.44, t + 0.32);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 2.35);
 
       src.connect(filter);
       filter.connect(gain);
       gain.connect(master);
       src.start(t);
-      src.stop(t + 2.5);
+      src.stop(t + 2.45);
 
-      // Deep sub-harmonic boom
       const boom = ctx.createOscillator();
       const boomGain = ctx.createGain();
       boom.type = 'triangle';
-      boom.frequency.setValueAtTime(64, t);
-      boom.frequency.exponentialRampToValueAtTime(28, t + 1.4);
+      boom.frequency.setValueAtTime(62, t);
+      boom.frequency.exponentialRampToValueAtTime(26, t + 1.35);
       boomGain.gain.setValueAtTime(0.0001, t);
-      boomGain.gain.linearRampToValueAtTime(intensity * 0.55, t + 0.06);
-      boomGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+      boomGain.gain.linearRampToValueAtTime(intensity * 0.52, t + 0.05);
+      boomGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.55);
       boom.connect(boomGain);
       boomGain.connect(master);
       boom.start(t);
-      boom.stop(t + 1.65);
+      boom.stop(t + 1.6);
     };
 
-    // Match lightning flash keyframes at 11% (~2.55s), 39% (~3.95s), and 70% (~5.50s)
-    scheduleThunderClap(2.55, 0.85);
-    scheduleThunderClap(3.95, 0.95);
-    scheduleThunderClap(5.50, 0.65);
+    // Lightning bolts strike at 2.15s, 3.05s, 3.95s, and a trailing distant clap at 5.2s
+    scheduleThunderClap(2.15, 0.92);
+    scheduleThunderClap(3.05, 0.80);
+    scheduleThunderClap(3.95, 0.98);
+    scheduleThunderClap(5.20, 0.55);
 
     stopScheduledTimer = window.setTimeout(() => {
       stopSatanOverdriveAudio();
-    }, 7600);
+    }, 7800);
   } catch {
     // Web Audio unavailable — fail silently
   }
