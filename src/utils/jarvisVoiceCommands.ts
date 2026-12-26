@@ -41,17 +41,20 @@ export type JarvisCommandAction =
       isolateTarget?: JarvisIsolateTarget;
     }
   | {
-      kind: 'hologram_mode';
-      mode: 'core' | 'human';
-      speech: string;
-    }
-  | {
       kind: 'hand_control';
       enabled: boolean;
       speech: string;
     }
   | {
       kind: 'stop_talking';
+    }
+  | {
+      kind: 'call_satan';
+      speech: string;
+    }
+  | {
+      kind: 'exit_satan';
+      speech: string;
     };
 
 // Optional leading wake phrases so commands work with or without them.
@@ -173,6 +176,28 @@ export function parseJarvisVoiceCommand(rawInput: string): JarvisCommandAction |
     return { kind: 'stop_talking' };
   }
 
+  // 1b) "Call Satan" Overdrive Hacker Terminal commands
+  if (
+    /\b(?:call\s+satan|summon\s+satan|satan\s+(?:mode|overdrive|terminal)|activate\s+satan|overdrive\s+mode|open\s+hacker\s+terminal|hacker\s+mode)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      kind: 'call_satan',
+      speech: 'Blackout engaged. Initiating Satan Overdrive terminal, Sachu.',
+    };
+  }
+  if (
+    /\b(?:exit\s+satan|close\s+satan|disable\s+satan|deactivate\s+satan|end\s+overdrive|exit\s+hacker\s+terminal|return\s+to\s+jarvis|back\s+to\s+normal)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      kind: 'exit_satan',
+      speech: 'Overdrive disengaged. Returning to Jarvis Core, Sachu.',
+    };
+  }
+
   // 2) External YouTube search / play
   const ytSearchMatch =
     /^(?:search|play|find|look\s*up)\s+(.+?)\s+(?:on|in)\s+you\s*tube$/i.exec(cleaned) ||
@@ -231,23 +256,7 @@ export function parseJarvisVoiceCommand(rawInput: string): JarvisCommandAction |
     };
   }
 
-  // 5) Hologram mode switchers
-  if (/\b(?:switch\s+to|show|activate|enable|mode)\s+(?:the\s+)?human(?:\s+hologram|\s+mode)?$/i.test(lower)) {
-    return {
-      kind: 'hologram_mode',
-      mode: 'human',
-      speech: 'Switching to Human hologram, Sachu.',
-    };
-  }
-  if (/\b(?:switch\s+to|show|activate|enable|mode)\s+(?:the\s+)?(?:jarvis\s+)?core(?:\s+hologram|\s+mode)?$/i.test(lower)) {
-    return {
-      kind: 'hologram_mode',
-      mode: 'core',
-      speech: 'Switching to Jarvis Core, Sachu.',
-    };
-  }
-
-  // 6) MediaPipe hand control toggles
+  // 5) MediaPipe hand control toggles
   if (/\b(?:turn\s+on|enable|activate|start)\s+(?:the\s+)?hand\s+(?:control|tracking|gestures?)\b/i.test(lower)) {
     return {
       kind: 'hand_control',

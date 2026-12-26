@@ -33,7 +33,6 @@ import {
 } from '../utils/medicalAiHelpers';
 import { ensureUltronVoicesListener } from '../utils/ultronAudioEngine';
 import { extractStudentFirstName } from '../utils/userNameParser';
-import { useHumanAssemblyAudio } from '../utils/humanAssemblyAudio';
 import { useMedPlusBootAudio } from '../utils/medPlusBootAudio';
 import { useHandGestureControl } from '../utils/useHandGestureControl';
 import { useVoiceInput } from '../utils/useVoiceInput';
@@ -46,7 +45,6 @@ import {
   useJarvisLiveLoop,
 } from '../utils/jarvisVoiceCommands';
 import { HandTrackingHudPreview } from './HandTrackingHudPreview';
-import { HumanHologram3D } from './HumanHologram3D';
 import {
   HudCornerBrackets,
   HudTelemetryPill,
@@ -60,6 +58,7 @@ import {
   WakingTelemetryText,
 } from './MedPlusBootEffects';
 import { MedicalReferenceCard } from './MedicalReferenceCard';
+import { SatanOverdriveTerminal } from './SatanOverdriveTerminal';
 import { UltronVisorEyes } from './UltronVisorEyes';
 
 interface MedicalAiViewProps {
@@ -189,15 +188,14 @@ export function MedicalAiView({
   const [isClosing, setIsClosing] = useState(false);
 
   const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
-  const [hologramMode, setHologramMode] = useState<'core' | 'human'>('core');
-  const [humanAssemblyKey, setHumanAssemblyKey] = useState(0);
+  const [satanActive, setSatanActive] = useState(false);
   const voiceInput = useVoiceInput((transcript) => setInput(transcript));
   const handControl = useHandGestureControl();
   const [jarvisNotice, setJarvisNotice] = useState<{ label: string; url?: string } | null>(null);
   const jarvisNoticeTimerRef = useRef<number | null>(null);
 
   const jarvisLive = useJarvisLiveLoop({
-    paused: loading || speakingMessageId !== null || voiceInput.isListening,
+    paused: loading || speakingMessageId !== null || voiceInput.isListening || satanActive,
     onUtterance: (transcript) => {
       void submitQueryRef.current(transcript);
     },
@@ -205,8 +203,7 @@ export function MedicalAiView({
 
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const { stage: bootStage } = useMedPlusBootSequence(hasUserMessages);
-  useMedPlusBootAudio(muted, hasUserMessages || hologramMode === 'human');
-  useHumanAssemblyAudio(hologramMode === 'human', muted, humanAssemblyKey);
+  useMedPlusBootAudio(muted, hasUserMessages);
   const coreRevealed = bootStage === 'ready' || hasUserMessages;
   const jarvisState: JarvisCoreState = loading
     ? 'thinking'
@@ -382,16 +379,23 @@ export function MedicalAiView({
         showJarvisNotice('Voice muted.');
         return;
       }
-      if (cmd.kind === 'hologram_mode') {
-        setHologramMode(cmd.mode);
-        if (cmd.mode === 'human') setHumanAssemblyKey((k) => k + 1);
-        showJarvisNotice(cmd.speech);
+      if (cmd.kind === 'call_satan') {
+        stopMedicalSpeech();
+        stopJarvisSpeech();
+        setSpeakingMessageId(null);
+        setSatanActive(true);
+        showJarvisNotice('Satan Overdrive engaged.');
         if (!mutedRef.current) {
           speakJarvisReply(cmd.speech, {
             onStart: () => setSpeakingMessageId('jarvis-cmd'),
             onEnd: () => setSpeakingMessageId(null),
           });
         }
+        return;
+      }
+      if (cmd.kind === 'exit_satan') {
+        setSatanActive(false);
+        showJarvisNotice('Returned to Jarvis Core.');
         return;
       }
       if (cmd.kind === 'hand_control') {
@@ -610,40 +614,21 @@ export function MedicalAiView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Selectable Hologram Mode Switcher: Core | Human */}
-          <div
-            role="group"
-            aria-label="Hologram mode"
-            className="inline-flex items-center rounded-lg border border-[#1E293B] bg-black p-0.5 shrink-0"
+          {/* Call Satan Overdrive Hacker Terminal Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              stopMedicalSpeech();
+              stopJarvisSpeech();
+              setSpeakingMessageId(null);
+              setSatanActive(true);
+            }}
+            aria-label="Activate Satan Overdrive Hacker Terminal"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-mono font-semibold uppercase tracking-[0.08em] border border-[#ff1e1e]/60 bg-black text-[#ff4d4d] hover:bg-[#ff1e1e]/15 hover:border-[#ff1e1e] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <button
-              type="button"
-              onClick={() => setHologramMode('core')}
-              aria-pressed={hologramMode === 'core'}
-              className={`px-2.5 py-1.5 rounded-md text-[11px] font-mono font-semibold uppercase tracking-[0.08em] transition-colors whitespace-nowrap ${
-                hologramMode === 'core'
-                  ? 'bg-[#00e5ff]/20 text-[#00e5ff] shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Core
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setHologramMode('human');
-                setHumanAssemblyKey((k) => k + 1);
-              }}
-              aria-pressed={hologramMode === 'human'}
-              className={`px-2.5 py-1.5 rounded-md text-[11px] font-mono font-semibold uppercase tracking-[0.08em] transition-colors whitespace-nowrap ${
-                hologramMode === 'human'
-                  ? 'bg-[#00e5ff]/20 text-[#00e5ff] shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Human
-            </button>
-          </div>
+            <span aria-hidden="true">☠️</span>
+            <span className="hidden sm:inline">Satan</span>
+          </button>
 
           {/* Hands-free Jarvis Live Continuous Voice Mode */}
           <button
@@ -794,46 +779,32 @@ export function MedicalAiView({
 
       {/* Main Conversation Stream with Clean Borderless Eyes -> Smooth 3D Core Fade-In -> Ambient Stage */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-black">
-        {/* 3D Hologram Stage: Existing Jarvis Core OR 3D Topographic Wireframe Human */}
-        {hologramMode === 'human' ? (
-          <HumanHologram3D
+        {/* 3D Jarvis Plasma Core Hologram Stage */}
+        <div
+          className={`absolute inset-0 z-0 ${
+            !coreRevealed || hasUserMessages
+              ? 'pointer-events-none [&_*]:!pointer-events-none'
+              : 'pointer-events-auto'
+          }`}
+          style={{
+            opacity: coreRevealed ? 1 : 0,
+            transition: 'opacity 1400ms ease-out',
+          }}
+        >
+          <JarvisHologram3D
             state={jarvisState}
             ambient={hasUserMessages}
-            assemblyKey={humanAssemblyKey}
-            colorOverride={colorOverride}
             handTargetRef={handControl.gestureTargetRef}
             activeThemeColorRef={activeThemeColorRef}
-            leftEyeOpenRef={handControl.leftEyeOpenRef}
-            rightEyeOpenRef={handControl.rightEyeOpenRef}
-            faceActiveRef={handControl.faceActiveRef}
           />
-        ) : (
-          <div
-            className={`absolute inset-0 z-0 ${
-              !coreRevealed || hasUserMessages
-                ? 'pointer-events-none [&_*]:!pointer-events-none'
-                : 'pointer-events-auto'
-            }`}
-            style={{
-              opacity: coreRevealed ? 1 : 0,
-              transition: 'opacity 1400ms ease-out',
-            }}
-          >
-            <JarvisHologram3D
-              state={jarvisState}
-              ambient={hasUserMessages}
-              handTargetRef={handControl.gestureTargetRef}
-              activeThemeColorRef={activeThemeColorRef}
-            />
-          </div>
-        )}
+        </div>
 
         {/* Sci-Fi Cyan Telemetry HUD Frame (Corner Brackets, Top Readouts, Top-Center Pill & Bottom Line) */}
         <JarvisTelemetryHud
           state={jarvisState}
           handActive={handControl.enabled}
-          coreIdLabel={hologramMode === 'human' ? 'TOPOGRAPHY // HUMAN-I' : 'CORE // MEDPLUS-VIII'}
-          visible={hologramMode === 'human' ? true : coreRevealed}
+          coreIdLabel="CORE // MEDPLUS-VIII"
+          visible={coreRevealed}
           ambient={hasUserMessages}
         />
 
@@ -886,25 +857,23 @@ export function MedicalAiView({
           </div>
         )}
 
-        {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text (Core mode only; Human has sculpted eyes) */}
-        {hologramMode === 'core' && (
-          <div
-            className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
-            style={{ opacity: hasUserMessages ? 0.14 : 1 }}
-          >
-            <UltronVisorEyes
-              state={jarvisState}
-              cssHex={resolvedTheme.cssHex}
-              activeThemeColorRef={activeThemeColorRef}
-              leftEyeOpenRef={handControl.leftEyeOpenRef}
-              rightEyeOpenRef={handControl.rightEyeOpenRef}
-              faceActiveRef={handControl.faceActiveRef}
-            />
-            {bootStage === 'waking' && !hasUserMessages && (
-              <WakingTelemetryText state={jarvisState} cssHex={resolvedTheme.cssHex} />
-            )}
-          </div>
-        )}
+        {/* Persistent Clean Borderless Slanted Eyes + Stage 1 "WAKING UP MEDPLUS..." Text */}
+        <div
+          className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 top-[calc(53%-108px)] sm:top-[calc(53%-128px)] z-[5] flex flex-col items-center gap-3.5 transition-opacity duration-700 ease-in-out"
+          style={{ opacity: hasUserMessages ? 0.14 : 1 }}
+        >
+          <UltronVisorEyes
+            state={jarvisState}
+            cssHex={resolvedTheme.cssHex}
+            activeThemeColorRef={activeThemeColorRef}
+            leftEyeOpenRef={handControl.leftEyeOpenRef}
+            rightEyeOpenRef={handControl.rightEyeOpenRef}
+            faceActiveRef={handControl.faceActiveRef}
+          />
+          {bootStage === 'waking' && !hasUserMessages && (
+            <WakingTelemetryText state={jarvisState} cssHex={resolvedTheme.cssHex} />
+          )}
+        </div>
 
         <main
           className={`relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 ${
@@ -1204,6 +1173,18 @@ export function MedicalAiView({
           </button>
         </form>
       </footer>
+
+      {satanActive && (
+        <SatanOverdriveTerminal
+          muted={muted}
+          onToggleMute={() => {
+            const next = !muted;
+            setMuted(next);
+            mutedRef.current = next;
+          }}
+          onExit={() => setSatanActive(false)}
+        />
+      )}
     </div>
   );
 }

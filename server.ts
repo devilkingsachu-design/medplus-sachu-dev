@@ -1262,6 +1262,300 @@ Each item must have:
     }
   });
 
+  // =========================================================================
+  // SATAN OVERDRIVE: LIVE FLIGHT RADAR PROXY (OpenSky Network) + TRAIN INTEL
+  // =========================================================================
+  const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+    const toRad = (d: number) => (d * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  app.get('/api/flights', async (req: Request, res: Response) => {
+    const rawLat = Number(req.query.lat ?? 12.9623);
+    const rawLon = Number(req.query.lon ?? 80.1986);
+    const rawRadius = Number(req.query.radiusKm ?? 100);
+
+    const lat = Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90 ? rawLat : 12.9623;
+    const lon = Number.isFinite(rawLon) && rawLon >= -180 && rawLon <= 180 ? rawLon : 80.1986;
+    const radiusKm = Number.isFinite(rawRadius) ? Math.min(300, Math.max(15, rawRadius)) : 100;
+
+    const dLat = radiusKm / 111.32;
+    const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+    const dLon = radiusKm / (111.32 * cosLat);
+
+    const lamin = Math.max(-90, lat - dLat).toFixed(4);
+    const lamax = Math.min(90, lat + dLat).toFixed(4);
+    const lomin = Math.max(-180, lon - dLon).toFixed(4);
+    const lomax = Math.min(180, lon + dLon).toFixed(4);
+
+    const url = `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+
+    try {
+      const upstream = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'MedPlus-Radar/1.0',
+        },
+      });
+      clearTimeout(timer);
+
+      if (!upstream.ok) {
+        res.status(upstream.status === 429 ? 429 : 502).json({
+          flights: [],
+          centerLat: lat,
+          centerLon: lon,
+          radiusKm,
+          source: 'opensky',
+          error:
+            upstream.status === 429
+              ? 'OpenSky Network rate limit reached (429). Wait a few seconds and retry.'
+              : `OpenSky Network responded with HTTP ${upstream.status}.`,
+        });
+        return;
+      }
+
+      const data = (await upstream.json()) as { time?: number; states?: unknown[][] | null };
+      const rawStates = Array.isArray(data?.states) ? data.states : [];
+
+      const flights = rawStates
+        .map((st) => {
+          const icao24 = String(st[0] ?? '').trim();
+          const callsign = String(st[1] ?? '').trim() || icao24.toUpperCase() || 'UNKNOWN';
+          const originCountry = String(st[2] ?? 'Unknown').trim();
+          const fLon = Number(st[5]);
+          const fLat = Number(st[6]);
+          if (!Number.isFinite(fLat) || !Number.isFinite(fLon)) return null;
+
+          const baroAltM = Number(st[7]);
+          const geoAltM = Number(st[13]);
+          const altitudeM = Number.isFinite(geoAltM)
+            ? Math.round(geoAltM)
+            : Number.isFinite(baroAltM)
+              ? Math.round(baroAltM)
+              : 0;
+          const altitudeFt = Math.round(altitudeM * 3.28084);
+          const onGround = Boolean(st[8]);
+          const velocityMs = Number(st[9]);
+          const velocityKmh = Number.isFinite(velocityMs) ? Math.round(velocityMs * 3.6) : 0;
+          const headingDeg = Number.isFinite(Number(st[10])) ? Math.round(Number(st[10])) : 0;
+          const verticalRateMs = Number.isFinite(Number(st[11])) ? Number(Number(st[11]).toFixed(1)) : 0;
+          const squawk = st[14] ? String(st[14]).trim() : '';
+          const distanceKm = Number(haversineKm(lat, lon, fLat, fLon).toFixed(1));
+
+          return {
+            icao24,
+            callsign,
+            originCountry,
+            latitude: Number(fLat.toFixed(5)),
+            longitude: Number(fLon.toFixed(5)),
+            altitudeM,
+            altitudeFt,
+            velocityKmh,
+            headingDeg,
+            onGround,
+            verticalRateMs,
+            squawk,
+            distanceKm,
+          };
+        })
+        .filter((f): f is NonNullable<typeof f> => f !== null)
+        .sort((a, b) => a.distanceKm - b.distanceKm)
+        .slice(0, 32);
+
+      res.json({
+        flights,
+        centerLat: lat,
+        centerLon: lon,
+        radiusKm,
+        source: 'opensky',
+        timestamp: data?.time ?? Math.floor(Date.now() / 1000),
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      res.status(502).json({
+        flights: [],
+        centerLat: lat,
+        centerLon: lon,
+        radiusKm,
+        source: 'opensky',
+        error: isAbort
+          ? 'OpenSky Network request timed out. Please retry.'
+          : 'Unable to reach OpenSky Network live ADS-B feed right now.',
+      });
+    }
+  });
+
+  app.post('/api/satan-intel', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        mode?: unknown;
+        query?: unknown;
+        flight?: {
+          callsign?: unknown;
+          icao24?: unknown;
+          originCountry?: unknown;
+          latitude?: unknown;
+          longitude?: unknown;
+          altitudeM?: unknown;
+          altitudeFt?: unknown;
+          velocityKmh?: unknown;
+          headingDeg?: unknown;
+          verticalRateMs?: unknown;
+          squawk?: unknown;
+        };
+      };
+
+      const mode = body?.mode === 'flight_breakdown' ? 'flight_breakdown' : 'train_intel';
+
+      if (mode === 'flight_breakdown') {
+        const f = body?.flight;
+        if (!f) {
+          res.status(400).json({ error: 'Flight telemetry is required.' });
+          return;
+        }
+        const prompt = `Analyze this live ADS-B aircraft overhead telemetry and produce a concise, factual aviation briefing (clearly mark inferred airline/aircraft family or corridor as likely estimates when not confirmed by ADS-B):
+- Callsign / Flight ID: ${String(f.callsign ?? 'UNKNOWN').slice(0, 24)}
+- ICAO24 Hex: ${String(f.icao24 ?? '').slice(0, 12)}
+- Country of Registration: ${String(f.originCountry ?? 'Unknown').slice(0, 60)}
+- Position: Lat ${Number(f.latitude ?? 0).toFixed(5)}, Lon ${Number(f.longitude ?? 0).toFixed(5)}
+- Altitude: ${Number(f.altitudeM ?? 0)} m (${Number(f.altitudeFt ?? 0)} ft)
+- Velocity: ${Number(f.velocityKmh ?? 0)} km/h
+- Heading: ${Number(f.headingDeg ?? 0)}°
+- Vertical Rate: ${Number(f.verticalRateMs ?? 0)} m/s
+- Squawk: ${String(f.squawk ?? 'N/A').slice(0, 12)}`;
+
+        const flightSchema = {
+          type: Type.OBJECT,
+          properties: {
+            airlineEstimate: { type: Type.STRING },
+            aircraftProfile: { type: Type.STRING },
+            phaseOfFlight: { type: Type.STRING },
+            likelyCorridor: { type: Type.STRING },
+            tacticalNotes: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['airlineEstimate', 'aircraftProfile', 'phaseOfFlight', 'likelyCorridor', 'tacticalNotes'],
+        };
+
+        const { text, modelUsed } = await generateWithServerCascade({
+          models: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          systemInstruction:
+            'You are an aviation ADS-B intelligence analyst. Interpret real callsigns, ICAO prefixes, altitude, heading, and speed accurately. Never fabricate confirmed tail numbers or passenger details; state when route or aircraft type is an educated estimate.',
+          responseSchema: flightSchema,
+          retryPrimaryDelayMs: 600,
+        });
+
+        res.json({ mode, data: JSON.parse(text), modelUsed });
+        return;
+      }
+
+      const query = typeof body?.query === 'string' ? body.query.trim().slice(0, 120) : '';
+      if (!query) {
+        res.status(400).json({ error: 'Enter an Indian train number, train name, or Chennai route.' });
+        return;
+      }
+
+      const prompt = `Provide structured Indian Railways route intelligence for: "${query}".
+Return accurate major stations in exact route order (between 5 and 12 key stations from origin to destination) with:
+- Exact station code (e.g. MAS, MS, KPD, SBC, CBE, TBM, MSB, NDLS, BZA)
+- Full station name
+- Day number (1, 2, 3...)
+- Typical scheduled arrival and departure (e.g. "06:10", "ORIGIN", "DEST")
+- Cumulative distance in km
+- Accurate geographic latitude and longitude coordinates in decimal degrees
+- Halt duration in minutes
+Also include an honest "liveStatusNote" explaining that this is published schedule/route telemetry rather than a live GPS transponder ping.`;
+
+      const trainSchema = {
+        type: Type.OBJECT,
+        properties: {
+          trainNumber: { type: Type.STRING },
+          trainName: { type: Type.STRING },
+          trainType: { type: Type.STRING },
+          zone: { type: Type.STRING },
+          sourceStation: { type: Type.STRING },
+          destinationStation: { type: Type.STRING },
+          distanceKm: { type: Type.NUMBER },
+          duration: { type: Type.STRING },
+          operatingDays: { type: Type.STRING },
+          avgSpeedKmh: { type: Type.NUMBER },
+          liveStatusNote: { type: Type.STRING },
+          stations: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                code: { type: Type.STRING },
+                name: { type: Type.STRING },
+                day: { type: Type.INTEGER },
+                arrival: { type: Type.STRING },
+                departure: { type: Type.STRING },
+                distanceKm: { type: Type.NUMBER },
+                latitude: { type: Type.NUMBER },
+                longitude: { type: Type.NUMBER },
+                haltMin: { type: Type.INTEGER },
+              },
+              required: [
+                'code',
+                'name',
+                'day',
+                'arrival',
+                'departure',
+                'distanceKm',
+                'latitude',
+                'longitude',
+                'haltMin',
+              ],
+            },
+          },
+        },
+        required: [
+          'trainNumber',
+          'trainName',
+          'trainType',
+          'zone',
+          'sourceStation',
+          'destinationStation',
+          'distanceKm',
+          'duration',
+          'operatingDays',
+          'avgSpeedKmh',
+          'liveStatusNote',
+          'stations',
+        ],
+      };
+
+      const { text, modelUsed } = await generateWithServerCascade({
+        models: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        systemInstruction:
+          'You are an Indian Railways route & GIS specialist. Output authentic Indian Railways train numbers, station codes, realistic timetable timings, and accurate latitude/longitude coordinates for Indian railway stations (e.g., MAS Chennai Central 13.0827, 80.2750; TBM Tambaram 12.9255, 80.1173; KPD Katpadi 12.9718, 79.1382; CBE Coimbatore 10.9968, 76.9661; SBC Bengaluru 12.9781, 77.5696; NDLS New Delhi 28.6429, 77.2195).',
+        responseSchema: trainSchema,
+        retryPrimaryDelayMs: 600,
+      });
+
+      res.json({ mode, data: JSON.parse(text), modelUsed });
+    } catch (error) {
+      const { status } = isRetryableUpstreamError(error);
+      res.status(status).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Unable to retrieve tactical telemetry right now.',
+      });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

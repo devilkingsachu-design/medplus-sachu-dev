@@ -212,6 +212,48 @@
   animation: medplus-telemetry-dot 1.05s ease-in-out infinite;
 }
 
+/* Satan Overdrive Hacker Terminal CRT & Thunderstorm Effects */
+.satan-crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(0, 0, 0, 0.34) 3px,
+    rgba(0, 0, 0, 0.34) 4px
+  );
+}
+
+@keyframes satan-lightning {
+  0%, 10%, 14%, 38%, 42%, 68%, 74%, 100% {
+    opacity: 0;
+  }
+  11% {
+    opacity: 0.72;
+  }
+  12.5% {
+    opacity: 0.14;
+  }
+  13.2% {
+    opacity: 0.56;
+  }
+  39% {
+    opacity: 0.45;
+  }
+  40.5% {
+    opacity: 0.85;
+  }
+  70% {
+    opacity: 0.38;
+  }
+  71.5% {
+    opacity: 0.62;
+  }
+}
+
+.satan-lightning-flash {
+  animation: satan-lightning 5s linear 1 forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -220,7 +262,8 @@
   .jarvis-anim,
   .ultron-eye-wakeup,
   .medplus-telemetry-pulse,
-  .medplus-telemetry-dot {
+  .medplus-telemetry-dot,
+  .satan-lightning-flash {
     animation: none !important;
   }
 }
