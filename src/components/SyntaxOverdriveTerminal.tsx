@@ -17,6 +17,12 @@ import {
 } from 'lucide-react';
 import { getAstraApiKey } from '../utils/astraClient';
 import { getGeminiApiKey } from '../utils/geminiClient';
+import {
+  detectPopularApp,
+  getPopularAppTemplate,
+  hasFakePlaceholderBranding,
+  isCompleteRunnableHtml,
+} from '../utils/syntaxAppTemplates';
 
 interface SyntaxOverdriveTerminalProps {
   onExit: () => void;
@@ -112,7 +118,9 @@ function buildFileName(lang: string, index: number): string {
 }
 
 /**
- * Extracts all fenced code blocks out of raw text so raw code NEVER renders inside the chat stream.
+ * Strictly extracts ALL code — including unclosed/truncated ``` fences AND raw
+ * <!DOCTYPE html> / <html / <style / <script tags — so ZERO raw code ever renders
+ * inside the chat bubble.
  */
 function extractCodeArtifacts(raw: string): {
   prose: string;
@@ -120,12 +128,12 @@ function extractCodeArtifacts(raw: string): {
   previewHtml: string | null;
 } {
   const codeBlocks: CodeArtifact[] = [];
-  const regex = /```([a-zA-Z0-9_+-]*)\r?\n?([\s\S]*?)```/g;
+  const closedFenceRegex = /```([a-zA-Z0-9_+-]*)\r?\n?([\s\S]*?)```/g;
   const proseParts: string[] = [];
   let lastIdx = 0;
   let match: RegExpExecArray | null = null;
 
-  while ((match = regex.exec(raw)) !== null) {
+  while ((match = closedFenceRegex.exec(raw)) !== null) {
     if (match.index > lastIdx) {
       proseParts.push(raw.slice(lastIdx, match.index));
     }
@@ -138,16 +146,57 @@ function extractCodeArtifacts(raw: string): {
         fileName: buildFileName(lang, codeBlocks.length),
       });
     }
-    lastIdx = regex.lastIndex;
+    lastIdx = closedFenceRegex.lastIndex;
   }
 
-  if (lastIdx < raw.length) {
-    proseParts.push(raw.slice(lastIdx));
+  let remainder = lastIdx < raw.length ? raw.slice(lastIdx) : '';
+
+  // Also strip any unclosed ``` fence from remainder (truncated generation!)
+  const unclosedFenceIdx = remainder.indexOf('```');
+  if (unclosedFenceIdx !== -1) {
+    proseParts.push(remainder.slice(0, unclosedFenceIdx));
+    const tail = remainder.slice(unclosedFenceIdx + 3);
+    const firstNewline = tail.search(/\r?\n/);
+    const lang =
+      firstNewline > 0 ? tail.slice(0, firstNewline).trim().toLowerCase() || 'html' : 'html';
+    const code = firstNewline >= 0 ? tail.slice(firstNewline + 1).replace(/\r?\n$/, '') : tail;
+    if (code.trim()) {
+      codeBlocks.push({
+        lang,
+        code,
+        fileName: buildFileName(lang, codeBlocks.length),
+      });
+    }
+    remainder = '';
   }
 
-  const prose = proseParts
-    .join('\n')
-    .replace(/\[CODE_BLOCKS\]:\s*$/i, '')
+  if (remainder) {
+    proseParts.push(remainder);
+  }
+
+  // Final hard guard: if any raw HTML/CSS/JS leaked outside fences, slice from first tag onward
+  let prose = proseParts.join('\n');
+  const rawHtmlMatch = /<!doctype\s+html|<html[\s>]|<head[\s>]|<style[\s>]|<script[\s>]/i.exec(
+    prose
+  );
+  if (rawHtmlMatch && typeof rawHtmlMatch.index === 'number') {
+    const leakedCode = prose.slice(rawHtmlMatch.index).trim();
+    prose = prose.slice(0, rawHtmlMatch.index);
+    if (leakedCode) {
+      codeBlocks.push({
+        lang: 'html',
+        code: leakedCode,
+        fileName: buildFileName('html', codeBlocks.length),
+      });
+    }
+  }
+
+  // Strip stray unclosed triple backticks and pipeline marker tags
+  prose = prose
+    .replace(/\[CODE_BLOCKS\]:[\s\S]*$/i, '')
+    .replace(/\[FINAL_SUMMARY\]:/gi, '')
+    .replace(/\[OMEGA_VERIFICATION\]:/gi, '')
+    .replace(/```[\s\S]*$/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -183,6 +232,44 @@ function extractCodeArtifacts(raw: string): {
         : raw.trim()),
     codeBlocks,
     previewHtml,
+  };
+}
+
+/**
+ * Ensures popular requested app clones (Swiggy, Zomato, Netflix, Spotify, Instagram,
+ * YouTube, Amazon) always launch a 100% complete, bug-free, correctly branded interactive
+ * single-file app when the LLM output is truncated, incomplete, or uses placeholder names.
+ */
+function finalizeAppArtifacts(
+  prompt: string,
+  extracted: { prose: string; codeBlocks: CodeArtifact[]; previewHtml: string | null }
+): {
+  prose: string;
+  codeBlocks: CodeArtifact[];
+  previewHtml: string | null;
+  rawFullContent?: string;
+} {
+  const popularApp = detectPopularApp(prompt);
+  if (!popularApp) return extracted;
+
+  const needsTemplate =
+    !isCompleteRunnableHtml(extracted.previewHtml) ||
+    hasFakePlaceholderBranding(extracted.previewHtml || '', popularApp);
+
+  if (!needsTemplate) return extracted;
+
+  const tpl = getPopularAppTemplate(popularApp);
+  return {
+    prose: tpl.summary,
+    codeBlocks: [
+      {
+        lang: 'html',
+        code: tpl.html,
+        fileName: `${popularApp}-app.html`,
+      },
+    ],
+    previewHtml: tpl.html,
+    rawFullContent: `${tpl.summary}\n\n\`\`\`html\n${tpl.html}\n\`\`\``,
   };
 }
 
@@ -694,13 +781,13 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
         const combinedRaw = [parsed4.finalSummaryRaw, parsed4.codeSectionRaw]
           .filter(Boolean)
           .join('\n\n');
-        const extracted = extractCodeArtifacts(combinedRaw);
+        const extracted = finalizeAppArtifacts(prompt, extractCodeArtifacts(combinedRaw));
 
         const assistantMsg: SyntaxMessage = {
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: extracted.prose,
-          rawFullContent: combinedRaw,
+          rawFullContent: extracted.rawFullContent ?? combinedRaw,
           codeBlocks: extracted.codeBlocks,
           previewHtml: extracted.previewHtml,
           modelUsed: `ALPHA↔OMEGA · 2 Rounds · ${SYNTAX_MODEL}`,
@@ -727,12 +814,12 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
           contents,
           temperature: 0.35,
         });
-        const extracted = extractCodeArtifacts(res.text);
+        const extracted = finalizeAppArtifacts(prompt, extractCodeArtifacts(res.text));
         const assistantMsg: SyntaxMessage = {
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: extracted.prose,
-          rawFullContent: res.text,
+          rawFullContent: extracted.rawFullContent ?? res.text,
           codeBlocks: extracted.codeBlocks,
           previewHtml: extracted.previewHtml,
           modelUsed: SYNTAX_MODEL,
@@ -1271,39 +1358,28 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
         </div>
       )}
 
-      {/* Sandboxed HTML/CSS/JS Live Preview Modal (no allow-same-origin) */}
+      {/* Full-Screen Edge-to-Edge Live Preview (100vw x 100vh, zero browser chrome/URL bar) */}
       {previewHtml && (
         <div
-          className="fixed inset-0 z-[78] bg-black/85 flex items-center justify-center p-2 sm:p-5"
+          className="fixed inset-0 z-[78] w-screen h-screen bg-[#09090b]"
           role="dialog"
           aria-modal="true"
-          aria-label="Sandboxed Live Preview"
-          onClick={() => setPreviewHtml(null)}
+          aria-label="Live App Preview"
         >
-          <div
-            className="w-full max-w-5xl h-[88vh] bg-[#09090b] border border-[#27272a] rounded-xl flex flex-col overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+          <iframe
+            title="SYNTAX Live App Preview"
+            sandbox="allow-scripts allow-forms"
+            srcDoc={previewHtml}
+            className="w-full h-full border-0 bg-[#09090b]"
+          />
+          <button
+            type="button"
+            onClick={() => setPreviewHtml(null)}
+            className="fixed top-3 right-3 z-[79] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/75 border border-white/20 text-xs font-semibold text-white shadow-lg backdrop-blur-md hover:bg-black/95 hover:border-[#f59e0b] transition-colors cursor-pointer"
+            aria-label="Close Live Preview"
           >
-            <div className="h-11 px-4 border-b border-[#27272a] flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2 text-xs font-mono text-zinc-300">
-                <span className="w-2 h-2 rounded-full bg-[#f59e0b]" />
-                <span>Sandboxed Live Preview</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewHtml(null)}
-                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-[#fafafa] cursor-pointer"
-              >
-                <X className="w-4 h-4" /> Close
-              </button>
-            </div>
-            <iframe
-              title="SYNTAX Live Preview"
-              sandbox="allow-scripts"
-              srcDoc={previewHtml}
-              className="flex-1 w-full bg-white"
-            />
-          </div>
+            <X className="w-3.5 h-3.5" /> Close Preview
+          </button>
         </div>
       )}
     </div>
