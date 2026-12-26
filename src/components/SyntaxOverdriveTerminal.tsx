@@ -39,7 +39,7 @@ interface TextSegment {
 
 type MessageSegment = CodeBlockSegment | TextSegment;
 
-const SYNTAX_MODELS = ['gemini-2.5-pro', 'gemini-2.5-flash'] as const;
+const SYNTAX_MODELS = ['gemini-3.5-flash-lite'] as const;
 
 const SYNTAX_SYSTEM_PROMPT = `You are SYNTAX, an ultra-clean, zero-fluff engineering and strategic reasoning workspace.
 Rules:
@@ -171,8 +171,10 @@ async function callSyntaxGemini(
   history: SyntaxMessage[],
   userPrompt: string
 ): Promise<{ text: string; modelUsed: string }> {
-  const apiKey = getAstraApiKey() || getGeminiApiKey();
-  if (!apiKey) {
+  const apiKeys = Array.from(
+    new Set([getAstraApiKey(), getGeminiApiKey()].filter((k) => Boolean(k)))
+  );
+  if (apiKeys.length === 0) {
     throw new Error('Missing API key (VITE_ASTRA_API_KEY or VITE_GEMINI_API_KEY).');
   }
 
@@ -189,50 +191,52 @@ async function callSyntaxGemini(
 
   let lastError = 'Model request failed.';
 
-  for (const model of SYNTAX_MODELS) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  for (const apiKey of apiKeys) {
+    for (const model of SYNTAX_MODELS) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYNTAX_SYSTEM_PROMPT }],
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 8192,
-          },
-        }),
-      });
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: SYNTAX_SYSTEM_PROMPT }],
+            },
+            contents,
+            generationConfig: {
+              temperature: 0.35,
+              maxOutputTokens: 8192,
+            },
+          }),
+        });
 
-      const data = (await resp.json().catch(() => ({}))) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-        error?: { message?: string };
-      };
+        const data = (await resp.json().catch(() => ({}))) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+          error?: { message?: string };
+        };
 
-      if (!resp.ok) {
-        lastError = data?.error?.message || `HTTP ${resp.status} on ${model}`;
-        continue;
+        if (!resp.ok) {
+          lastError = data?.error?.message || `HTTP ${resp.status} on ${model}`;
+          continue;
+        }
+
+        const text = (data?.candidates?.[0]?.content?.parts ?? [])
+          .map((p) => (typeof p.text === 'string' ? p.text : ''))
+          .join('')
+          .trim();
+
+        if (text) {
+          return { text, modelUsed: model };
+        }
+        lastError = `Empty response from ${model}.`;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : `Network error on ${model}`;
       }
-
-      const text = (data?.candidates?.[0]?.content?.parts ?? [])
-        .map((p) => (typeof p.text === 'string' ? p.text : ''))
-        .join('')
-        .trim();
-
-      if (text) {
-        return { text, modelUsed: model };
-      }
-      lastError = `Empty response from ${model}.`;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : `Network error on ${model}`;
     }
   }
 
