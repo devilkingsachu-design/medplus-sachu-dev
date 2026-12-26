@@ -68,21 +68,21 @@ export function playSatanBootSequenceAudio(muted: boolean): void {
     subOsc.type = 'sine';
     subOsc.frequency.setValueAtTime(45, now);
     subOsc.frequency.linearRampToValueAtTime(42, now + 2.0);
-    subOsc.frequency.linearRampToValueAtTime(48, now + 4.5);
-    subOsc.frequency.exponentialRampToValueAtTime(34, now + 7.2);
+    subOsc.frequency.linearRampToValueAtTime(48, now + 7.0);
+    subOsc.frequency.exponentialRampToValueAtTime(34, now + 9.6);
 
     subHarm.type = 'sawtooth';
     subHarm.frequency.setValueAtTime(45, now);
 
     subFilter.type = 'lowpass';
     subFilter.frequency.setValueAtTime(110, now);
-    subFilter.frequency.linearRampToValueAtTime(160, now + 2.2);
-    subFilter.frequency.exponentialRampToValueAtTime(65, now + 7.2);
+    subFilter.frequency.linearRampToValueAtTime(165, now + 2.5);
+    subFilter.frequency.exponentialRampToValueAtTime(68, now + 9.6);
 
     subGain.gain.setValueAtTime(0.001, now);
     subGain.gain.linearRampToValueAtTime(0.58, now + 0.35);
-    subGain.gain.setValueAtTime(0.48, now + 4.8);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 7.3);
+    subGain.gain.setValueAtTime(0.48, now + 7.2);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 9.7);
 
     subOsc.connect(subGain);
     subHarm.connect(subFilter);
@@ -90,31 +90,31 @@ export function playSatanBootSequenceAudio(muted: boolean): void {
     subGain.connect(master);
     subOsc.start(now);
     subHarm.start(now);
-    subOsc.stop(now + 7.4);
-    subHarm.stop(now + 7.4);
+    subOsc.stop(now + 9.8);
+    subHarm.stop(now + 9.8);
 
-    // STAGE 2 & 3 (2.0s -> 7.2s): Thunderstorm rain + rolling smoke wind bed
-    const stormNoise = createNoiseBuffer(ctx, 5.4);
+    // STAGE 2 & 3 (2.0s -> 9.6s): Thunderstorm rain + rolling smoke wind bed
+    const stormNoise = createNoiseBuffer(ctx, 7.8);
     const rainSource = ctx.createBufferSource();
     rainSource.buffer = stormNoise;
 
     const rainFilter = ctx.createBiquadFilter();
     rainFilter.type = 'bandpass';
     rainFilter.frequency.setValueAtTime(760, now + 2.0);
-    rainFilter.frequency.exponentialRampToValueAtTime(280, now + 6.8);
+    rainFilter.frequency.exponentialRampToValueAtTime(260, now + 9.3);
     rainFilter.Q.setValueAtTime(0.5, now + 2.0);
 
     const rainGain = ctx.createGain();
     rainGain.gain.setValueAtTime(0.0001, now + 2.0);
-    rainGain.gain.linearRampToValueAtTime(0.18, now + 2.45);
-    rainGain.gain.setValueAtTime(0.20, now + 5.2);
-    rainGain.gain.exponentialRampToValueAtTime(0.0001, now + 7.3);
+    rainGain.gain.linearRampToValueAtTime(0.18, now + 2.5);
+    rainGain.gain.setValueAtTime(0.20, now + 7.2);
+    rainGain.gain.exponentialRampToValueAtTime(0.0001, now + 9.6);
 
     rainSource.connect(rainFilter);
     rainFilter.connect(rainGain);
     rainGain.connect(master);
     rainSource.start(now + 2.0);
-    rainSource.stop(now + 7.4);
+    rainSource.stop(now + 9.8);
 
     // Thunderclap generator synced with canvas lightning bolts
     const scheduleThunderClap = (offsetSec: number, intensity: number) => {
@@ -154,15 +154,16 @@ export function playSatanBootSequenceAudio(muted: boolean): void {
       boom.stop(t + 1.6);
     };
 
-    // Lightning bolts strike at 2.15s, 3.05s, 3.95s, and a trailing distant clap at 5.2s
-    scheduleThunderClap(2.15, 0.92);
-    scheduleThunderClap(3.05, 0.80);
-    scheduleThunderClap(3.95, 0.98);
-    scheduleThunderClap(5.20, 0.55);
+    // Lightning bolts strike through the 5.0s thunderstorm + trailing roll into smoke reveal
+    scheduleThunderClap(2.20, 0.90);
+    scheduleThunderClap(3.55, 0.78);
+    scheduleThunderClap(4.95, 0.98);
+    scheduleThunderClap(6.25, 0.84);
+    scheduleThunderClap(7.60, 0.50);
 
     stopScheduledTimer = window.setTimeout(() => {
       stopSatanOverdriveAudio();
-    }, 7800);
+    }, 10100);
   } catch {
     // Web Audio unavailable — fail silently
   }

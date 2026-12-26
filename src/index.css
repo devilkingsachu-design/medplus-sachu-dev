@@ -257,11 +257,11 @@
 @keyframes satan-bg-breathe {
   0%, 100% {
     transform: scale(1.0);
-    filter: brightness(1.0) contrast(1.08);
+    filter: contrast(1.15) brightness(0.85) saturate(1.25);
   }
   50% {
-    transform: scale(1.04);
-    filter: brightness(1.12) contrast(1.16);
+    transform: scale(1.035);
+    filter: contrast(1.22) brightness(0.94) saturate(1.36);
   }
 }
 

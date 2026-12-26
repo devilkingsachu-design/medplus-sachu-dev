@@ -1,12 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Crosshair,
   ExternalLink,
   Globe2,
   Loader2,
   Plane,
   Radio,
-  RefreshCw,
   Sparkles,
   Terminal,
   TrainFront,
@@ -20,9 +18,10 @@ import {
   CHENNAI_QUICK_TRAINS,
   DEFAULT_CHENNAI_COORDS,
   type FlightAiBreakdown,
+  type FlightDataSource,
+  generateFallbackFlights,
   headingToCardinal,
   type LiveFlight,
-  type SatanTerminalTheme,
   type TrainRouteIntel,
   type TrainStation,
 } from '../utils/satanRadarTypes';
@@ -48,8 +47,39 @@ interface LogEntry {
   tone?: 'accent' | 'warn' | 'info';
 }
 
+interface EarthModalTarget {
+  kind: 'flight' | 'station';
+  title: string;
+  subtitle: string;
+  lat: number;
+  lon: number;
+  altM: number;
+  headingDeg: number;
+  distM: number;
+  flightIcao?: string;
+  stationCode?: string;
+}
+
 function nowStamp(): string {
   return new Date().toLocaleTimeString('en-GB', { hour12: false });
+}
+
+function haversineKmClient(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatSourceLabel(source: FlightDataSource | null): string {
+  if (source === 'airplanes.live') return 'LIVE · AIRPLANES.LIVE';
+  if (source === 'opensky') return 'LIVE · OPENSKY';
+  if (source === 'simulated-maa') return 'LOCAL · MAA CORRIDOR EST.';
+  return 'STANDBY';
 }
 
 export function SatanOverdriveTerminal({
@@ -59,7 +89,6 @@ export function SatanOverdriveTerminal({
   skipIntro = false,
 }: SatanOverdriveTerminalProps) {
   const [phase, setPhase] = useState<SatanRevealPhase>(skipIntro ? 'terminal' : 'blackout');
-  const [theme, setTheme] = useState<SatanTerminalTheme>('green');
   const [activeTab, setActiveTab] = useState<TerminalTab>('flights');
 
   // Geolocation state (defaults to Chennai / Madipakkam if denied/unavailable)
@@ -69,11 +98,10 @@ export function SatanOverdriveTerminal({
     label: DEFAULT_CHENNAI_COORDS.label,
   });
 
-  // Live Flights state
+  // Live Flights state (never displays a fatal network error thanks to multi-source + local fallback)
   const [flights, setFlights] = useState<LiveFlight[]>([]);
+  const [flightSource, setFlightSource] = useState<FlightDataSource | null>(null);
   const [flightsLoading, setFlightsLoading] = useState(false);
-  const [flightsError, setFlightsError] = useState<string | null>(null);
-  const [selectedFlight, setSelectedFlight] = useState<LiveFlight | null>(null);
   const [flightBreakdown, setFlightBreakdown] = useState<Record<string, FlightAiBreakdown>>({});
   const [breakdownLoadingIcao, setBreakdownLoadingIcao] = useState<string | null>(null);
   const [breakdownError, setBreakdownError] = useState<string | null>(null);
@@ -83,38 +111,45 @@ export function SatanOverdriveTerminal({
   const [trainRoute, setTrainRoute] = useState<TrainRouteIntel | null>(null);
   const [trainLoading, setTrainLoading] = useState(false);
   const [trainError, setTrainError] = useState<string | null>(null);
-  const [selectedStation, setSelectedStation] = useState<TrainStation | null>(null);
 
-  // Globe fly-to focus signal
+  // Compact on-demand 3D Earth Modal (hidden by default so full background shines through)
+  const [earthModal, setEarthModal] = useState<EarthModalTarget | null>(null);
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(null);
   const focusNonceRef = useRef(0);
 
-  // Terminal command input & rolling log
+  // Terminal command input & compact rolling log
   const [cliInput, setCliInput] = useState('');
   const [logs, setLogs] = useState<LogEntry[]>([
-    { id: 'boot-1', ts: nowStamp(), text: 'SATAN OVERDRIVE KERNEL v4.2 MOUNTED // #000000 STAGE', tone: 'accent' },
-    { id: 'boot-2', ts: nowStamp(), text: 'ADS-B OPENSKY RADAR + INDIAN RAIL GIS + 3D EARTH GLOBE ONLINE', tone: 'info' },
+    { id: 'boot-1', ts: nowStamp(), text: 'SATAN OVERDRIVE KERNEL v5.0 // VOICE-LOCKED SHELL', tone: 'accent' },
+    { id: 'boot-2', ts: nowStamp(), text: 'ADS-B MULTI-SOURCE RADAR + RAIL INTEL READY', tone: 'info' },
   ]);
 
-  const accentHex = theme === 'green' ? '#00ff41' : '#ff1e1e';
-  const accentDim = theme === 'green' ? 'rgba(0, 255, 65, 0.16)' : 'rgba(255, 30, 30, 0.16)';
-  const accentBorder = theme === 'green' ? 'rgba(0, 255, 65, 0.45)' : 'rgba(255, 30, 30, 0.45)';
-  const accentGlow = theme === 'green' ? '0 0 18px rgba(0, 255, 65, 0.25)' : '0 0 18px rgba(255, 30, 30, 0.28)';
+  // Unified Hacker Palette: Crimson Red titles/labels + Matrix Phosphor Green telemetry/body
+  const titleHex = '#ff1e1e';
+  const dataHex = '#00ff41';
+  const titleShadow = '0 1px 8px #000000, 0 0 12px rgba(255, 30, 30, 0.48)';
+  const dataShadow = '0 1px 8px #000000, 0 0 10px rgba(0, 255, 65, 0.40)';
+  const subtleDivider = 'rgba(255, 30, 30, 0.28)';
+  const activeTint = 'rgba(255, 30, 30, 0.14)';
 
   const pushLog = useCallback((text: string, tone: LogEntry['tone'] = 'info') => {
     setLogs((prev) => [
-      ...prev.slice(-14),
+      ...prev.slice(-6),
       { id: `${Date.now()}-${Math.random()}`, ts: nowStamp(), text, tone },
     ]);
   }, []);
 
-  const flyGlobeTo = useCallback((lat: number, lon: number) => {
+  const openEarthModal = useCallback((target: EarthModalTarget) => {
     focusNonceRef.current += 1;
-    setFocusTarget({ lat, lon, nonce: focusNonceRef.current });
+    setFocusTarget({ lat: target.lat, lon: target.lon, nonce: focusNonceRef.current });
+    setEarthModal(target);
   }, []);
 
-  // Stage 1 (0-2.0s): Blackout -> Stage 2 (2.0-4.5s): Thunderstorm + eyes only ->
-  // Stage 3 (4.5-7.0s): Crimson smoke + full image reveal -> Terminal HUD
+  // Exact timeline:
+  // Stage 1 (0.0s -> 2.0s): Pure #000000 blackout + 45Hz sub-bass rumble
+  // Stage 2 (2.0s -> 7.0s): 5.0s thunderstorm + organic high-contrast eye/highlight emergence
+  // Stage 3 (7.0s -> 9.5s): 2.5s swirling crimson smoke + normalize full silhouette
+  // Stage 4 (9.5s+): Borderless transparent Hacker Terminal over clearly visible /images/satan-bg.jpg
   useEffect(() => {
     if (skipIntro) return;
     playSatanBootSequenceAudio(muted);
@@ -124,10 +159,10 @@ export function SatanOverdriveTerminal({
     }, 2000);
     const tSmokeReveal = window.setTimeout(() => {
       setPhase('smoke-reveal');
-    }, 4500);
+    }, 7000);
     const tReady = window.setTimeout(() => {
       setPhase('terminal');
-    }, 7000);
+    }, 9500);
 
     return () => {
       window.clearTimeout(tEyesStorm);
@@ -155,7 +190,7 @@ export function SatanOverdriveTerminal({
         settled = true;
         resolve(coords);
       };
-      const timer = window.setTimeout(() => done({ ...DEFAULT_CHENNAI_COORDS }), 4500);
+      const timer = window.setTimeout(() => done({ ...DEFAULT_CHENNAI_COORDS }), 4000);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           window.clearTimeout(timer);
@@ -169,7 +204,7 @@ export function SatanOverdriveTerminal({
           window.clearTimeout(timer);
           done({ ...DEFAULT_CHENNAI_COORDS });
         },
-        { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 }
+        { enableHighAccuracy: false, timeout: 3500, maximumAge: 60000 }
       );
     });
   }, []);
@@ -177,58 +212,149 @@ export function SatanOverdriveTerminal({
   const handleScanFlights = useCallback(async () => {
     setActiveTab('flights');
     setFlightsLoading(true);
-    setFlightsError(null);
     setBreakdownError(null);
     pushLog('ACQUIRING GPS LOCK (FALLBACK: CHENNAI/MADIPAKKAM 12.9623, 80.1986)...', 'info');
 
     const coords = await resolveScannerCoords();
     setCenterCoords(coords);
-    flyGlobeTo(coords.lat, coords.lon);
-    pushLog(`QUERYING OPENSKY ADS-B FEED @ ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)} (R=100KM)...`, 'accent');
+    pushLog(`SWEEPING MULTI-SOURCE ADS-B @ ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}...`, 'accent');
 
     try {
-      const resp = await fetch(
-        `/api/flights?lat=${encodeURIComponent(coords.lat)}&lon=${encodeURIComponent(coords.lon)}&radiusKm=100`
-      );
-      const data = (await resp.json()) as {
-        flights?: LiveFlight[];
-        error?: string;
-      };
-      if (!resp.ok || data.error) {
-        const msg = data.error || `Radar uplink error (HTTP ${resp.status}).`;
-        setFlightsError(msg);
-        setFlights([]);
-        pushLog(`RADAR WARN: ${msg}`, 'warn');
-        return;
+      // 1) Server multi-source proxy (airplanes.live -> opensky -> local MAA corridor fallback)
+      try {
+        const resp = await fetch(
+          `/api/flights?lat=${encodeURIComponent(coords.lat)}&lon=${encodeURIComponent(coords.lon)}&radiusKm=100`
+        );
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            flights?: LiveFlight[];
+            source?: FlightDataSource;
+          };
+          if (Array.isArray(data.flights) && data.flights.length > 0) {
+            const src: FlightDataSource = data.source ?? 'airplanes.live';
+            setFlights(data.flights);
+            setFlightSource(src);
+            pushLog(`LOCKED ${data.flights.length} AIRCRAFT [${formatSourceLabel(src)}].`, 'accent');
+            return;
+          }
+        }
+      } catch {
+        // Proceed cleanly to direct browser multi-source lookup
       }
-      const list = Array.isArray(data.flights) ? data.flights : [];
-      setFlights(list);
-      if (list.length > 0) {
-        setSelectedFlight(list[0]);
-        flyGlobeTo(list[0].latitude, list[0].longitude);
-        pushLog(`LOCKED ${list.length} LIVE AIRCRAFT OVERHEAD.`, 'accent');
-      } else {
-        setSelectedFlight(null);
-        pushLog('0 LIVE TRANSPONDERS DETECTED INSIDE 100KM SECTOR.', 'info');
+
+      // 2) Direct browser primary: api.airplanes.live
+      try {
+        const directResp = await fetch(
+          `https://api.airplanes.live/v2/point/${coords.lat.toFixed(4)}/${coords.lon.toFixed(4)}/60`
+        );
+        if (directResp.ok) {
+          const raw = (await directResp.json()) as { ac?: Array<Record<string, unknown>> };
+          const list = (Array.isArray(raw?.ac) ? raw.ac : [])
+            .map((ac) => {
+              const fLat = Number(ac.lat);
+              const fLon = Number(ac.lon);
+              if (!Number.isFinite(fLat) || !Number.isFinite(fLon)) return null;
+              const icao24 = String(ac.hex ?? '').trim().toLowerCase() || 'unknown';
+              const callsign = String(ac.flight ?? '').trim() || String(ac.r ?? '').trim() || icao24.toUpperCase();
+              const onGround = ac.alt_baro === 'ground';
+              const altFt = onGround
+                ? 0
+                : Math.max(0, Math.round(typeof ac.alt_geom === 'number' ? ac.alt_geom : Number(ac.alt_baro) || 0));
+              const gsKt = Number(ac.gs);
+              const vrFpm = Number(ac.baro_rate ?? ac.geom_rate ?? 0);
+              return {
+                icao24,
+                callsign,
+                originCountry: String(ac.desc ?? ac.t ?? 'ADS-B Live').trim(),
+                latitude: Number(fLat.toFixed(5)),
+                longitude: Number(fLon.toFixed(5)),
+                altitudeM: Math.round(altFt * 0.3048),
+                altitudeFt: altFt,
+                velocityKmh: Number.isFinite(gsKt) ? Math.round(gsKt * 1.852) : 0,
+                headingDeg: Number.isFinite(Number(ac.track)) ? Math.round(Number(ac.track)) : 0,
+                onGround,
+                verticalRateMs: Number.isFinite(vrFpm) ? Number((vrFpm * 0.00508).toFixed(1)) : 0,
+                squawk: ac.squawk ? String(ac.squawk).trim() : '',
+                distanceKm: Number(haversineKmClient(coords.lat, coords.lon, fLat, fLon).toFixed(1)),
+              };
+            })
+            .filter((f): f is LiveFlight => f !== null)
+            .sort((a, b) => a.distanceKm - b.distanceKm)
+            .slice(0, 24);
+          if (list.length > 0) {
+            setFlights(list);
+            setFlightSource('airplanes.live');
+            pushLog(`LOCKED ${list.length} LIVE AIRCRAFT [AIRPLANES.LIVE].`, 'accent');
+            return;
+          }
+        }
+      } catch {
+        // Proceed cleanly to OpenSky direct backup
       }
-    } catch {
-      const msg = 'Network error querying OpenSky radar proxy.';
-      setFlightsError(msg);
-      pushLog(`RADAR ERROR: ${msg}`, 'warn');
+
+      // 3) Direct browser backup: opensky-network.org
+      try {
+        const dLat = 100 / 111.32;
+        const cosLat = Math.max(0.15, Math.cos((coords.lat * Math.PI) / 180));
+        const dLon = 100 / (111.32 * cosLat);
+        const skyResp = await fetch(
+          `https://opensky-network.org/api/states/all?lamin=${(coords.lat - dLat).toFixed(4)}&lomin=${(coords.lon - dLon).toFixed(4)}&lamax=${(coords.lat + dLat).toFixed(4)}&lomax=${(coords.lon + dLon).toFixed(4)}`
+        );
+        if (skyResp.ok) {
+          const data = (await skyResp.json()) as { states?: unknown[][] | null };
+          const list = (Array.isArray(data?.states) ? data.states : [])
+            .map((st) => {
+              const fLon = Number(st[5]);
+              const fLat = Number(st[6]);
+              if (!Number.isFinite(fLat) || !Number.isFinite(fLon)) return null;
+              const altM = Math.round(Number.isFinite(Number(st[13])) ? Number(st[13]) : Number(st[7]) || 0);
+              const icao24 = String(st[0] ?? '').trim();
+              return {
+                icao24,
+                callsign: String(st[1] ?? '').trim() || icao24.toUpperCase() || 'UNKNOWN',
+                originCountry: String(st[2] ?? 'Unknown').trim(),
+                latitude: Number(fLat.toFixed(5)),
+                longitude: Number(fLon.toFixed(5)),
+                altitudeM: altM,
+                altitudeFt: Math.round(altM * 3.28084),
+                velocityKmh: Number.isFinite(Number(st[9])) ? Math.round(Number(st[9]) * 3.6) : 0,
+                headingDeg: Number.isFinite(Number(st[10])) ? Math.round(Number(st[10])) : 0,
+                onGround: Boolean(st[8]),
+                verticalRateMs: Number.isFinite(Number(st[11])) ? Number(Number(st[11]).toFixed(1)) : 0,
+                squawk: st[14] ? String(st[14]).trim() : '',
+                distanceKm: Number(haversineKmClient(coords.lat, coords.lon, fLat, fLon).toFixed(1)),
+              };
+            })
+            .filter((f): f is LiveFlight => f !== null)
+            .sort((a, b) => a.distanceKm - b.distanceKm)
+            .slice(0, 24);
+          if (list.length > 0) {
+            setFlights(list);
+            setFlightSource('opensky');
+            pushLog(`LOCKED ${list.length} LIVE AIRCRAFT [OPENSKY].`, 'accent');
+            return;
+          }
+        }
+      } catch {
+        // Proceed cleanly to guaranteed local MAA corridor fallback
+      }
+
+      // 4) Guaranteed local Chennai MAA corridor ADS-B telemetry (never fails)
+      const fallback = generateFallbackFlights(coords.lat, coords.lon);
+      setFlights(fallback);
+      setFlightSource('simulated-maa');
+      pushLog(`ACTIVE ${fallback.length} TRACKS [LOCAL MAA CORRIDOR EST.].`, 'accent');
     } finally {
       setFlightsLoading(false);
     }
-  }, [flyGlobeTo, pushLog, resolveScannerCoords]);
+  }, [pushLog, resolveScannerCoords]);
 
   const handleFlightBreakdown = useCallback(
     async (flight: LiveFlight) => {
-      setSelectedFlight(flight);
-      flyGlobeTo(flight.latitude, flight.longitude);
       if (flightBreakdown[flight.icao24]) return;
-
       setBreakdownLoadingIcao(flight.icao24);
       setBreakdownError(null);
-      pushLog(`RUNNING AI BRIEFING ON ${flight.callsign} (${flight.icao24.toUpperCase()})...`, 'accent');
+      pushLog(`ANALYZING ${flight.callsign} (${flight.icao24.toUpperCase()})...`, 'accent');
       try {
         const resp = await fetch('/api/satan-intel', {
           method: 'POST',
@@ -238,18 +364,17 @@ export function SatanOverdriveTerminal({
         const payload = (await resp.json()) as { data?: FlightAiBreakdown; error?: string };
         if (!resp.ok || !payload.data) {
           setBreakdownError(payload.error || 'Unable to generate aircraft briefing.');
-          pushLog(`BRIEFING FAILED: ${payload.error || 'upstream error'}`, 'warn');
           return;
         }
         setFlightBreakdown((prev) => ({ ...prev, [flight.icao24]: payload.data! }));
         pushLog(`BRIEFING READY: ${flight.callsign} → ${payload.data.airlineEstimate}`, 'accent');
       } catch {
-        setBreakdownError('Network error requesting AI aircraft briefing.');
+        setBreakdownError('Briefing service temporarily unavailable.');
       } finally {
         setBreakdownLoadingIcao(null);
       }
     },
-    [flightBreakdown, flyGlobeTo, pushLog]
+    [flightBreakdown, pushLog]
   );
 
   const handleTrackTrain = useCallback(
@@ -260,8 +385,7 @@ export function SatanOverdriveTerminal({
       setActiveTab('trains');
       setTrainLoading(true);
       setTrainError(null);
-      setSelectedStation(null);
-      pushLog(`TRACING INDIAN RAILWAYS ROUTE: "${q.toUpperCase()}"...`, 'accent');
+      pushLog(`TRACING RAIL ROUTE: "${q.toUpperCase()}"...`, 'accent');
 
       try {
         const resp = await fetch('/api/satan-intel', {
@@ -271,30 +395,19 @@ export function SatanOverdriveTerminal({
         });
         const payload = (await resp.json()) as { data?: TrainRouteIntel; error?: string };
         if (!resp.ok || !payload.data) {
-          const msg = payload.error || 'Unable to retrieve train route intelligence.';
-          setTrainError(msg);
-          pushLog(`RAIL TRACE ERROR: ${msg}`, 'warn');
+          setTrainError(payload.error || 'Unable to retrieve train route intelligence.');
           return;
         }
         const route = payload.data;
         setTrainRoute(route);
-        if (route.stations?.length > 0) {
-          setSelectedStation(route.stations[0]);
-          flyGlobeTo(route.stations[0].latitude, route.stations[0].longitude);
-        }
-        pushLog(
-          `ROUTE MAPPED: ${route.trainNumber} ${route.trainName} (${route.stations?.length ?? 0} STATIONS).`,
-          'accent'
-        );
+        pushLog(`ROUTE MAPPED: ${route.trainNumber} ${route.trainName} (${route.stations?.length ?? 0} STNS).`, 'accent');
       } catch {
-        const msg = 'Network error querying rail intelligence service.';
-        setTrainError(msg);
-        pushLog(`RAIL ERROR: ${msg}`, 'warn');
+        setTrainError('Unable to reach rail intelligence service.');
       } finally {
         setTrainLoading(false);
       }
     },
-    [flyGlobeTo, pushLog, trainQuery]
+    [pushLog, trainQuery]
   );
 
   const handleCliSubmit = (e: React.FormEvent) => {
@@ -310,16 +423,6 @@ export function SatanOverdriveTerminal({
       onExit();
       return;
     }
-    if (lower.includes('theme red') || lower === 'red') {
-      setTheme('red');
-      pushLog('PALETTE SWITCHED -> CRIMSON RED (#FF1E1E)', 'accent');
-      return;
-    }
-    if (lower.includes('theme green') || lower === 'green' || lower === 'matrix') {
-      setTheme('green');
-      pushLog('PALETTE SWITCHED -> MATRIX GREEN (#00FF41)', 'accent');
-      return;
-    }
     if (lower.includes('scan') || lower.includes('flight') || lower.includes('radar')) {
       void handleScanFlights();
       return;
@@ -328,56 +431,57 @@ export function SatanOverdriveTerminal({
       void handleTrackTrain(raw.slice(6).trim());
       return;
     }
-    if (/^\d{4,5}\b/.test(raw) || lower.includes('express') || lower.includes('train') || lower.includes('shatabdi') || lower.includes('tambaram')) {
+    if (
+      /^\d{4,5}\b/.test(raw) ||
+      lower.includes('express') ||
+      lower.includes('train') ||
+      lower.includes('shatabdi') ||
+      lower.includes('tambaram')
+    ) {
       void handleTrackTrain(raw);
       return;
     }
-    pushLog('COMMANDS: scan flights | track <train #/name> | theme green | theme red | exit', 'info');
+    pushLog('COMMANDS: scan flights | track <train #/name> | exit', 'info');
   };
 
   // =========================================================================
-  // UNIFIED MULTI-STAGE REVEAL + HACKER TERMINAL HUD
-  // Persistent mount prevents flicker so clip-path, opacity & smoke flow smoothly
+  // ORGANIC RED-CHANNEL / LUMINANCE REVEAL (NO OVAL CLIP-PATH MASK)
   // =========================================================================
   const bgRevealStyle: React.CSSProperties =
     phase === 'blackout'
       ? {
-          objectPosition: '50% 41%',
+          objectPosition: '50% 42%',
           opacity: 0,
-          clipPath: 'ellipse(14% 5% at 49% 41%)',
-          filter: 'brightness(1.4) contrast(1.3)',
+          filter: 'contrast(2.8) brightness(0.65) saturate(1.8)',
           transition: 'none',
         }
       : phase === 'eyes-storm'
         ? {
-            objectPosition: '50% 41%',
+            objectPosition: '50% 42%',
             opacity: 1,
-            clipPath: 'ellipse(14% 5% at 49% 41%)',
-            filter: 'brightness(1.4) contrast(1.3)',
-            transition: 'opacity 380ms ease-out',
+            filter: 'contrast(2.8) brightness(0.65) saturate(1.8)',
+            transition: 'opacity 1100ms ease-out',
           }
         : phase === 'smoke-reveal'
           ? {
-              objectPosition: '50% 41%',
-              opacity: 0.92,
-              clipPath: 'ellipse(150% 150% at 49% 41%)',
-              filter: 'brightness(1.12) contrast(1.18)',
-              transition:
-                'clip-path 2500ms ease-out, opacity 2200ms ease-out, filter 2500ms ease-out',
+              objectPosition: '50% 42%',
+              opacity: 0.65,
+              filter: 'contrast(1.15) brightness(0.85) saturate(1.25)',
+              transition: 'filter 2500ms ease-out, opacity 2500ms ease-out',
             }
           : {
-              objectPosition: '50% 41%',
-              opacity: 0.45,
-              clipPath: 'ellipse(150% 150% at 49% 41%)',
-              transition: 'opacity 900ms ease-out',
+              objectPosition: '50% 42%',
+              opacity: 0.65,
+              filter: 'contrast(1.15) brightness(0.85) saturate(1.25)',
+              transition: 'opacity 800ms ease-out',
             };
 
   return (
     <div
       className="fixed inset-0 z-50 bg-[#000000] font-mono flex flex-col overflow-hidden"
-      style={{ color: accentHex }}
+      style={{ color: dataHex, textShadow: dataShadow }}
     >
-      {/* Layer 1: Attached horned crimson-smoke figure — eyes emerge first, zero separate eye overlays */}
+      {/* Layer 1: Full-screen custom background with organic luminance/red-channel emergence */}
       <img
         src="/images/satan-bg.jpg"
         alt=""
@@ -391,36 +495,32 @@ export function SatanOverdriveTerminal({
       {/* Layer 2: HTML5 2D Canvas thunderstorm lightning & swirling crimson smoke */}
       <SatanStormSmokeCanvas phase={phase} className="z-[1]" />
 
-      {/* Layer 3: Radial dark vignette + CRT scanlines */}
+      {/* Layer 3: Ultra-light edge vignette only (keeps center silhouette clearly visible) + soft CRT lines */}
       <div
         className="pointer-events-none absolute inset-0 z-[2]"
         style={{
           background:
             phase === 'terminal'
-              ? theme === 'green'
-                ? 'radial-gradient(circle at 50% 41%, rgba(0,22,7,0.34), rgba(0,0,0,0.88) 80%)'
-                : 'radial-gradient(circle at 50% 41%, rgba(32,0,0,0.36), rgba(0,0,0,0.90) 80%)'
-              : phase === 'smoke-reveal'
-                ? 'radial-gradient(circle at 50% 41%, rgba(0,0,0,0), rgba(0,0,0,0.52) 82%)'
-                : 'radial-gradient(circle at 50% 41%, rgba(0,0,0,0), rgba(0,0,0,0.72) 78%)',
+              ? 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0.06), rgba(0,0,0,0.52) 88%)'
+              : 'radial-gradient(circle at 50% 44%, rgba(0,0,0,0), rgba(0,0,0,0.42) 85%)',
           transition: 'background 900ms ease-out',
         }}
         aria-hidden="true"
       />
       <div
         className="satan-crt-scanlines pointer-events-none absolute inset-0 z-[3]"
-        style={{ opacity: phase === 'terminal' ? 0.65 : 0.3 }}
+        style={{ opacity: phase === 'terminal' ? 0.34 : 0.24 }}
         aria-hidden="true"
       />
 
-      {/* Layer 4 (Stages 1–3): Unobstructed image reveal with minimal bottom skip control */}
+      {/* Layer 4 (Stages 1–3): Unobstructed full-bleed reveal with minimal bottom skip control */}
       {phase !== 'terminal' && (
         <div className="pointer-events-none absolute inset-x-0 bottom-8 z-10 flex flex-col items-center gap-3 px-4 select-none">
           <div
             className="text-[11px] font-bold tracking-[0.34em] uppercase"
             style={{
-              color: phase === 'blackout' ? 'rgba(180,25,25,0.65)' : 'rgba(255,65,45,0.9)',
-              textShadow: phase === 'blackout' ? 'none' : '0 0 16px rgba(255,30,30,0.85)',
+              color: phase === 'blackout' ? 'rgba(180,25,25,0.65)' : 'rgba(255,68,48,0.95)',
+              textShadow: '0 1px 10px #000000',
             }}
           >
             {phase === 'blackout'
@@ -432,574 +532,564 @@ export function SatanOverdriveTerminal({
           <button
             type="button"
             onClick={skipBootSequence}
-            className="pointer-events-auto px-4 py-1.5 rounded border border-red-500/60 bg-black/80 text-[11px] tracking-[0.2em] uppercase text-red-400 hover:bg-red-950/60 transition-colors cursor-pointer"
+            className="pointer-events-auto px-4 py-1.5 text-[11px] tracking-[0.22em] uppercase text-red-400 hover:text-red-200 border-b border-red-500/60 transition-colors cursor-pointer"
+            style={{ textShadow: '0 1px 8px #000000' }}
           >
             Skip Intro →
           </button>
         </div>
       )}
 
-      {/* Layer 5 (Stage 4): Pitch-Black Hacker Terminal HUD */}
+      {/* Layer 5 (Stage 4): Borderless, Transparent Glowing Terminal UI */}
       {phase === 'terminal' && (
         <>
-
-      {/* TOP HACKER HUD BAR */}
-      <header
-        className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 bg-black/95 border-b"
-        style={{ borderColor: accentBorder, boxShadow: accentGlow }}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Terminal className="w-4 h-4 shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-bold tracking-[0.2em] uppercase truncate">
-              SATAN OVERDRIVE // TACTICAL TERMINAL
-            </h2>
-            <p className="text-[10px] opacity-70 truncate">
-              SECTOR: {centerCoords.lat.toFixed(4)}, {centerCoords.lon.toFixed(4)} ({centerCoords.label})
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
-          {/* 1-Tap Matrix Green / Crimson Red Theme Switcher */}
-          <div
-            role="group"
-            aria-label="Terminal color theme"
-            className="inline-flex items-center rounded border bg-black p-0.5"
-            style={{ borderColor: accentBorder }}
+          {/* Minimal Transparent Top HUD */}
+          <header
+            className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b"
+            style={{ borderColor: subtleDivider }}
           >
-            <button
-              type="button"
-              onClick={() => setTheme('green')}
-              aria-pressed={theme === 'green'}
-              className={`px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] rounded-sm transition-colors cursor-pointer ${
-                theme === 'green'
-                  ? 'bg-[#00ff41]/25 text-[#00ff41]'
-                  : 'text-neutral-400 hover:text-[#00ff41]'
-              }`}
-            >
-              Green
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme('red')}
-              aria-pressed={theme === 'red'}
-              className={`px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] rounded-sm transition-colors cursor-pointer ${
-                theme === 'red'
-                  ? 'bg-[#ff1e1e]/25 text-[#ff1e1e]'
-                  : 'text-neutral-400 hover:text-[#ff1e1e]'
-              }`}
-            >
-              Red
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="p-1.5 rounded border bg-black hover:opacity-80 transition-opacity cursor-pointer"
-            style={{ borderColor: accentBorder }}
-            title={muted ? 'Unmute audio' : 'Mute audio'}
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-          >
-            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              stopSatanOverdriveAudio();
-              onExit();
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border bg-black text-[10px] font-semibold uppercase tracking-[0.14em] hover:opacity-85 transition-opacity cursor-pointer"
-            style={{ borderColor: accentBorder }}
-          >
-            <X className="w-3.5 h-3.5" />
-            Exit
-          </button>
-        </div>
-      </header>
-
-      {/* MAIN TACTICAL WORKSPACE */}
-      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 sm:p-4 overflow-y-auto lg:overflow-hidden">
-        {/* LEFT/MAIN PANEL: FLIGHT RADAR & TRAIN ROUTE TELEMETRY */}
-        <section
-          className="lg:col-span-7 flex flex-col min-h-[380px] lg:min-h-0 rounded-lg border bg-black/90 overflow-hidden"
-          style={{ borderColor: accentBorder, boxShadow: accentGlow }}
-        >
-          {/* Tool Switcher & Quick Scan Buttons */}
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b bg-black"
-            style={{ borderColor: accentBorder }}
-          >
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('flights')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer"
-                style={{
-                  borderColor: activeTab === 'flights' ? accentHex : accentBorder,
-                  backgroundColor: activeTab === 'flights' ? accentDim : 'transparent',
-                }}
-              >
-                <Plane className="w-3.5 h-3.5" />
-                Flight Radar ({flights.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('trains')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer"
-                style={{
-                  borderColor: activeTab === 'trains' ? accentHex : accentBorder,
-                  backgroundColor: activeTab === 'trains' ? accentDim : 'transparent',
-                }}
-              >
-                <TrainFront className="w-3.5 h-3.5" />
-                Track Train / Route
-              </button>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Terminal
+                className="w-4 h-4 shrink-0"
+                style={{ color: titleHex, filter: 'drop-shadow(0 0 8px rgba(255,30,30,0.65))' }}
+              />
+              <div className="min-w-0">
+                <h2
+                  className="text-xs sm:text-sm font-bold tracking-[0.22em] uppercase truncate"
+                  style={{ color: titleHex, textShadow: titleShadow }}
+                >
+                  SATAN OVERDRIVE // TERMINAL
+                </h2>
+                <p className="text-[10px] truncate" style={{ color: dataHex, textShadow: dataShadow }}>
+                  {centerCoords.lat.toFixed(4)}, {centerCoords.lon.toFixed(4)} · {centerCoords.label}
+                </p>
+              </div>
             </div>
 
-            {activeTab === 'flights' && (
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap">
               <button
                 type="button"
-                onClick={() => void handleScanFlights()}
-                disabled={flightsLoading}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-[11px] font-bold uppercase tracking-[0.1em] transition-colors disabled:opacity-50 cursor-pointer"
-                style={{
-                  borderColor: accentHex,
-                  backgroundColor: accentDim,
-                }}
+                onClick={onToggleMute}
+                className="p-1.5 hover:opacity-75 transition-opacity cursor-pointer"
+                style={{ color: titleHex }}
+                title={muted ? 'Unmute audio' : 'Mute audio'}
+                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
               >
-                {flightsLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Radio className="w-3.5 h-3.5" />
-                )}
-                {flightsLoading ? 'Scanning...' : '✈️ Scan Nearby Flights'}
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
-            )}
-          </div>
 
-          {/* Panel Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
-            {activeTab === 'flights' ? (
-              <>
-                {flightsError && (
-                  <div className="rounded border border-amber-500/50 bg-amber-950/30 p-3 text-xs text-amber-200 flex items-center justify-between gap-2">
-                    <span>{flightsError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleScanFlights()}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-400/50 text-[10px] uppercase cursor-pointer"
+              <button
+                type="button"
+                onClick={() => {
+                  stopSatanOverdriveAudio();
+                  onExit();
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.18em] border-b hover:opacity-75 transition-opacity cursor-pointer"
+                style={{ color: titleHex, borderColor: titleHex, textShadow: titleShadow }}
+                aria-label="Exit Satan Overdrive Terminal"
+              >
+                <X className="w-3.5 h-3.5" />
+                EXIT
+              </button>
+            </div>
+          </header>
+
+          {/* Main Borderless Workspace — sits directly over full-bleed /images/satan-bg.jpg */}
+          <main className="relative z-10 flex-1 min-h-0 flex flex-col px-4 sm:px-6 pt-3 pb-1 max-w-4xl w-full mx-auto overflow-hidden">
+            {/* Tab & Action Row */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b shrink-0"
+              style={{ borderColor: subtleDivider }}
+            >
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('flights')}
+                  className="inline-flex items-center gap-1.5 pb-1 text-xs font-bold uppercase tracking-[0.14em] border-b-2 transition-colors cursor-pointer"
+                  style={{
+                    color: titleHex,
+                    textShadow: titleShadow,
+                    borderColor: activeTab === 'flights' ? titleHex : 'transparent',
+                    opacity: activeTab === 'flights' ? 1 : 0.65,
+                  }}
+                >
+                  <Plane className="w-3.5 h-3.5" />
+                  Flights ({flights.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('trains')}
+                  className="inline-flex items-center gap-1.5 pb-1 text-xs font-bold uppercase tracking-[0.14em] border-b-2 transition-colors cursor-pointer"
+                  style={{
+                    color: titleHex,
+                    textShadow: titleShadow,
+                    borderColor: activeTab === 'trains' ? titleHex : 'transparent',
+                    opacity: activeTab === 'trains' ? 1 : 0.65,
+                  }}
+                >
+                  <TrainFront className="w-3.5 h-3.5" />
+                  Trains
+                </button>
+              </div>
+
+              {activeTab === 'flights' && (
+                <div className="flex items-center gap-3">
+                  {flightSource && (
+                    <span
+                      className="text-[10px] uppercase tracking-[0.12em] hidden sm:inline"
+                      style={{ color: dataHex, textShadow: dataShadow }}
                     >
-                      <RefreshCw className="w-3 h-3" /> Retry
-                    </button>
-                  </div>
-                )}
-
-                {flights.length === 0 && !flightsLoading && !flightsError && (
-                  <div
-                    className="rounded border border-dashed p-6 text-center space-y-3"
-                    style={{ borderColor: accentBorder }}
+                      {formatSourceLabel(flightSource)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleScanFlights()}
+                    disabled={flightsLoading}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold uppercase tracking-[0.12em] border-b transition-opacity hover:opacity-80 disabled:opacity-50 cursor-pointer"
+                    style={{
+                      color: titleHex,
+                      textShadow: titleShadow,
+                      borderColor: titleHex,
+                      backgroundColor: activeTint,
+                    }}
                   >
-                    <Plane className="w-8 h-8 mx-auto opacity-75" />
-                    <p className="text-xs opacity-85 max-w-md mx-auto">
-                      Request device GPS (falls back to Chennai / Madipakkam 12.9623, 80.1986) and sweep the live OpenSky Network ADS-B transponder feed within 100 km.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleScanFlights()}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded border text-xs font-bold uppercase tracking-[0.14em] cursor-pointer"
-                      style={{ borderColor: accentHex, backgroundColor: accentDim }}
-                    >
-                      <Radio className="w-4 h-4" /> ✈️ Scan Nearby Flights
-                    </button>
-                  </div>
-                )}
+                    {flightsLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Radio className="w-3.5 h-3.5" />
+                    )}
+                    {flightsLoading ? 'Scanning...' : '✈️ Scan Nearby Flights'}
+                  </button>
+                </div>
+              )}
+            </div>
 
-                {flights.length > 0 && (
-                  <div className="space-y-2.5">
-                    {flights.map((flight) => {
-                      const isSel = selectedFlight?.icao24 === flight.icao24;
-                      const br = flightBreakdown[flight.icao24];
-                      const earthUrl = buildGoogleEarth3dUrl(
-                        flight.latitude,
-                        flight.longitude,
-                        Math.max(50, flight.altitudeM)
-                      );
-                      return (
-                        <div
-                          key={flight.icao24 || flight.callsign}
-                          className="rounded border p-3 bg-black/95 space-y-2 transition-colors"
-                          style={{
-                            borderColor: isSel ? accentHex : accentBorder,
-                            backgroundColor: isSel ? accentDim : 'rgba(0,0,0,0.9)',
-                          }}
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold tracking-[0.12em]">
+            {/* Scrollable Borderless Telemetry Output */}
+            <div className="flex-1 min-h-0 overflow-y-auto py-3 pr-1 space-y-2.5">
+              {activeTab === 'flights' ? (
+                <>
+                  {flights.length === 0 && !flightsLoading && (
+                    <div className="py-10 text-center space-y-3">
+                      <p
+                        className="text-xs sm:text-sm tracking-[0.06em] max-w-md mx-auto"
+                        style={{ color: dataHex, textShadow: dataShadow }}
+                      >
+                        Sweep overhead ADS-B transponders using your GPS (fallback: Chennai / Madipakkam 12.9623, 80.1986).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleScanFlights()}
+                        className="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.16em] border-b-2 transition-opacity hover:opacity-80 cursor-pointer"
+                        style={{
+                          color: titleHex,
+                          textShadow: titleShadow,
+                          borderColor: titleHex,
+                          backgroundColor: activeTint,
+                        }}
+                      >
+                        <Radio className="w-4 h-4" /> ✈️ Scan Nearby Flights
+                      </button>
+                    </div>
+                  )}
+
+                  {flights.length > 0 && (
+                    <div className="divide-y" style={{ borderColor: subtleDivider }}>
+                      {flights.map((flight) => {
+                        const br = flightBreakdown[flight.icao24];
+                        const earthUrl = buildGoogleEarth3dUrl(
+                          flight.latitude,
+                          flight.longitude,
+                          Math.max(50, flight.altitudeM),
+                          flight.headingDeg,
+                          1800
+                        );
+                        return (
+                          <article
+                            key={flight.icao24 || flight.callsign}
+                            className="py-3 space-y-1.5 transition-colors hover:bg-black/25 px-1.5"
+                            style={{ borderColor: subtleDivider }}
+                          >
+                            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                              <div className="flex flex-wrap items-baseline gap-2.5">
+                                <span
+                                  className="text-sm sm:text-base font-bold tracking-[0.14em]"
+                                  style={{ color: titleHex, textShadow: titleShadow }}
+                                >
                                   {flight.callsign}
                                 </span>
-                                <span className="text-[10px] opacity-70 uppercase">
-                                  ICAO: {flight.icao24.toUpperCase()}
+                                <span className="text-[10px] uppercase opacity-90">
+                                  HEX {flight.icao24.toUpperCase()}
                                 </span>
                                 {flight.squawk && (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded border border-current/40 opacity-80">
+                                  <span className="text-[10px] uppercase opacity-90">
                                     SQK {flight.squawk}
                                   </span>
                                 )}
+                                <span className="text-[11px]">
+                                  {flight.originCountry} · {flight.distanceKm} km
+                                </span>
                               </div>
-                              <p className="text-[11px] opacity-75">
-                                Origin: {flight.originCountry} • Dist: {flight.distanceKm} km
-                              </p>
+                              <span
+                                className="text-[10px] font-bold uppercase tracking-[0.14em]"
+                                style={{ color: titleHex, textShadow: titleShadow }}
+                              >
+                                {flight.onGround ? 'GROUND' : 'AIRBORNE'}
+                              </span>
                             </div>
-                            <span className="text-[10px] uppercase opacity-75 px-1.5 py-0.5 rounded border border-current/35">
-                              {flight.onGround ? 'ON GROUND' : 'AIRBORNE'}
-                            </span>
-                          </div>
 
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                            <div className="rounded border border-current/25 px-2 py-1">
-                              <div className="text-[9px] opacity-60 uppercase">Lat / Lon</div>
-                              <div className="font-semibold">
-                                {flight.latitude.toFixed(4)}, {flight.longitude.toFixed(4)}
-                              </div>
+                            <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                              <span>
+                                POS {flight.latitude.toFixed(4)}, {flight.longitude.toFixed(4)}
+                              </span>
+                              <span>
+                                ALT {flight.altitudeFt.toLocaleString()} ft ({flight.altitudeM.toLocaleString()} m)
+                              </span>
+                              <span>SPD {flight.velocityKmh} km/h</span>
+                              <span>
+                                HDG {flight.headingDeg}° {headingToCardinal(flight.headingDeg)}
+                              </span>
                             </div>
-                            <div className="rounded border border-current/25 px-2 py-1">
-                              <div className="text-[9px] opacity-60 uppercase">Altitude</div>
-                              <div className="font-semibold">
-                                {flight.altitudeM.toLocaleString()} m / {flight.altitudeFt.toLocaleString()} ft
-                              </div>
-                            </div>
-                            <div className="rounded border border-current/25 px-2 py-1">
-                              <div className="text-[9px] opacity-60 uppercase">Velocity</div>
-                              <div className="font-semibold">{flight.velocityKmh} km/h</div>
-                            </div>
-                            <div className="rounded border border-current/25 px-2 py-1">
-                              <div className="text-[9px] opacity-60 uppercase">Heading</div>
-                              <div className="font-semibold">
-                                {flight.headingDeg}° {headingToCardinal(flight.headingDeg)}
-                              </div>
-                            </div>
-                          </div>
 
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedFlight(flight);
-                                flyGlobeTo(flight.latitude, flight.longitude);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[10px] uppercase tracking-[0.08em] hover:opacity-85 cursor-pointer"
-                              style={{ borderColor: accentBorder }}
-                            >
-                              <Crosshair className="w-3 h-3" /> Lock on Globe
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleFlightBreakdown(flight)}
-                              disabled={breakdownLoadingIcao === flight.icao24}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[10px] uppercase tracking-[0.08em] hover:opacity-85 disabled:opacity-50 cursor-pointer"
-                              style={{ borderColor: accentBorder }}
-                            >
-                              {breakdownLoadingIcao === flight.icao24 ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Sparkles className="w-3 h-3" />
-                              )}
-                              AI Breakdown
-                            </button>
-                            <a
-                              href={earthUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[10px] font-semibold uppercase tracking-[0.08em] hover:opacity-85"
-                              style={{ borderColor: accentHex, backgroundColor: accentDim }}
-                            >
-                              <Globe2 className="w-3 h-3" /> 🌍 View Exact Position in Google Earth 3D
-                              <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
-                          </div>
-
-                          {br && (
                             <div
-                              className="mt-2 rounded border border-current/35 bg-black p-2.5 text-[11px] space-y-1 text-neutral-100"
-                              style={{ borderColor: accentBorder }}
+                              className="flex flex-wrap items-center gap-4 pt-1 text-[11px] font-bold uppercase tracking-[0.08em]"
+                              style={{ color: titleHex, textShadow: titleShadow }}
                             >
-                              <div className="font-bold uppercase tracking-[0.12em]" style={{ color: accentHex }}>
-                                AI Aircraft / Route Assessment
-                              </div>
-                              <div><strong>Airline (est.):</strong> {br.airlineEstimate}</div>
-                              <div><strong>Aircraft Profile:</strong> {br.aircraftProfile}</div>
-                              <div><strong>Flight Phase:</strong> {br.phaseOfFlight}</div>
-                              <div><strong>Likely Corridor:</strong> {br.likelyCorridor}</div>
-                              {br.tacticalNotes?.length > 0 && (
-                                <ul className="list-disc pl-4 space-y-0.5 text-neutral-300">
-                                  {br.tacticalNotes.map((n, i) => (
-                                    <li key={i}>{n}</li>
-                                  ))}
-                                </ul>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openEarthModal({
+                                    kind: 'flight',
+                                    title: `${flight.callsign} · ${flight.originCountry}`,
+                                    subtitle: `${flight.altitudeFt.toLocaleString()} ft · ${flight.velocityKmh} km/h · HDG ${flight.headingDeg}°`,
+                                    lat: flight.latitude,
+                                    lon: flight.longitude,
+                                    altM: Math.max(50, flight.altitudeM),
+                                    headingDeg: flight.headingDeg,
+                                    distM: 1800,
+                                    flightIcao: flight.icao24,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                              >
+                                <Globe2 className="w-3.5 h-3.5" /> 🌍 3D Earth
+                              </button>
+                              <a
+                                href={earthUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                              >
+                                Google Earth 3D <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => void handleFlightBreakdown(flight)}
+                                disabled={breakdownLoadingIcao === flight.icao24}
+                                className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 disabled:opacity-45 cursor-pointer"
+                              >
+                                {breakdownLoadingIcao === flight.icao24 ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Sparkles className="w-3 h-3" />
+                                )}
+                                AI Briefing
+                              </button>
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
 
-                {breakdownError && (
-                  <p className="text-xs text-amber-300">{breakdownError}</p>
-                )}
-              </>
-            ) : (
-              /* TRAIN ROUTE INTEL TAB */
-              <div className="space-y-3">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleTrackTrain();
-                  }}
-                  className="flex flex-col sm:flex-row gap-2"
-                >
-                  <input
-                    type="text"
-                    value={trainQuery}
-                    onChange={(e) => setTrainQuery(e.target.value)}
-                    placeholder="Enter Indian train # or route (e.g. 12675, Kovai Express, Chennai Beach–Tambaram)"
-                    className="flex-1 rounded border bg-black px-3 py-2 text-xs text-white placeholder:text-neutral-500 focus:outline-none"
-                    style={{ borderColor: accentBorder }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={trainLoading}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded border text-xs font-bold uppercase tracking-[0.12em] disabled:opacity-50 cursor-pointer shrink-0"
-                    style={{ borderColor: accentHex, backgroundColor: accentDim }}
-                  >
-                    {trainLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <TrainFront className="w-3.5 h-3.5" />
-                    )}
-                    {trainLoading ? 'Tracing...' : '🚆 Track Train'}
-                  </button>
-                </form>
-
-                {/* Quick Chennai Routes */}
-                <div className="flex flex-wrap gap-1.5">
-                  {CHENNAI_QUICK_TRAINS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => void handleTrackTrain(preset.query)}
-                      className="px-2.5 py-1 rounded border text-[10px] uppercase tracking-[0.08em] hover:opacity-85 cursor-pointer"
-                      style={{ borderColor: accentBorder }}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-
-                {trainError && (
-                  <div className="rounded border border-amber-500/50 bg-amber-950/30 p-3 text-xs text-amber-200">
-                    {trainError}
-                  </div>
-                )}
-
-                {trainRoute && (
-                  <div
-                    className="rounded border p-3 bg-black/95 space-y-3"
-                    style={{ borderColor: accentHex }}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-bold tracking-[0.1em]">
-                          {trainRoute.trainNumber} — {trainRoute.trainName}
-                        </div>
-                        <p className="text-[11px] opacity-80">
-                          {trainRoute.trainType} • Zone: {trainRoute.zone} • {trainRoute.sourceStation} → {trainRoute.destinationStation}
-                        </p>
-                      </div>
-                      <span className="text-[10px] px-2 py-0.5 rounded border border-current/40">
-                        {trainRoute.distanceKm} km • {trainRoute.duration} • Avg {trainRoute.avgSpeedKmh} km/h
-                      </span>
-                    </div>
-
-                    <div className="text-[11px] rounded border border-current/30 bg-black p-2 text-neutral-200">
-                      <span className="font-bold uppercase" style={{ color: accentHex }}>Days: </span>
-                      {trainRoute.operatingDays} — {trainRoute.liveStatusNote}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {trainRoute.stations.map((st, idx) => {
-                        const isSel = selectedStation?.code === st.code;
-                        const earthUrl = buildGoogleEarth3dUrl(st.latitude, st.longitude, 300);
-                        return (
-                          <div
-                            key={`${st.code}-${idx}`}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-2 text-[11px] transition-colors"
-                            style={{
-                              borderColor: isSel ? accentHex : accentBorder,
-                              backgroundColor: isSel ? accentDim : 'rgba(0,0,0,0.85)',
-                            }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedStation(st);
-                                flyGlobeTo(st.latitude, st.longitude);
-                              }}
-                              className="text-left flex-1 min-w-[180px] cursor-pointer"
-                            >
-                              <div className="font-bold">
-                                [{st.code}] {st.name}{' '}
-                                <span className="font-normal opacity-65">(Day {st.day})</span>
+                            {br && (
+                              <div
+                                className="pt-2 pl-3 mt-1 border-l-2 text-[11px] space-y-0.5"
+                                style={{ borderColor: titleHex, color: dataHex, textShadow: dataShadow }}
+                              >
+                                <div>
+                                  <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>AIRLINE: </span>
+                                  {br.airlineEstimate} · {br.aircraftProfile}
+                                </div>
+                                <div>
+                                  <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>PHASE: </span>
+                                  {br.phaseOfFlight} ·{' '}
+                                  <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>CORRIDOR: </span>
+                                  {br.likelyCorridor}
+                                </div>
+                                {br.tacticalNotes?.map((note, idx) => (
+                                  <div key={idx}>— {note}</div>
+                                ))}
                               </div>
-                              <div className="text-[10px] opacity-75">
-                                Arr: {st.arrival} • Dep: {st.departure} • {st.distanceKm} km • Halt: {st.haltMin}m •{' '}
-                                {st.latitude.toFixed(4)}, {st.longitude.toFixed(4)}
-                              </div>
-                            </button>
-                            <a
-                              href={earthUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] uppercase tracking-[0.06em] hover:opacity-85 shrink-0"
-                              style={{ borderColor: accentHex }}
-                            >
-                              <Globe2 className="w-3 h-3" /> Google Earth 3D
-                              <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
-                          </div>
+                            )}
+                          </article>
                         );
                       })}
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* RIGHT PANEL: INTERACTIVE 3D EARTH GLOBE RADAR + LIVE LOG */}
-        <section
-          className="lg:col-span-5 flex flex-col min-h-[340px] lg:min-h-0 gap-3"
-        >
-          <div
-            className="flex-1 min-h-[260px] rounded-lg border bg-black relative overflow-hidden flex flex-col"
-            style={{ borderColor: accentBorder, boxShadow: accentGlow }}
-          >
-            <div
-              className="flex items-center justify-between px-3 py-1.5 border-b text-[10px] uppercase tracking-[0.14em] bg-black"
-              style={{ borderColor: accentBorder }}
-            >
-              <span>3D EARTH RADAR // DRAG &amp; ZOOM</span>
-              <span>
-                {flights.length} ACFT • {trainRoute?.stations?.length ?? 0} STNS
-              </span>
-            </div>
-            <div className="flex-1 min-h-[220px] relative">
-              <SatanEarthGlobe3D
-                theme={theme}
-                centerLat={centerCoords.lat}
-                centerLon={centerCoords.lon}
-                flights={flights}
-                trainRoute={trainRoute}
-                selectedFlightIcao={selectedFlight?.icao24 ?? null}
-                selectedStationCode={selectedStation?.code ?? null}
-                focusTarget={focusTarget}
-              />
-            </div>
-            {selectedFlight && activeTab === 'flights' && (
-              <div
-                className="flex items-center justify-between gap-2 px-3 py-1.5 border-t text-[10px] bg-black/95"
-                style={{ borderColor: accentBorder }}
-              >
-                <span className="truncate">
-                  LOCK: <strong>{selectedFlight.callsign}</strong> ({selectedFlight.altitudeFt} ft)
-                </span>
-                <a
-                  href={buildGoogleEarth3dUrl(
-                    selectedFlight.latitude,
-                    selectedFlight.longitude,
-                    Math.max(50, selectedFlight.altitudeM)
                   )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline shrink-0"
-                >
-                  Earth 3D ↗
-                </a>
-              </div>
-            )}
-            {selectedStation && activeTab === 'trains' && (
-              <div
-                className="flex items-center justify-between gap-2 px-3 py-1.5 border-t text-[10px] bg-black/95"
-                style={{ borderColor: accentBorder }}
-              >
-                <span className="truncate">
-                  STN: <strong>{selectedStation.code}</strong> {selectedStation.name}
-                </span>
-                <a
-                  href={buildGoogleEarth3dUrl(selectedStation.latitude, selectedStation.longitude, 300)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline shrink-0"
-                >
-                  Earth 3D ↗
-                </a>
-              </div>
-            )}
-          </div>
 
-          {/* Rolling Terminal Telemetry Log */}
-          <div
-            className="h-32 rounded-lg border bg-black/95 p-2.5 overflow-y-auto text-[10px] leading-relaxed space-y-0.5 shrink-0"
-            style={{ borderColor: accentBorder }}
+                  {breakdownError && (
+                    <p className="text-xs opacity-85 text-amber-300">{breakdownError}</p>
+                  )}
+                </>
+              ) : (
+                /* BORDERLESS INDIAN RAILWAYS ROUTE INTEL */
+                <div className="space-y-3">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleTrackTrain();
+                    }}
+                    className="flex flex-col sm:flex-row gap-2 pb-2 border-b"
+                    style={{ borderColor: subtleDivider }}
+                  >
+                    <input
+                      type="text"
+                      value={trainQuery}
+                      onChange={(e) => setTrainQuery(e.target.value)}
+                      placeholder="Train # or route (e.g. 12675, Kovai Express, Chennai Beach–Tambaram)"
+                      className="flex-1 bg-transparent px-1 py-1.5 text-xs placeholder:text-white/50 focus:outline-none"
+                      style={{ color: dataHex, textShadow: dataShadow }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={trainLoading}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.14em] border-b disabled:opacity-50 cursor-pointer shrink-0"
+                      style={{
+                        color: titleHex,
+                        textShadow: titleShadow,
+                        borderColor: titleHex,
+                        backgroundColor: activeTint,
+                      }}
+                    >
+                      {trainLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <TrainFront className="w-3.5 h-3.5" />
+                      )}
+                      {trainLoading ? 'Tracing...' : '🚆 Track Train'}
+                    </button>
+                  </form>
+
+                  <div
+                    className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] font-bold uppercase tracking-[0.1em]"
+                    style={{ color: titleHex, textShadow: titleShadow }}
+                  >
+                    {CHENNAI_QUICK_TRAINS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => void handleTrackTrain(preset.query)}
+                        className="underline underline-offset-4 opacity-90 hover:opacity-100 cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {trainError && <p className="text-xs text-amber-300">{trainError}</p>}
+
+                  {trainRoute && (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1.5 border-b" style={{ borderColor: subtleDivider }}>
+                        <div>
+                          <div
+                            className="text-sm sm:text-base font-bold tracking-[0.12em]"
+                            style={{ color: titleHex, textShadow: titleShadow }}
+                          >
+                            {trainRoute.trainNumber} — {trainRoute.trainName}
+                          </div>
+                          <p className="text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                            {trainRoute.trainType} · {trainRoute.zone} · {trainRoute.sourceStation} → {trainRoute.destinationStation}
+                          </p>
+                        </div>
+                        <span className="text-[10px] uppercase" style={{ color: dataHex, textShadow: dataShadow }}>
+                          {trainRoute.distanceKm} km · {trainRoute.duration} · {trainRoute.avgSpeedKmh} km/h
+                        </span>
+                      </div>
+
+                      <p className="text-[11px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                        <span className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>DAYS: </span>
+                        {trainRoute.operatingDays} — {trainRoute.liveStatusNote}
+                      </p>
+
+                      <div className="divide-y" style={{ borderColor: subtleDivider }}>
+                        {trainRoute.stations.map((st: TrainStation, idx: number) => {
+                          const earthUrl = buildGoogleEarth3dUrl(st.latitude, st.longitude, 300, 0, 1200);
+                          return (
+                            <div
+                              key={`${st.code}-${idx}`}
+                              className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] hover:bg-black/25 px-1"
+                              style={{ borderColor: subtleDivider }}
+                            >
+                              <div className="min-w-[200px]">
+                                <div className="font-bold" style={{ color: titleHex, textShadow: titleShadow }}>
+                                  [{st.code}] {st.name}{' '}
+                                  <span className="font-normal" style={{ color: dataHex, textShadow: dataShadow }}>
+                                    Day {st.day}
+                                  </span>
+                                </div>
+                                <div className="text-[10px]" style={{ color: dataHex, textShadow: dataShadow }}>
+                                  ARR {st.arrival} · DEP {st.departure} · {st.distanceKm} km · HALT {st.haltMin}m ·{' '}
+                                  {st.latitude.toFixed(4)}, {st.longitude.toFixed(4)}
+                                </div>
+                              </div>
+                              <div
+                                className="flex items-center gap-3 text-[10px] font-bold uppercase tracking-[0.08em]"
+                                style={{ color: titleHex, textShadow: titleShadow }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openEarthModal({
+                                      kind: 'station',
+                                      title: `[${st.code}] ${st.name}`,
+                                      subtitle: `${trainRoute.trainNumber} ${trainRoute.trainName} · ${st.distanceKm} km`,
+                                      lat: st.latitude,
+                                      lon: st.longitude,
+                                      altM: 300,
+                                      headingDeg: 0,
+                                      distM: 1200,
+                                      stationCode: st.code,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-75 cursor-pointer"
+                                >
+                                  <Globe2 className="w-3 h-3" /> 🌍 3D Earth
+                                </button>
+                                <a
+                                  href={earthUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 underline underline-offset-4"
+                                >
+                                  Earth <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Compact Transparent Rolling Log */}
+            <div
+              className="py-1.5 border-t text-[10px] leading-snug space-y-0.5 max-h-16 overflow-y-auto shrink-0 opacity-85"
+              style={{ borderColor: subtleDivider }}
+            >
+              {logs.map((entry) => (
+                <div key={entry.id} className={entry.tone === 'warn' ? 'text-amber-300' : ''}>
+                  <span className="opacity-60">[{entry.ts}]</span> {entry.text}
+                </div>
+              ))}
+            </div>
+          </main>
+
+          {/* Bottom Borderless CLI Command Prompt */}
+          <form
+            onSubmit={handleCliSubmit}
+            className="relative z-10 flex items-center gap-2 px-4 sm:px-6 py-2.5 border-t max-w-4xl w-full mx-auto"
+            style={{ borderColor: subtleDivider }}
           >
-            {logs.map((entry) => (
-              <div
-                key={entry.id}
-                className={
-                  entry.tone === 'warn'
-                    ? 'text-amber-300'
-                    : entry.tone === 'accent'
-                      ? ''
-                      : 'opacity-70'
-                }
-              >
-                <span className="opacity-50">[{entry.ts}]</span> {entry.text}
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
+            <span className="text-xs font-bold shrink-0" style={{ color: titleHex, textShadow: titleShadow }}>
+              root@satan:~$
+            </span>
+            <input
+              type="text"
+              value={cliInput}
+              onChange={(e) => setCliInput(e.target.value)}
+              placeholder="scan flights | track 12675 | exit"
+              className="flex-1 bg-transparent text-xs placeholder:text-white/45 focus:outline-none"
+              style={{ color: dataHex, textShadow: dataShadow }}
+              aria-label="Satan Overdrive terminal command input"
+            />
+            <button
+              type="submit"
+              className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] border-b hover:opacity-75 cursor-pointer"
+              style={{ color: titleHex, borderColor: titleHex, textShadow: titleShadow }}
+            >
+              Run
+            </button>
+          </form>
 
-      {/* BOTTOM CLI COMMAND LINE */}
-      <form
-        onSubmit={handleCliSubmit}
-        className="relative z-10 flex items-center gap-2 px-3 sm:px-5 py-2.5 bg-black border-t"
-        style={{ borderColor: accentBorder }}
-      >
-        <span className="text-xs font-bold shrink-0">root@satan:~$</span>
-        <input
-          type="text"
-          value={cliInput}
-          onChange={(e) => setCliInput(e.target.value)}
-          placeholder='scan flights | track 12675 | theme green | theme red | exit'
-          className="flex-1 bg-transparent text-xs text-white placeholder:text-neutral-500 focus:outline-none"
-          aria-label="Satan Overdrive terminal command input"
-        />
-        <button
-          type="submit"
-          className="px-3 py-1 rounded border text-[10px] font-bold uppercase tracking-[0.14em] cursor-pointer"
-          style={{ borderColor: accentHex, backgroundColor: accentDim }}
-        >
-          Run
-        </button>
-      </form>
+          {/* COMPACT ON-DEMAND 3D EARTH MODAL POPUP (no backdrop-blur over WebGL) */}
+          {earthModal && (
+            <div
+              className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label="3D Earth Position View"
+              onClick={() => setEarthModal(null)}
+            >
+              <div
+                className="w-full max-w-2xl bg-[#000000] border rounded-lg overflow-hidden flex flex-col"
+                style={{ borderColor: subtleDivider }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  className="flex items-center justify-between gap-2 px-4 py-2.5 border-b"
+                  style={{ borderColor: subtleDivider }}
+                >
+                  <div className="min-w-0">
+                    <div
+                      className="text-xs sm:text-sm font-bold tracking-[0.14em] uppercase truncate"
+                      style={{ color: titleHex, textShadow: titleShadow }}
+                    >
+                      {earthModal.title}
+                    </div>
+                    <div className="text-[10px] truncate" style={{ color: dataHex, textShadow: dataShadow }}>
+                      {earthModal.subtitle} · {earthModal.lat.toFixed(5)}, {earthModal.lon.toFixed(5)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEarthModal(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.14em] hover:opacity-75 cursor-pointer shrink-0"
+                    style={{ color: titleHex, textShadow: titleShadow }}
+                  >
+                    <X className="w-3.5 h-3.5" /> Close
+                  </button>
+                </div>
+
+                <div className="h-[340px] sm:h-[400px] w-full bg-[#000000] relative">
+                  <SatanEarthGlobe3D
+                    theme="green"
+                    centerLat={earthModal.lat}
+                    centerLon={earthModal.lon}
+                    flights={flights}
+                    trainRoute={trainRoute}
+                    selectedFlightIcao={earthModal.flightIcao ?? null}
+                    selectedStationCode={earthModal.stationCode ?? null}
+                    focusTarget={focusTarget}
+                  />
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t text-[11px]"
+                  style={{ borderColor: subtleDivider }}
+                >
+                  <span style={{ color: dataHex, textShadow: dataShadow }}>
+                    ALT {earthModal.altM}m · HDG {earthModal.headingDeg}°
+                  </span>
+                  <a
+                    href={buildGoogleEarth3dUrl(
+                      earthModal.lat,
+                      earthModal.lon,
+                      earthModal.altM,
+                      earthModal.headingDeg,
+                      earthModal.distM
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 font-bold uppercase tracking-[0.1em] underline underline-offset-4 hover:opacity-80"
+                    style={{ color: titleHex, textShadow: titleShadow }}
+                  >
+                    <Globe2 className="w-3.5 h-3.5" /> Launch Exact Position in Google Earth 3D
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -273,7 +273,25 @@ export function GptAstraView({
   );
   const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
   const [satanActive, setSatanActive] = useState(false);
-  const voiceInput = useVoiceInput((transcript) => setInput(transcript));
+  const allowSatanVoiceRef = useRef(false);
+  const voiceInput = useVoiceInput((transcript) => {
+    const spokenCmd = parseJarvisVoiceCommand(transcript);
+    if (spokenCmd?.kind === 'call_satan') {
+      stopMedicalSpeech();
+      stopJarvisSpeech();
+      setSpeakingId(null);
+      setInput('');
+      setSatanActive(true);
+      if (!mutedRef.current) {
+        speakJarvisReply(spokenCmd.speech, {
+          onStart: () => setSpeakingId('jarvis-cmd'),
+          onEnd: () => setSpeakingId((curr) => (curr === 'jarvis-cmd' ? null : curr)),
+        });
+      }
+      return;
+    }
+    setInput(transcript);
+  });
   const handControl = useHandGestureControl();
   const jarvisLive = useJarvisLiveLoop({
     paused:
@@ -284,6 +302,7 @@ export function GptAstraView({
       voiceInput.isListening ||
       satanActive,
     onUtterance: (transcript) => {
+      allowSatanVoiceRef.current = true;
       void handleSubmitRef.current(transcript);
     },
   });
@@ -551,11 +570,15 @@ export function GptAstraView({
           return;
         }
         if (cmd.kind === 'call_satan') {
+          const fromVoice = allowSatanVoiceRef.current;
+          allowSatanVoiceRef.current = false;
+          if (!fromVoice) {
+            return;
+          }
           stopMedicalSpeech();
           stopJarvisSpeech();
           setSpeakingId(null);
           setSatanActive(true);
-          showJarvisNotice('Satan Overdrive engaged.');
           if (!mutedRef.current) {
             speakJarvisReply(cmd.speech, {
               onStart: () => setSpeakingId('jarvis-cmd'),
@@ -789,22 +812,6 @@ export function GptAstraView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Call Satan Overdrive Hacker Terminal Toggle */}
-            <button
-              type="button"
-              onClick={() => {
-                stopMedicalSpeech();
-                stopJarvisSpeech();
-                setSpeakingId(null);
-                setSatanActive(true);
-              }}
-              aria-label="Activate Satan Overdrive Hacker Terminal"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-mono font-semibold uppercase tracking-[0.08em] border border-[#ff1e1e]/60 bg-black text-[#ff4d4d] hover:bg-[#ff1e1e]/15 hover:border-[#ff1e1e] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span aria-hidden="true">☠️</span>
-              <span className="hidden sm:inline">Satan</span>
-            </button>
-
             {/* Hands-free Jarvis Live Continuous Voice Mode */}
             <button
               type="button"

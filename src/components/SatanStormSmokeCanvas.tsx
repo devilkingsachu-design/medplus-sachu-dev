@@ -126,9 +126,9 @@ export function SatanStormSmokeCanvas({ phase, className = '' }: SatanStormSmoke
     const crimsonSprite = makeSmokeSprite(195, 22, 22);
     const emberSprite = makeSmokeSprite(255, 72, 28);
 
-    // Schedule lightning bolts matching audio thunderclaps at 2.15s, 3.05s, 3.95s, 5.20s
+    // Schedule lightning bolts matching audio thunderclaps across the 5s storm + smoke reveal
     const startMs = performance.now();
-    const boltSchedule = [2.15, 3.05, 3.95, 5.20];
+    const boltSchedule = [2.20, 3.55, 4.95, 6.25, 7.60];
     const firedBolts = new Set<number>();
     let activeBolt: BoltSegment[] = [];
     let boltLife = 0;

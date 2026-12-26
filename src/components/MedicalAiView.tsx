@@ -189,7 +189,25 @@ export function MedicalAiView({
 
   const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
   const [satanActive, setSatanActive] = useState(false);
-  const voiceInput = useVoiceInput((transcript) => setInput(transcript));
+  const allowSatanVoiceRef = useRef(false);
+  const voiceInput = useVoiceInput((transcript) => {
+    const spokenCmd = parseJarvisVoiceCommand(transcript);
+    if (spokenCmd?.kind === 'call_satan') {
+      stopMedicalSpeech();
+      stopJarvisSpeech();
+      setSpeakingMessageId(null);
+      setInput('');
+      setSatanActive(true);
+      if (!mutedRef.current) {
+        speakJarvisReply(spokenCmd.speech, {
+          onStart: () => setSpeakingMessageId('jarvis-cmd'),
+          onEnd: () => setSpeakingMessageId(null),
+        });
+      }
+      return;
+    }
+    setInput(transcript);
+  });
   const handControl = useHandGestureControl();
   const [jarvisNotice, setJarvisNotice] = useState<{ label: string; url?: string } | null>(null);
   const jarvisNoticeTimerRef = useRef<number | null>(null);
@@ -197,6 +215,7 @@ export function MedicalAiView({
   const jarvisLive = useJarvisLiveLoop({
     paused: loading || speakingMessageId !== null || voiceInput.isListening || satanActive,
     onUtterance: (transcript) => {
+      allowSatanVoiceRef.current = true;
       void submitQueryRef.current(transcript);
     },
   });
@@ -380,11 +399,15 @@ export function MedicalAiView({
         return;
       }
       if (cmd.kind === 'call_satan') {
+        const fromVoice = allowSatanVoiceRef.current;
+        allowSatanVoiceRef.current = false;
+        if (!fromVoice) {
+          return;
+        }
         stopMedicalSpeech();
         stopJarvisSpeech();
         setSpeakingMessageId(null);
         setSatanActive(true);
-        showJarvisNotice('Satan Overdrive engaged.');
         if (!mutedRef.current) {
           speakJarvisReply(cmd.speech, {
             onStart: () => setSpeakingMessageId('jarvis-cmd'),
@@ -614,22 +637,6 @@ export function MedicalAiView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Call Satan Overdrive Hacker Terminal Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              stopMedicalSpeech();
-              stopJarvisSpeech();
-              setSpeakingMessageId(null);
-              setSatanActive(true);
-            }}
-            aria-label="Activate Satan Overdrive Hacker Terminal"
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs font-mono font-semibold uppercase tracking-[0.08em] border border-[#ff1e1e]/60 bg-black text-[#ff4d4d] hover:bg-[#ff1e1e]/15 hover:border-[#ff1e1e] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <span aria-hidden="true">☠️</span>
-            <span className="hidden sm:inline">Satan</span>
-          </button>
-
           {/* Hands-free Jarvis Live Continuous Voice Mode */}
           <button
             type="button"
