@@ -55,6 +55,14 @@ export type JarvisCommandAction =
   | {
       kind: 'exit_satan';
       speech: string;
+    }
+  | {
+      kind: 'call_syntax';
+      speech: string;
+    }
+  | {
+      kind: 'exit_syntax';
+      speech: string;
     };
 
 // Optional leading wake phrases so commands work with or without them.
@@ -195,6 +203,24 @@ export function parseJarvisVoiceCommand(rawInput: string): JarvisCommandAction |
     return {
       kind: 'exit_satan',
       speech: 'Overdrive disengaged. Returning to Jarvis Core, Sachu.',
+    };
+  }
+
+  // 1c) "Call Syntax" Minimalist Workspace commands
+  if (
+    /\b(?:call\s+syntax|open\s+syntax|activate\s+syntax|syntax\s+(?:mode|workspace|terminal)|start\s+syntax)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      kind: 'call_syntax',
+      speech: 'SYNTAX workspace ready.',
+    };
+  }
+  if (/\b(?:exit\s+syntax|close\s+syntax|disable\s+syntax|deactivate\s+syntax)\b/i.test(lower)) {
+    return {
+      kind: 'exit_syntax',
+      speech: 'SYNTAX closed.',
     };
   }
 

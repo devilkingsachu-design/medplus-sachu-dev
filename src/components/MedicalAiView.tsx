@@ -53,6 +53,13 @@ import {
 } from './JarvisCoreOrb';
 import { JarvisHologram3D } from './JarvisHologram3D';
 import { JarvisTelemetryHud } from './JarvisTelemetryHud';
+import { SyntaxOverdriveTerminal } from './SyntaxOverdriveTerminal';
+import { OwnerPinModal } from './OwnerPinModal';
+import {
+  ACCESS_DENIED_MESSAGE,
+  checkOwnerProtocolAccess,
+  type SecretProtocol,
+} from '../utils/ownerAccessLock';
 import {
   useMedPlusBootSequence,
   WakingTelemetryText,
@@ -189,15 +196,40 @@ export function MedicalAiView({
 
   const [colorOverride, setColorOverride] = useState<HologramColorOverride>('auto');
   const [satanActive, setSatanActive] = useState(false);
+  const [syntaxActive, setSyntaxActive] = useState(false);
+  const [pendingPinProtocol, setPendingPinProtocol] = useState<SecretProtocol | null>(null);
   const allowSatanVoiceRef = useRef(false);
+  const attemptOpenProtocol = (protocol: SecretProtocol) => {
+    setInput('');
+    setSettingsOpen(false);
+    stopMedicalSpeech();
+    stopJarvisSpeech();
+    setSpeakingMessageId(null);
+    const access = checkOwnerProtocolAccess(studentEmail);
+    if (access === 'allowed') {
+      if (protocol === 'satan') {
+        setSyntaxActive(false);
+        setSatanActive(true);
+      } else {
+        setSatanActive(false);
+        setSyntaxActive(true);
+      }
+      return;
+    }
+    if (access === 'needs_pin') {
+      setPendingPinProtocol(protocol);
+      return;
+    }
+    showJarvisNotice(ACCESS_DENIED_MESSAGE);
+  };
   const voiceInput = useVoiceInput((transcript) => {
     const spokenCmd = parseJarvisVoiceCommand(transcript);
     if (spokenCmd?.kind === 'call_satan') {
-      stopMedicalSpeech();
-      stopJarvisSpeech();
-      setSpeakingMessageId(null);
-      setInput('');
-      setSatanActive(true);
+      attemptOpenProtocol('satan');
+      return;
+    }
+    if (spokenCmd?.kind === 'call_syntax') {
+      attemptOpenProtocol('syntax');
       return;
     }
     setInput(transcript);
@@ -207,7 +239,13 @@ export function MedicalAiView({
   const jarvisNoticeTimerRef = useRef<number | null>(null);
 
   const jarvisLive = useJarvisLiveLoop({
-    paused: loading || speakingMessageId !== null || voiceInput.isListening || satanActive,
+    paused:
+      loading ||
+      speakingMessageId !== null ||
+      voiceInput.isListening ||
+      satanActive ||
+      syntaxActive ||
+      pendingPinProtocol !== null,
     onUtterance: (transcript) => {
       allowSatanVoiceRef.current = true;
       void submitQueryRef.current(transcript);
@@ -379,12 +417,11 @@ export function MedicalAiView({
   const submitQuery = async (rawPrompt: string) => {
     const trimmed = rawPrompt.trim();
     if (trimmed.toLowerCase() === '/satan') {
-      setInput('');
-      setSettingsOpen(false);
-      stopMedicalSpeech();
-      stopJarvisSpeech();
-      setSpeakingMessageId(null);
-      setSatanActive(true);
+      attemptOpenProtocol('satan');
+      return;
+    }
+    if (trimmed.toLowerCase() === '/syntax') {
+      attemptOpenProtocol('syntax');
       return;
     }
     if (!trimmed || loading) return;
@@ -407,14 +444,25 @@ export function MedicalAiView({
         if (!fromVoice) {
           return;
         }
-        stopMedicalSpeech();
-        stopJarvisSpeech();
-        setSpeakingMessageId(null);
-        setSatanActive(true);
+        attemptOpenProtocol('satan');
+        return;
+      }
+      if (cmd.kind === 'call_syntax') {
+        const fromVoice = allowSatanVoiceRef.current;
+        allowSatanVoiceRef.current = false;
+        if (!fromVoice) {
+          return;
+        }
+        attemptOpenProtocol('syntax');
         return;
       }
       if (cmd.kind === 'exit_satan') {
         setSatanActive(false);
+        showJarvisNotice('Returned to Jarvis Core.');
+        return;
+      }
+      if (cmd.kind === 'exit_syntax') {
+        setSyntaxActive(false);
         showJarvisNotice('Returned to Jarvis Core.');
         return;
       }
@@ -1187,6 +1235,23 @@ export function MedicalAiView({
             mutedRef.current = next;
           }}
           onExit={() => setSatanActive(false)}
+        />
+      )}
+
+      {syntaxActive && <SyntaxOverdriveTerminal onExit={() => setSyntaxActive(false)} />}
+
+      {pendingPinProtocol && (
+        <OwnerPinModal
+          protocol={pendingPinProtocol}
+          onUnlock={(unlocked) => {
+            setPendingPinProtocol(null);
+            if (unlocked === 'satan') setSatanActive(true);
+            else setSyntaxActive(true);
+          }}
+          onCancel={() => {
+            setPendingPinProtocol(null);
+            showJarvisNotice(ACCESS_DENIED_MESSAGE);
+          }}
         />
       )}
     </div>
