@@ -36,6 +36,7 @@ import {
   flushUserActiveUsage,
   getSubscriptionBadgeLabel,
   hasActiveAccess,
+  isAdminUser,
   MbbsYear,
   PaymentRequestRecord,
   sendOfflinePresenceKeepalive,
@@ -277,10 +278,10 @@ export default function App() {
 
   // Strictly prevent access to Admin Dashboard if user is not admin
   useEffect(() => {
-    if (activeView === 'admin' && userProfile?.role !== 'admin') {
+    if (activeView === 'admin' && !isAdminUser(userProfile)) {
       setActiveView('atlas3d');
     }
-  }, [activeView, userProfile?.role]);
+  }, [activeView, userProfile]);
 
   // Track instant online/offline presence & active app usage with 20s heartbeat and keepalive unload fallback
   const activeTrackingUid = userProfile?.uid ?? null;
@@ -617,7 +618,7 @@ export default function App() {
     );
   }
 
-  const isAdmin = userProfile.role === 'admin';
+  const isAdmin = isAdminUser(userProfile);
   const activeAccess = hasActiveAccess(userProfile);
 
   // Paywall Gate: lock all app content if trial/subscription expired (admins never see paywall)

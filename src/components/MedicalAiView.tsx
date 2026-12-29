@@ -255,26 +255,6 @@ export function MedicalAiView({
     activeThemeColorRef.current.cssHex = resolvedTheme.cssHex;
   }, [resolvedTheme.primaryHex, resolvedTheme.secondaryHex, resolvedTheme.cssHex]);
 
-  // Switch viewport to Desktop Mode ONLY while MedicalAiView is open (and pause it while SYNTAX is open)
-  useEffect(() => {
-    const meta = document.querySelector('meta[name="viewport"]');
-    if (!meta) return;
-    if (syntaxActive) {
-      meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
-      return;
-    }
-    const count = Number(document.documentElement.dataset.aiDesktopCount || '0') + 1;
-    document.documentElement.dataset.aiDesktopCount = String(count);
-    meta.setAttribute('content', 'width=1280, initial-scale=0.35, maximum-scale=5.0');
-    return () => {
-      const next = Math.max(0, Number(document.documentElement.dataset.aiDesktopCount || '1') - 1);
-      document.documentElement.dataset.aiDesktopCount = String(next);
-      if (next === 0) {
-        meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
-      }
-    };
-  }, [syntaxActive]);
-
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
@@ -627,7 +607,7 @@ export function MedicalAiView({
       />
 
       {/* Top Holographic Jarvis HUD Header */}
-      <header className="relative h-16 px-4 sm:px-6 border-b border-[#1E293B] bg-black flex items-center justify-between gap-3 shrink-0">
+      <header className="relative min-h-16 py-2.5 px-3 sm:px-6 border-b border-[#1E293B] bg-black flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
         <button
           type="button"
           onClick={handleBackToApp}
@@ -663,7 +643,7 @@ export function MedicalAiView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0">
           {/* Hands-free Jarvis Live Continuous Voice Mode */}
           <button
             type="button"
@@ -755,7 +735,7 @@ export function MedicalAiView({
         </div>
 
         {settingsOpen && (
-          <div className="absolute right-4 sm:right-6 top-16 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-[#1E293B] bg-black p-4 shadow-[0_0_28px_rgba(0,0,0,0.9)] z-20">
+          <div className="absolute right-3 sm:right-6 top-full mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#1E293B] bg-black p-4 shadow-[0_0_28px_rgba(0,0,0,0.9)] z-20">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-semibold text-white font-display">
                 Reasoning Model

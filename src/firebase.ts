@@ -18,6 +18,18 @@ export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const ADMIN_EMAILS = [
+  'devilkingsachu@gmail.com',
+  'shafana0507@gmail.com',
+  'jasikhibnjafar@gmail.com',
+] as const;
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',

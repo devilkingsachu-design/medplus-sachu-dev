@@ -27,6 +27,7 @@ import {
   GrantType,
   grantUserSubscriptionPlan,
   hasActiveAccess,
+  isAdminUser,
   PaymentRequestRecord,
   rejectPaymentRequest,
   resolveEffectivePlan,
@@ -92,8 +93,10 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     }
   }, []);
 
+  const isAdmin = isAdminUser(userProfile);
+
   const loadData = useCallback(async () => {
-    if (userProfile.role !== 'admin') return;
+    if (!isAdmin) return;
     setLoading(true);
     setError(null);
     try {
@@ -111,11 +114,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
     } finally {
       setLoading(false);
     }
-  }, [userProfile.role, syncUserClockAnchors]);
+  }, [isAdmin, syncUserClockAnchors]);
 
   // Real-time Firestore onSnapshot listeners for users, study sessions, and payment requests
   useEffect(() => {
-    if (userProfile.role !== 'admin') return;
+    if (!isAdmin) return;
     setLoading(true);
     setError(null);
 
@@ -173,16 +176,16 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
       unsubSessions();
       unsubPayments();
     };
-  }, [userProfile.role, syncUserClockAnchors]);
+  }, [isAdmin, syncUserClockAnchors]);
 
   // 1-second UI ticker for live "Online now" badge window and smooth Xh Ym Zs active counter
   useEffect(() => {
-    if (userProfile.role !== 'admin') return;
+    if (!isAdmin) return;
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [userProfile.role]);
+  }, [isAdmin]);
 
   const todayKey = getLocalDateKey();
 
@@ -282,7 +285,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   }, [users, userSortMode, userSearchQuery]);
 
   // Strict client-side defense-in-depth gate
-  if (userProfile.role !== 'admin') {
+  if (!isAdmin) {
     return null;
   }
 

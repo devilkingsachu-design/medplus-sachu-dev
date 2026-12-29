@@ -344,26 +344,6 @@ export function GptAstraView({
     activeThemeColorRef.current.cssHex = resolvedTheme.cssHex;
   }, [resolvedTheme.primaryHex, resolvedTheme.secondaryHex, resolvedTheme.cssHex]);
 
-  // Switch viewport to Desktop Mode ONLY while GptAstraView is open (and pause it while SYNTAX is open)
-  useEffect(() => {
-    const meta = document.querySelector('meta[name="viewport"]');
-    if (!meta) return;
-    if (syntaxActive) {
-      meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
-      return;
-    }
-    const count = Number(document.documentElement.dataset.aiDesktopCount || '0') + 1;
-    document.documentElement.dataset.aiDesktopCount = String(count);
-    meta.setAttribute('content', 'width=1280, initial-scale=0.35, maximum-scale=5.0');
-    return () => {
-      const next = Math.max(0, Number(document.documentElement.dataset.aiDesktopCount || '1') - 1);
-      document.documentElement.dataset.aiDesktopCount = String(next);
-      if (next === 0) {
-        meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=5.0');
-      }
-    };
-  }, [syntaxActive]);
-
   // Sync active Jarvis Live / mic / speech state upward so global wake-word pauses cleanly
   useEffect(() => {
     onVoiceActiveChange?.(jarvisLive.liveEnabled || voiceInput.isListening || speakingId !== null);
@@ -807,7 +787,7 @@ export function GptAstraView({
   return (
     <div className="h-[calc(100vh-4rem)] bg-black text-white flex flex-col overflow-hidden">
       {/* Top GPT Astra Holographic HUD Header */}
-      <div className="relative border-b border-[#0088FF]/30 bg-black/95 px-4 sm:px-6 py-4 shadow-[0_8px_32px_rgba(0,136,255,0.12)]">
+      <div className="relative border-b border-[#0088FF]/30 bg-black/95 px-3 sm:px-6 py-3 sm:py-4 shadow-[0_8px_32px_rgba(0,136,255,0.12)]">
         <HudCornerBrackets colorHex={resolvedTheme.cssHex} />
         <div className="relative max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -838,7 +818,7 @@ export function GptAstraView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Hands-free Jarvis Live Continuous Voice Mode */}
             <button
               type="button"

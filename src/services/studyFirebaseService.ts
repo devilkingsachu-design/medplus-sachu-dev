@@ -25,7 +25,24 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import {
+  ADMIN_EMAILS,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  isAdminEmail,
+  OperationType,
+} from '../firebase';
+
+export { ADMIN_EMAILS, isAdminEmail };
+
+export function isAdminUser(
+  profile?: Pick<UserProfile, 'role' | 'email'> | null
+): boolean {
+  if (!profile) return false;
+  return profile.role === 'admin' || isAdminEmail(profile.email);
+}
 
 export const MBBS_YEARS = [
   '1st Year',
@@ -246,7 +263,7 @@ export function resolveEffectivePlan(
 }
 
 export function hasActiveAccess(profile: UserProfile, nowMs: number = Date.now()): boolean {
-  if (profile.role === 'admin') return true;
+  if (isAdminUser(profile)) return true;
   const effectivePlan = resolveEffectivePlan(profile);
   if (
     effectivePlan === 'free' ||
@@ -268,7 +285,7 @@ export function getSubscriptionBadgeLabel(
   profile: UserProfile,
   nowMs: number = Date.now()
 ): string {
-  if (profile.role === 'admin') {
+  if (isAdminUser(profile)) {
     return 'Admin · Lifetime';
   }
   if (!hasActiveAccess(profile, nowMs)) {
@@ -377,12 +394,16 @@ function mapDocToUserProfile(uid: string, data: Record<string, unknown>): UserPr
       : 0
     : subEndsMs || trialEndsMs || (createdMs ? createdMs + 30 * DAY_MS : 0);
 
+  const resolvedEmail = typeof data.email === 'string' ? data.email : '';
+  const rawRole = typeof data.role === 'string' && data.role.trim() ? data.role : 'student';
+  const resolvedRole = rawRole === 'admin' || isAdminEmail(resolvedEmail) ? 'admin' : rawRole;
+
   return {
     uid,
     name: typeof data.name === 'string' && data.name.trim() ? data.name : 'MBBS Student',
-    email: typeof data.email === 'string' ? data.email : '',
+    email: resolvedEmail,
     photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
-    role: typeof data.role === 'string' && data.role.trim() ? data.role : 'student',
+    role: resolvedRole,
     mbbsYear: normalizeMbbsYear(data.mbbsYear),
     totalStudySeconds:
       typeof data.totalStudySeconds === 'number' && Number.isFinite(data.totalStudySeconds)
@@ -476,11 +497,12 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
     const trialEndsMs = nowMs + 30 * DAY_MS;
     const trialEndsTs = Timestamp.fromMillis(trialEndsMs);
 
+    const resolvedRole = isAdminEmail(firebaseUser.email) ? 'admin' : 'student';
     const initialDoc = {
       name: fallbackName,
       email: firebaseUser.email ?? '',
       photoURL: firebaseUser.photoURL ?? '',
-      role: 'student',
+      role: resolvedRole,
       mbbsYear: '1st Year' as MbbsYear,
       totalStudySeconds: 0,
       totalActiveSeconds: 0,
@@ -543,7 +565,15 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
     backfilledData.createdAt = nowTs;
   }
 
-  if (!hasAnySubField && data.role !== 'admin') {
+  const userEmail = firebaseUser.email || (typeof data.email === 'string' ? data.email : '');
+  const shouldBeAdmin = isAdminEmail(userEmail);
+
+  if (shouldBeAdmin && data.role !== 'admin') {
+    patch.role = 'admin';
+    backfilledData.role = 'admin';
+  }
+
+  if (!hasAnySubField && data.role !== 'admin' && !shouldBeAdmin) {
     const baseCreatedMs = existingCreatedMs || Date.now();
     const trialEndsMs = baseCreatedMs + 30 * DAY_MS;
     const trialEndsTs = Timestamp.fromMillis(trialEndsMs);

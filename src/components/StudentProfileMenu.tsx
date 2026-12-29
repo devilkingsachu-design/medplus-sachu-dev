@@ -10,6 +10,7 @@ import {
 import {
   formatTotalHours,
   getSubscriptionBadgeLabel,
+  isAdminUser,
   MBBS_YEARS,
   MbbsYear,
   resolveEffectivePlan,
@@ -163,7 +164,7 @@ export function StudentProfileMenu({
   const showAvatarImg = Boolean(userProfile.photoURL) && !avatarBroken;
   const effectivePlan = resolveEffectivePlan(userProfile);
   const subscriptionBadge = getSubscriptionBadgeLabel(userProfile);
-  const isAdmin = userProfile.role === 'admin';
+  const isAdmin = isAdminUser(userProfile);
   const studentFirstName = extractStudentFirstName(userProfile.name, userProfile.email);
 
   return (
