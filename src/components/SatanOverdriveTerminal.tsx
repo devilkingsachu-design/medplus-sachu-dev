@@ -681,6 +681,7 @@ export function SatanOverdriveTerminal({
   // =========================================================================
   return (
     <div
+      data-theme-isolated="true"
       className="fixed inset-0 z-50 bg-[#000000] font-mono flex flex-col overflow-hidden"
       style={{ color: dataHex, textShadow: dataShadow }}
     >

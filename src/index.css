@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -20,6 +21,181 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* ============================================================================
+   Global Black (Dark) Theme — #09090b canvas, #141417 / #1f1f23 cards,
+   #fafafa headings, #a1a1aa secondary text, #27272a subtle borders.
+   Strictly isolated away from [data-theme-isolated] (GPT Astra, Personal AI 3D,
+   /satan, /syntax) and .qr-white-surface so QR codes remain scannable.
+   ============================================================================ */
+html.dark {
+  color-scheme: dark;
+  background-color: #09090b;
+  color: #fafafa;
+}
+
+html.dark body {
+  background-color: #09090b;
+  color: #fafafa;
+}
+
+html.dark :is(.bg-slate-50, [class~="bg-neutral-50"]):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  background-color: #09090b;
+}
+
+html.dark :is(.bg-white, [class~="bg-white/95"], [class~="bg-white/90"]):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  background-color: #141417;
+}
+
+html.dark :is(.bg-slate-100, [class~="bg-neutral-100"], [class~="bg-slate-50/70"], [class~="bg-slate-50/80"], [class~="bg-slate-50/60"]):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  background-color: #1f1f23;
+}
+
+html.dark :is(.bg-slate-200, [class~="bg-neutral-200"]):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  background-color: #27272a;
+}
+
+/* Keep solid dark action buttons crisp and distinct against obsidian cards */
+html.dark :is(button, a).bg-slate-900:not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: #fafafa;
+  color: #09090b;
+  border-color: #fafafa;
+}
+
+html.dark :is(button, a).bg-slate-900:not([data-theme-isolated]):not([data-theme-isolated] *):hover {
+  background-color: #e4e4e7;
+}
+
+/* Borders */
+html.dark :is(.border-slate-100, .border-slate-200, .border-slate-300, .border-neutral-200, .border-neutral-300, [class~="divide-slate-100"] > *, [class~="divide-slate-200"] > *):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  border-color: #27272a;
+}
+
+html.dark .divide-slate-100:not([data-theme-isolated]):not([data-theme-isolated] *) > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-200:not([data-theme-isolated]):not([data-theme-isolated] *) > :not([hidden]) ~ :not([hidden]) {
+  border-color: #27272a;
+}
+
+/* Typography */
+html.dark :is(.text-slate-900, .text-slate-950, .text-neutral-900, .text-neutral-950):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  color: #fafafa;
+}
+
+html.dark :is(.text-slate-800, .text-neutral-800):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  color: #f4f4f5;
+}
+
+html.dark :is(.text-slate-700, .text-neutral-700):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  color: #d4d4d8;
+}
+
+html.dark :is(.text-slate-600, .text-slate-500, .text-neutral-600, .text-neutral-500):not([data-theme-isolated]):not([data-theme-isolated] *):not(.qr-white-surface) {
+  color: #a1a1aa;
+}
+
+html.dark .text-slate-400:not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #71717a;
+}
+
+/* Semantic Soft Tints (Teal, Emerald, Amber, Rose, Sky, Indigo, Purple) */
+html.dark :is(.bg-teal-50, [class~="bg-teal-50/60"], [class~="bg-teal-50/70"], [class~="bg-teal-50/50"], .bg-teal-100):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(13, 148, 136, 0.16);
+}
+html.dark :is(.border-teal-200, .border-teal-300, .border-teal-400):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(45, 212, 191, 0.35);
+}
+html.dark :is(.text-teal-700, .text-teal-800, .text-teal-900):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #5eead4;
+}
+
+html.dark :is(.bg-emerald-50, .bg-emerald-100):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(16, 185, 129, 0.15);
+}
+html.dark :is(.border-emerald-200, .border-emerald-300):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+html.dark :is(.text-emerald-700, .text-emerald-800, .text-emerald-900):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #6ee7b7;
+}
+
+html.dark :is(.bg-amber-50, .bg-amber-100, .bg-amber-200):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.dark :is(.border-amber-200, .border-amber-300):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(251, 191, 36, 0.38);
+}
+html.dark :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-amber-950):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #fcd34d;
+}
+
+html.dark :is(.bg-rose-50, .bg-rose-100):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+html.dark :is(.border-rose-200, .border-rose-300):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(251, 113, 133, 0.35);
+}
+html.dark :is(.text-rose-700, .text-rose-800, .text-rose-900):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #fda4af;
+}
+
+html.dark :is(.bg-sky-50, .bg-sky-100):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(14, 165, 233, 0.15);
+}
+html.dark :is(.border-sky-200, .border-sky-300):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+html.dark :is(.text-sky-700, .text-sky-800, .text-sky-900):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #7dd3fc;
+}
+
+html.dark :is(.bg-indigo-50, .bg-indigo-100):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(99, 102, 241, 0.16);
+}
+html.dark :is(.border-indigo-200, .border-indigo-300):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(129, 140, 248, 0.35);
+}
+html.dark :is(.text-indigo-700, .text-indigo-800, .text-indigo-900):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #a5b4fc;
+}
+
+html.dark :is(.bg-purple-50, .bg-purple-100):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: rgba(168, 85, 247, 0.16);
+}
+html.dark :is(.border-purple-200, .border-purple-300):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  border-color: rgba(192, 132, 252, 0.35);
+}
+html.dark :is(.text-purple-700, .text-purple-800, .text-purple-900):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #d8b4fe;
+}
+
+/* Hover states in Dark Mode */
+html.dark :is(.hover\:bg-slate-50:hover, .hover\:bg-slate-100:hover, .hover\:bg-white:hover):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: #1f1f23;
+}
+html.dark .hover\:bg-slate-200:hover:not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: #27272a;
+}
+html.dark :is(.hover\:text-slate-900:hover, .hover\:text-slate-800:hover):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #fafafa;
+}
+
+/* Form controls in Dark Mode */
+html.dark :is(input, textarea, select):not([data-theme-isolated]):not([data-theme-isolated] *) {
+  background-color: #1f1f23;
+  color: #fafafa;
+  border-color: #27272a;
+}
+
+html.dark :is(input, textarea)::placeholder:not([data-theme-isolated]):not([data-theme-isolated] *) {
+  color: #71717a;
+}
+
+/* Always keep scannable UPI QR code tiles pure white */
+html.dark .qr-white-surface {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #0f172a !important;
 }
 
 /* Custom hairline scrollbars for dense clinical panels */

@@ -14,8 +14,16 @@ const TOP_SAFE_MARGIN = 76;
 const BOTTOM_SAFE_MARGIN = 20;
 const DRAG_THRESHOLD_PX = 6;
 
+function getBottomSafeMargin(): number {
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    return 80;
+  }
+  return BOTTOM_SAFE_MARGIN;
+}
+
 function clampY(y: number, viewportH: number): number {
-  const maxY = Math.max(TOP_SAFE_MARGIN, viewportH - BUTTON_SIZE - BOTTOM_SAFE_MARGIN);
+  const bottomSafe = getBottomSafeMargin();
+  const maxY = Math.max(TOP_SAFE_MARGIN, viewportH - BUTTON_SIZE - bottomSafe);
   return Math.min(Math.max(TOP_SAFE_MARGIN, y), maxY);
 }
 
@@ -35,9 +43,10 @@ export function FloatingMedicalAiButton({
     if (typeof window === 'undefined') {
       return { x: 16, y: 120 };
     }
+    const defaultOffset = window.innerWidth < 768 ? 84 : 28;
     return {
       x: Math.max(EDGE_MARGIN, window.innerWidth - BUTTON_SIZE - EDGE_MARGIN),
-      y: clampY(window.innerHeight - BUTTON_SIZE - 28, window.innerHeight),
+      y: clampY(window.innerHeight - BUTTON_SIZE - defaultOffset, window.innerHeight),
     };
   });
 

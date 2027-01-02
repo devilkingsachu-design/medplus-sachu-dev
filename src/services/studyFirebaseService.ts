@@ -89,20 +89,20 @@ export const SUBSCRIPTION_PLANS: Record<
 > = {
   monthly: {
     id: 'monthly',
-    name: 'Monthly Plan',
-    amount: 29,
+    name: 'Monthly Subscription',
+    amount: 39,
     days: 30,
-    priceLabel: '₹29 / month',
+    priceLabel: '₹39 / month',
     durationLabel: '30 days access',
   },
   yearly: {
     id: 'yearly',
-    name: 'Yearly Plan',
-    amount: 199,
+    name: 'Annual Subscription',
+    amount: 299,
     days: 365,
-    priceLabel: '₹199 / year',
+    priceLabel: '₹299 / year',
     durationLabel: '365 days access',
-    highlight: 'Best Value · Save 43%',
+    highlight: 'Best Value · Save 36%',
   },
 };
 
@@ -772,13 +772,46 @@ export async function submitPaymentRequest(params: {
   userEmail: string;
   plan: SubscriptionPlanId;
   utrNumber: string;
-}): Promise<void> {
+}): Promise<number> {
   const cleanUtr = params.utrNumber.replace(/\s+/g, '');
   if (!/^\d{12}$/.test(cleanUtr)) {
     throw new Error('Please enter a valid 12-digit UPI Transaction / UTR ID.');
   }
 
   const planDetails = SUBSCRIPTION_PLANS[params.plan];
+  const userRef = doc(db, 'users', params.userId);
+  let updatedEndsMs = Date.now() + planDetails.days * DAY_MS;
+
+  try {
+    const userSnap = await getDoc(userRef);
+    const existingEndsMs = userSnap.exists()
+      ? toMillis(userSnap.data().subscriptionEndsAt)
+      : 0;
+    updatedEndsMs = Math.max(Date.now(), existingEndsMs) + planDetails.days * DAY_MS;
+
+    await setDoc(
+      userRef,
+      {
+        plan: params.plan,
+        subscriptionType: params.plan,
+        isSubscribed: true,
+        subscriptionEndDate: Timestamp.fromMillis(updatedEndsMs),
+        subscriptionPlan: params.plan,
+        subscriptionStatus: 'active',
+        subscriptionEndsAt: Timestamp.fromMillis(updatedEndsMs),
+        grantType: 'paid' as GrantType,
+        showWelcomeReceipt: true,
+        lastPaymentUtr: cleanUtr,
+        lastPaymentAmount: planDetails.amount,
+        grantedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${params.userId}`);
+  }
+
   try {
     await addDoc(collection(db, 'payment_requests'), {
       userId: params.userId,
@@ -786,13 +819,35 @@ export async function submitPaymentRequest(params: {
       userEmail: params.userEmail,
       plan: params.plan,
       amount: planDetails.amount,
+      days: planDetails.days,
       utrNumber: cleanUtr,
-      status: 'pending',
+      status: 'approved',
+      autoActivated: true,
+      createdAt: serverTimestamp(),
+      reviewedAt: serverTimestamp(),
+    });
+  } catch {
+    // Keep instant activation successful even if payment_requests logging hits rules
+  }
+
+  try {
+    await addDoc(collection(db, 'upi_payments'), {
+      userId: params.userId,
+      studentName: params.userName,
+      studentEmail: params.userEmail,
+      plan: params.plan,
+      days: planDetails.days,
+      amount: planDetails.amount,
+      utr: cleanUtr,
+      upiId: UPI_ID,
+      status: 'auto_activated',
       createdAt: serverTimestamp(),
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, 'payment_requests');
+  } catch {
+    // Do not block student access if upi_payments collection rules aren't published yet
   }
+
+  return updatedEndsMs;
 }
 
 function mapDocToPaymentRequest(

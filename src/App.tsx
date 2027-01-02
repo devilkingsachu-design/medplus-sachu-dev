@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, onIdTokenChanged, User } from 'firebase/auth';
-import { AlertCircle, CreditCard, Loader2, LogOut, Menu, X } from 'lucide-react';
+import {
+  AlertCircle,
+  BookOpen,
+  Box,
+  CreditCard,
+  Home,
+  Loader2,
+  LogOut,
+  Menu,
+  Moon,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { Atlas3DViewer } from './components/Atlas3DViewer';
 import { BioFlow3DView } from './components/BioFlow3DView';
@@ -15,6 +30,7 @@ import { GeneForge3DView } from './components/GeneForge3DView';
 import { GlobalQuizModal } from './components/GlobalQuizModal';
 import { GoogleLoginGate } from './components/GoogleLoginGate';
 import { GptAstraView } from './components/GptAstraView';
+import { HomeDashboardView } from './components/HomeDashboardView';
 import { MedicalAiView } from './components/MedicalAiView';
 import { MedicalImageLibrary } from './components/MedicalImageLibrary';
 import { NeuroReflexView } from './components/NeuroReflexView';
@@ -71,6 +87,7 @@ import { JarvisIsolateTarget, JarvisNavTarget } from './utils/jarvisVoiceCommand
 import { useGlobalWakeWord } from './utils/useGlobalWakeWord';
 
 type AppView =
+  | 'home'
   | 'curriculum'
   | 'atlas3d'
   | 'pathology3d'
@@ -91,7 +108,7 @@ type AppView =
   | 'admin';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('atlas3d');
+  const [activeView, setActiveView] = useState<AppView>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [medicalAiOpen, setMedicalAiOpen] = useState(false);
@@ -102,6 +119,31 @@ export default function App() {
   const [upgradeViewOpen, setUpgradeViewOpen] = useState(false);
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [dismissingReceipt, setDismissingReceipt] = useState(false);
+  const [appTheme, setAppTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return window.localStorage.getItem('medplus_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  const handleToggleTheme = useCallback(() => {
+    setAppTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  useEffect(() => {
+    const isDark = appTheme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      window.localStorage.setItem('medplus_theme', appTheme);
+    } catch {
+      // Ignore storage errors
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isDark ? '#09090b' : '#0f172a');
+    }
+  }, [appTheme]);
 
   // Strict Firebase Google Auth & Firestore student state
   const [authLoading, setAuthLoading] = useState(true);
@@ -434,7 +476,7 @@ export default function App() {
     setMedicalAiOpen(false);
     setUpgradeViewOpen(false);
     setReceiptModalOpen(false);
-    setActiveView('atlas3d');
+    setActiveView('home');
   };
 
   const handleDismissReceipt = async () => {
@@ -661,6 +703,7 @@ export default function App() {
   }
 
   const navItems: { id: AppView; label: string }[] = [
+    { id: 'home', label: 'Home' },
     { id: 'atlas3d', label: '3D Atlas' },
     { id: 'subjects19', label: 'NMC Question Answer' },
     { id: 'competitivePyqs', label: 'NEET PG • INI-CET • USMLE' },
@@ -675,13 +718,13 @@ export default function App() {
   const subscriptionBadgeLabel = getSubscriptionBadgeLabel(userProfile);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#09090b] text-slate-900 dark:text-[#fafafa] transition-colors duration-200">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 h-16 bg-white border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between gap-3 lg:gap-5">
+      <header className="sticky top-0 z-40 h-16 bg-white dark:bg-[#141417] border-b border-slate-200 dark:border-[#27272a] px-3 sm:px-5 flex items-center justify-between gap-2 lg:gap-5 transition-colors duration-200">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           onClick={() => {
-            setActiveView('atlas3d');
+            setActiveView('home');
             setMobileMenuOpen(false);
           }}
           className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display focus-visible:outline-2 focus-visible:outline-teal-700 rounded"
@@ -749,10 +792,29 @@ export default function App() {
           />
           <button
             type="button"
+            onClick={handleToggleTheme}
+            aria-label={appTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={appTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-full text-xs font-semibold border border-slate-200 dark:border-[#27272a] bg-slate-50 dark:bg-[#1f1f23] text-slate-800 dark:text-[#fafafa] hover:bg-slate-100 dark:hover:bg-[#27272a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {appTheme === 'dark' ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+                <span>Dark</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => void handleSignOut()}
             title="Sign Out"
             aria-label="Sign Out"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-[#d4d4d8] hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200 dark:border-[#27272a] rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden 2xl:inline">Sign Out</span>
@@ -760,7 +822,7 @@ export default function App() {
           <PWAInstallButton compact className="hidden sm:inline-flex" />
           <button
             onClick={() => setQuizModalOpen(true)}
-            className="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold text-white dark:text-[#09090b] bg-slate-900 dark:bg-[#fafafa] hover:bg-slate-800 dark:hover:bg-zinc-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             Launch Quiz
           </button>
@@ -768,7 +830,7 @@ export default function App() {
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="Toggle navigation menu"
-            className="md:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100"
+            className="md:hidden p-2 rounded-lg text-slate-700 dark:text-[#fafafa] hover:bg-slate-100 dark:hover:bg-[#1f1f23]"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -777,10 +839,10 @@ export default function App() {
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-white border-b border-slate-200 px-4 py-3 space-y-2 z-30">
-          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-            <span className="font-medium text-slate-600">Plan Status</span>
-            <span className="font-semibold text-teal-800">{subscriptionBadgeLabel}</span>
+        <div className="md:hidden bg-white dark:bg-[#141417] border-b border-slate-200 dark:border-[#27272a] px-4 py-3 space-y-2 z-30">
+          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#1f1f23] border border-slate-200 dark:border-[#27272a] text-xs">
+            <span className="font-medium text-slate-600 dark:text-[#a1a1aa]">Plan Status</span>
+            <span className="font-semibold text-teal-800 dark:text-teal-300">{subscriptionBadgeLabel}</span>
           </div>
           {navItems.map((item) => {
             const isActive = activeView === item.id;
@@ -856,7 +918,30 @@ export default function App() {
       )}
 
       {/* Main Content Workspace */}
-      <main className="flex-1">
+      <main className="flex-1 pb-16 md:pb-0">
+        {activeView === 'home' && (
+          <HomeDashboardView
+            userProfile={userProfile}
+            onUpdateMbbsYear={handleUpdateMbbsYear}
+            onNavigate={(view) => {
+              setActiveView(view);
+              setMobileMenuOpen(false);
+            }}
+            onLaunch3DTarget={handleLaunch3DTarget}
+            onOpenPersonalAi={(initialPrompt) => {
+              if (initialPrompt?.trim()) {
+                voicePromptSeqRef.current += 1;
+                setPendingVoicePrompt({
+                  id: voicePromptSeqRef.current,
+                  text: initialPrompt.trim(),
+                });
+              }
+              setMobileMenuOpen(false);
+              setMedicalAiOpen(true);
+            }}
+          />
+        )}
+
         {activeView === 'curriculum' && (
           <CurriculumExplorer
             selectedTopicId={selectedTopicId}
@@ -964,6 +1049,8 @@ export default function App() {
           <GptAstraView
             studentName={userProfile.name}
             studentEmail={userProfile.email}
+            theme={appTheme}
+            onToggleTheme={handleToggleTheme}
             onVoiceNavigate={handleVoiceNavigate}
             onVoiceActiveChange={setGptAstraVoiceActive}
           />
@@ -1004,6 +1091,108 @@ export default function App() {
           <AdminDashboardView userProfile={userProfile} />
         )}
       </main>
+
+      {/* Fixed Mobile Bottom Navigation Dock */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-[#141417]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#27272a] grid ${
+          isAdmin ? 'grid-cols-6' : 'grid-cols-5'
+        } items-stretch px-1 transition-colors duration-200`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('home');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+            activeView === 'home'
+              ? 'text-teal-700 dark:text-teal-300 font-semibold'
+              : 'text-slate-500 dark:text-[#a1a1aa]'
+          }`}
+        >
+          <Home className="w-5 h-5" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('atlas3d');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+            activeView === 'atlas3d'
+              ? 'text-teal-700 dark:text-teal-300 font-semibold'
+              : 'text-slate-500 dark:text-[#a1a1aa]'
+          }`}
+        >
+          <Box className="w-5 h-5" />
+          <span>{isAdmin ? '3D Atlas' : '3D Anatomy'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('subjects19');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+            activeView === 'subjects19' || activeView === 'competitivePyqs'
+              ? 'text-teal-700 dark:text-teal-300 font-semibold'
+              : 'text-slate-500 dark:text-[#a1a1aa]'
+          }`}
+        >
+          <BookOpen className="w-5 h-5" />
+          <span>PYQs</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setMedicalAiOpen(true);
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 text-[10px] font-medium text-slate-500 dark:text-[#a1a1aa] whitespace-nowrap transition-colors active:text-teal-700"
+        >
+          <Sparkles className="w-5 h-5" />
+          <span>{isAdmin ? 'AI' : 'Personal AI'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('study');
+            setMobileMenuOpen(false);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+            activeView === 'study'
+              ? 'text-teal-700 dark:text-teal-300 font-semibold'
+              : 'text-slate-500 dark:text-[#a1a1aa]'
+          }`}
+        >
+          <UserIcon className="w-5 h-5" />
+          <span>Profile</span>
+        </button>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('admin');
+              setMobileMenuOpen(false);
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
+              activeView === 'admin'
+                ? 'text-teal-700 dark:text-teal-300 font-semibold'
+                : 'text-slate-500 dark:text-[#a1a1aa]'
+            }`}
+          >
+            <ShieldCheck className="w-5 h-5" />
+            <span>Admin</span>
+          </button>
+        )}
+      </nav>
 
       {quizModalOpen && (
         <GlobalQuizModal

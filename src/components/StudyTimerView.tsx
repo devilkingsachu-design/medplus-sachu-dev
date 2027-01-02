@@ -22,6 +22,7 @@ import {
   UserProfile,
 } from '../services/studyFirebaseService';
 import { extractStudentFirstName } from '../utils/userNameParser';
+import { UpiSupportCard } from './UpiSupportCard';
 
 interface StudyTimerViewProps {
   userProfile: UserProfile | null;
@@ -630,6 +631,12 @@ export function StudyTimerView({
               </div>
             )}
           </section>
+
+          <UpiSupportCard
+            userId={userProfile.uid}
+            studentName={userProfile.name}
+            studentEmail={userProfile.email}
+          />
         </div>
       )}
     </div>

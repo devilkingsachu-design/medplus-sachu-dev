@@ -594,6 +594,7 @@ export function MedicalAiView({
 
   return (
     <div
+      data-theme-isolated="true"
       className={`fixed inset-0 z-[9998] bg-black text-slate-100 flex flex-col ${
         isClosing ? 'jarvis-panel-exit' : 'jarvis-panel-enter'
       }`}

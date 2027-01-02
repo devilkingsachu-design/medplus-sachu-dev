@@ -1064,7 +1064,10 @@ export function SyntaxOverdriveTerminal({ onExit }: SyntaxOverdriveTerminalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#09090b] text-[#fafafa] flex flex-col font-sans">
+    <div
+      data-theme-isolated="true"
+      className="fixed inset-0 z-50 bg-[#09090b] text-[#fafafa] flex flex-col font-sans"
+    >
       {/* Minimalist Top Bar */}
       <header className="h-14 px-3 sm:px-6 border-b border-[#27272a] flex items-center justify-between gap-2 shrink-0 bg-[#09090b]">
         <div className="flex items-center gap-2.5 min-w-0">

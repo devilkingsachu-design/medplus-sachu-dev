@@ -6,13 +6,26 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Gift,
+  MessageSquare,
   RefreshCw,
   Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import {
+  DeveloperChatThreadSummary,
+  FIRESTORE_CHAT_RULES_SNIPPET,
+  subscribeAllDeveloperChats,
+} from '../services/developerChatService';
+import {
+  DEVELOPER_UPI_ID,
+  subscribeUpiSupportPayments,
+  UpiPaymentLogRecord,
+} from '../services/upiSupportService';
+import { AdminStudentChatInbox } from './AdminStudentChatInbox';
 import {
   approvePaymentRequest,
   fetchAdminDashboardData,
@@ -62,6 +75,14 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
   const [userSearchQuery, setUserSearchQuery] = useState<string>('');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [adminTab, setAdminTab] = useState<'overview' | 'chat' | 'payments'>('overview');
+  const [chatThreads, setChatThreads] = useState<DeveloperChatThreadSummary[]>([]);
+  const [chatLoading, setChatLoading] = useState<boolean>(true);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [upiPayments, setUpiPayments] = useState<UpiPaymentLogRecord[]>([]);
+  const [upiLoading, setUpiLoading] = useState<boolean>(true);
+  const [upiError, setUpiError] = useState<string | null>(null);
+  const [copiedRules, setCopiedRules] = useState<boolean>(false);
 
   // Tracks each user's last server-reported active seconds, isOnline, & lastVisitedAtMs alongside local clock time
   // so online users smoothly increment +1s per second without drift or backward jumps on 20s Firestore heartbeats.
@@ -177,6 +198,52 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
       unsubPayments();
     };
   }, [isAdmin, syncUserClockAnchors]);
+
+  // Real-time Firestore listener for all two-way student developer chats
+  useEffect(() => {
+    if (!isAdmin) return;
+    setChatLoading(true);
+    setChatError(null);
+    const unsubChats = subscribeAllDeveloperChats(
+      (list) => {
+        setChatThreads(list);
+        setChatLoading(false);
+      },
+      (err) => {
+        setChatError(err.message);
+        setChatLoading(false);
+      }
+    );
+    return () => unsubChats();
+  }, [isAdmin]);
+
+  // Real-time Firestore listener for student-submitted UPI support payments (upi_payments)
+  useEffect(() => {
+    if (!isAdmin) return;
+    setUpiLoading(true);
+    setUpiError(null);
+    const unsubUpi = subscribeUpiSupportPayments(
+      (list) => {
+        setUpiPayments(list);
+        setUpiLoading(false);
+      },
+      (err) => {
+        setUpiError(err.message);
+        setUpiLoading(false);
+      }
+    );
+    return () => unsubUpi();
+  }, [isAdmin]);
+
+  const totalUnreadChats = useMemo(
+    () => chatThreads.reduce((sum, t) => sum + t.unreadForAdmin, 0),
+    [chatThreads]
+  );
+
+  const totalUpiLoggedAmount = useMemo(
+    () => upiPayments.reduce((sum, p) => sum + (p.amount || 0), 0),
+    [upiPayments]
+  );
 
   // 1-second UI ticker for live "Online now" badge window and smooth Xh Ym Zs active counter
   useEffect(() => {
@@ -319,7 +386,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
       );
       setActionNotice({
         type: 'success',
-        text: `Approved ${req.plan === 'yearly' ? '₹199 Yearly' : '₹29 Monthly'} for ${req.userName} (active until ${formatDateDDMMYYYY(newExpiryMs)}).`,
+        text: `Approved ${req.plan === 'yearly' ? '₹299 Yearly' : '₹39 Monthly'} for ${req.userName} (active until ${formatDateDDMMYYYY(newExpiryMs)}).`,
       });
     } catch (err) {
       setActionNotice({
@@ -392,10 +459,10 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
         plan === 'yearly'
           ? grantType === 'admin_free'
             ? 'Free Yearly Access (₹0 · 365 Days)'
-            : 'Paid Yearly (₹199 · 365 Days)'
+            : 'Paid Yearly (₹299 · 365 Days)'
           : grantType === 'admin_free'
             ? 'Free Monthly Access (₹0 · 30 Days)'
-            : 'Paid Monthly (₹29 · 30 Days)';
+            : 'Paid Monthly (₹39 · 30 Days)';
       setActionNotice({
         type: 'success',
         text: `Granted ${grantSummary} to ${student.name} (active until ${formatDateDDMMYYYY(newExpiryMs)}). Celebration receipt queued.`,
@@ -470,11 +537,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
       effectivePlan === 'yearly'
         ? u.grantType === 'admin_free'
           ? 'Yearly (Admin ₹0)'
-          : 'Yearly (Paid ₹199)'
+          : 'Yearly (Paid ₹299)'
         : effectivePlan === 'monthly'
           ? u.grantType === 'admin_free'
             ? 'Monthly (Admin ₹0)'
-            : 'Monthly (Paid ₹29)'
+            : 'Monthly (Paid ₹39)'
           : 'Free Trial';
     return `${planLabel} · ${days}d left`;
   };
@@ -507,6 +574,221 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
         </button>
       </div>
 
+      {/* Admin View Tabs: Overview & Approvals | Student Chat | Payments */}
+      <div
+        role="tablist"
+        aria-label="Admin Dashboard sections"
+        className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminTab === 'overview'}
+          onClick={() => setAdminTab('overview')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            adminTab === 'overview'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Overview &amp; Approvals
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminTab === 'chat'}
+          onClick={() => setAdminTab('chat')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            adminTab === 'chat'
+              ? 'bg-teal-700 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>Student Chat</span>
+          {totalUnreadChats > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                adminTab === 'chat'
+                  ? 'bg-white text-teal-800'
+                  : 'bg-emerald-600 text-white'
+              }`}
+            >
+              {totalUnreadChats}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminTab === 'payments'}
+          onClick={() => setAdminTab('payments')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            adminTab === 'payments'
+              ? 'bg-teal-700 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <CreditCard className="w-3.5 h-3.5" />
+          <span>Payments</span>
+          {upiPayments.length > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                adminTab === 'payments'
+                  ? 'bg-white text-teal-800'
+                  : 'bg-slate-900 text-white'
+              }`}
+            >
+              {upiPayments.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {adminTab === 'chat' && (
+        <AdminStudentChatInbox
+          threads={chatThreads}
+          loading={chatLoading}
+          error={chatError}
+        />
+      )}
+
+      {adminTab === 'payments' && (
+        <section
+          aria-label="UPI Support Payments Log"
+          className="space-y-5"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
+              <div className="text-xs font-medium text-slate-500">
+                Total UTR Submissions
+              </div>
+              <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums">
+                {upiLoading ? '—' : upiPayments.length}
+              </div>
+              <div className="text-xs text-slate-500">
+                Direct payments logged to {DEVELOPER_UPI_ID}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
+              <div className="text-xs font-medium text-slate-500">
+                Total Logged Support Amount
+              </div>
+              <div className="text-3xl font-bold text-teal-700 font-mono tabular-nums">
+                {upiLoading ? '—' : `₹${totalUpiLoggedAmount.toLocaleString('en-IN')}`}
+              </div>
+              <div className="text-xs text-slate-500">
+                Verify UTR numbers in your GPay / PhonePe statement
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 font-display">
+                UPI Support Payments (upi_payments)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Live list of student-submitted 12-digit UTR references for {DEVELOPER_UPI_ID}
+              </p>
+            </div>
+
+            {upiError && (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold break-words">{upiError}</p>
+                  {upiError.includes('Firestore Security Rules') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(FIRESTORE_CHAT_RULES_SNIPPET).then(() => {
+                          setCopiedRules(true);
+                          window.setTimeout(() => setCopiedRules(false), 1800);
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                    >
+                      {copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedRules ? 'Copied Rules' : 'Copy Firestore Rules'}</span>
+                    </button>
+                  )}
+                </div>
+                {upiError.includes('Firestore Security Rules') && (
+                  <pre className="p-2.5 rounded-lg bg-white/90 border border-amber-200 text-[11px] leading-relaxed text-slate-800 overflow-x-auto whitespace-pre-wrap">
+                    {FIRESTORE_CHAT_RULES_SNIPPET}
+                  </pre>
+                )}
+              </div>
+            )}
+
+            {upiLoading ? (
+              <div className="space-y-2.5">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="h-12 bg-slate-100 rounded-lg animate-pulse" />
+                ))}
+              </div>
+            ) : upiPayments.length === 0 ? (
+              <p className="text-sm text-slate-500 py-8 text-center">
+                No UPI support UTR submissions logged yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                      <th className="py-2.5 pr-4">Student</th>
+                      <th className="py-2.5 pr-4">Email</th>
+                      <th className="py-2.5 pr-4">Plan</th>
+                      <th className="py-2.5 pr-4">Amount</th>
+                      <th className="py-2.5 pr-4">UTR Number</th>
+                      <th className="py-2.5 pr-4">Status</th>
+                      <th className="py-2.5 text-right">Submitted</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {upiPayments.map((p) => (
+                      <tr key={p.id} className="hover:bg-slate-50">
+                        <td className="py-3 pr-4 font-semibold text-slate-900 whitespace-nowrap">
+                          {p.studentName}
+                        </td>
+                        <td className="py-3 pr-4 text-xs text-slate-600">
+                          {p.studentEmail || '—'}
+                        </td>
+                        <td className="py-3 pr-4 text-xs font-semibold text-slate-800 whitespace-nowrap">
+                          {p.plan === 'yearly' ? 'Annual · 365d' : 'Monthly · 30d'}
+                        </td>
+                        <td className="py-3 pr-4 font-mono font-bold text-teal-700 tabular-nums whitespace-nowrap">
+                          ₹{p.amount}
+                        </td>
+                        <td className="py-3 pr-4 font-mono text-xs text-slate-900 tabular-nums whitespace-nowrap">
+                          {p.utr}
+                        </td>
+                        <td className="py-3 pr-4 text-xs font-semibold text-emerald-700 whitespace-nowrap">
+                          {p.status === 'auto_activated' ? 'Auto-Activated' : 'Logged'}
+                        </td>
+                        <td className="py-3 text-right text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                          {p.createdAtMs > 0
+                            ? `${formatDateDDMMYYYY(p.createdAtMs)} ${new Date(
+                                p.createdAtMs
+                              ).toLocaleTimeString('en-IN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: true,
+                              })}`
+                            : 'Just now'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {adminTab === 'overview' && (
+        <div className="space-y-8">
       {error && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 break-words">
           {error}
@@ -578,7 +860,7 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
               Subscriptions &amp; Payment Approvals
             </h2>
             <p className="text-xs text-slate-500">
-              Verify student UPI UTR submissions and grant Monthly (₹29 / 30d) or Yearly (₹199 / 365d) Pro access
+              Verify student UPI UTR submissions and grant Monthly (₹39 / 30d) or Yearly (₹299 / 365d) Pro access
             </p>
           </div>
           <span className="text-xs font-semibold text-amber-800 font-mono tabular-nums">
@@ -622,8 +904,8 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                       </td>
                       <td className="py-3 pr-4 text-xs font-semibold text-slate-900 tabular-nums">
                         {req.plan === 'yearly'
-                          ? 'Yearly · ₹199 (365d)'
-                          : 'Monthly · ₹29 (30d)'}
+                          ? 'Yearly · ₹299 (365d)'
+                          : 'Monthly · ₹39 (30d)'}
                       </td>
                       <td className="py-3 pr-4 text-xs font-mono tabular-nums text-slate-800">
                         {req.utrNumber}
@@ -846,11 +1128,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                               type="button"
                               disabled={isBusyUser}
                               onClick={() => void handleManualGrant(u, 'monthly', 'paid')}
-                              title="Grant Paid Monthly ₹29 (30 Days · ₹24.58 + ₹4.42 GST receipt)"
+                              title="Grant Paid Monthly ₹39 (30 Days · ₹33.05 + ₹5.95 GST receipt)"
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
                               <CreditCard className="w-3 h-3 shrink-0" />
-                              <span>Paid Monthly (₹29)</span>
+                              <span>Paid Monthly (₹39)</span>
                             </button>
                             <button
                               type="button"
@@ -866,11 +1148,11 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
                               type="button"
                               disabled={isBusyUser}
                               onClick={() => void handleManualGrant(u, 'yearly', 'paid')}
-                              title="Grant Paid Yearly ₹199 (365 Days · ₹168.64 + ₹30.36 GST receipt)"
+                              title="Grant Paid Yearly ₹299 (365 Days · ₹253.39 + ₹45.61 GST receipt)"
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md transition-colors whitespace-nowrap disabled:opacity-60"
                             >
                               <CreditCard className="w-3 h-3 shrink-0" />
-                              <span>Paid Yearly (₹199)</span>
+                              <span>Paid Yearly (₹299)</span>
                             </button>
                             <button
                               type="button"
@@ -1046,6 +1328,8 @@ export function AdminDashboardView({ userProfile }: AdminDashboardViewProps) {
               </button>
             </div>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

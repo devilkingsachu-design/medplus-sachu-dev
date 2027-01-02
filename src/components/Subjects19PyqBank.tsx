@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
-  ExternalLink,
   Eye,
   EyeOff,
   FileText,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ALL_19_SUBJECTS, ALL_STARTER_PYQS } from '../data/pyqCatalog';
 import { GeminiSchemaType, generateGeminiJson } from '../utils/geminiClient';
+import { UniversityPdfPortalsGrid } from './UniversityPdfPortalsGrid';
 
 type NmcTab = 'notes' | 'pyqs';
 
@@ -189,29 +189,6 @@ const PAPER_OPTIONS = [
   '2024-2025 Model Question Paper',
   'University PYQs (2008-2025)',
 ] as const;
-
-const PDF_LINKS = [
-  {
-    title: 'TNMGRMU All MBBS Question Papers (1st–Final Year)',
-    tag: 'Official',
-    url: 'https://www.tnmgrmu.ac.in/examination/question-bank/medical-e-questions/',
-  },
-  {
-    title: 'TNMGRMU First M.B.B.S. Papers (Anatomy, Physio, Biochem)',
-    tag: '1st Year',
-    url: 'https://www.tnmgrmu.ac.in/examination/question-bank/medical-e-questions/first-m-b-b-s/',
-  },
-  {
-    title: 'MedNotes 1st Prof MBBS Google Drive PDF Folder',
-    tag: 'Drive PDFs',
-    url: 'https://home.mednotes.in/questions/first-year',
-  },
-  {
-    title: 'PassMBBS All Subjects Previous Year Papers PDF',
-    tag: 'Free PDFs',
-    url: 'https://passmbbs.in/mbbs/',
-  },
-];
 
 const SUBJECT_ALIAS_TO_ID: Record<string, string> = {
   Anatomy: 'anat',
@@ -704,7 +681,10 @@ Format for full marks in Indian MBBS professional theory exams:
       </div>
 
       {/* Main Container */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-8 space-y-5">
+        {/* Official University Question Paper Portals (PDFs) — Prominently at Top */}
+        <UniversityPdfPortalsGrid />
+
         {/* Phase & 19-Subject Selector */}
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3.5">
           {/* 4 NMC Phases */}
@@ -1155,30 +1135,6 @@ Format for full marks in Indian MBBS professional theory exams:
                 </div>
               </div>
             )}
-
-            {/* Official University Question Paper Portals (PDFs) */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <div className="text-xs font-semibold text-slate-500">
-                Official University Question Paper Portals (PDFs):
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {PDF_LINKS.map((link) => (
-                  <a
-                    key={link.url}
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs sm:text-[13px] font-medium text-slate-900 transition-colors"
-                  >
-                    <span className="leading-snug">{link.title}</span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-semibold whitespace-nowrap shrink-0">
-                      <span>{link.tag}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </span>
-                  </a>
-                ))}
-              </div>
-            </div>
           </div>
         )}
       </div>

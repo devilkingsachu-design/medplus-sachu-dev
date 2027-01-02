@@ -119,7 +119,7 @@ export function SubscriptionUpgradeView({
     setSubmitting(true);
     setSubmitMessage(null);
     try {
-      await submitPaymentRequest({
+      const newExpiryMs = await submitPaymentRequest({
         userId: userProfile.uid,
         userName: userProfile.name,
         userEmail: userProfile.email,
@@ -129,7 +129,9 @@ export function SubscriptionUpgradeView({
       setUtrInput('');
       setSubmitMessage({
         type: 'success',
-        text: 'Payment submitted for verification. Pro access activates as soon as the admin approves your UTR.',
+        text: `Pro Activated! Your ${
+          selectedPlan === 'yearly' ? 'Annual (₹299 · 365 Days)' : 'Monthly (₹39 · 30 Days)'
+        } access is active until ${formatDateDDMMYYYY(newExpiryMs)}.`,
       });
     } catch (err) {
       setSubmitMessage({
@@ -237,13 +239,13 @@ export function SubscriptionUpgradeView({
             <p className="text-sm text-amber-900 leading-relaxed">
               We have received your UPI payment verification request for the{' '}
               <span className="font-semibold">
-                {pendingRequest.plan === 'yearly' ? 'Yearly Plan (₹199)' : 'Monthly Plan (₹29)'}
+                {pendingRequest.plan === 'yearly' ? 'Annual Plan (₹299)' : 'Monthly Plan (₹39)'}
               </span>{' '}
               with UTR{' '}
               <span className="font-mono font-semibold tabular-nums">
                 {pendingRequest.utrNumber}
               </span>
-              . Access will unlock automatically as soon as the admin approves your payment.
+              . Your record is logged for admin inspection.
             </p>
             <p className="text-xs text-amber-800">
               Submitted{' '}
@@ -284,14 +286,14 @@ export function SubscriptionUpgradeView({
                   </div>
                   <div className="text-right shrink-0">
                     <div className="text-xl font-bold text-slate-900 font-mono tabular-nums">
-                      ₹29
+                      ₹39
                     </div>
                     <div className="text-xs text-slate-500">per month</div>
                   </div>
                 </div>
               </button>
 
-              {/* Yearly Plan */}
+              {/* Annual Plan */}
               <button
                 type="button"
                 onClick={() => setSelectedPlan('yearly')}
@@ -304,7 +306,7 @@ export function SubscriptionUpgradeView({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold text-teal-700 mb-1">
-                      Best Value · Save 43%!
+                      Best Value · Save 36%!
                     </div>
                     <div className="text-base font-bold text-slate-900 font-display">
                       {SUBSCRIPTION_PLANS.yearly.name}
@@ -315,7 +317,7 @@ export function SubscriptionUpgradeView({
                   </div>
                   <div className="text-right shrink-0">
                     <div className="text-xl font-bold text-teal-700 font-mono tabular-nums">
-                      ₹199
+                      ₹299
                     </div>
                     <div className="text-xs text-slate-500">per year</div>
                   </div>
@@ -357,7 +359,7 @@ export function SubscriptionUpgradeView({
                   <img
                     src={qrDataUrl}
                     alt={`UPI QR Code to pay ₹${planInfo.amount} for MedPlus Sachu Pro`}
-                    className="w-44 h-44 rounded-lg bg-white p-1 border border-slate-200"
+                    className="qr-white-surface w-44 h-44 rounded-lg bg-white p-1 border border-slate-200"
                   />
                 ) : (
                   <div className="w-44 h-44 flex items-center justify-center text-xs text-slate-500 bg-white rounded-lg border border-slate-200">
@@ -423,7 +425,7 @@ export function SubscriptionUpgradeView({
                   disabled={submitting}
                   className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                 >
-                  {submitting ? 'Submitting...' : 'Submit Payment for Verification'}
+                  {submitting ? 'Activating...' : 'Activate Pro Instantly'}
                 </button>
               </div>
 
